@@ -1,0 +1,223 @@
+import json
+import os
+import random
+import sys
+
+def resource_path(relative_path):
+    """ Get absolute path to resource, works for dev and for PyInstaller """
+    try:
+        # PyInstaller creates a temp folder and stores path in _MEIPASS
+        base_path = sys._MEIPASS
+    except Exception:
+        # Running in a normal Python environment
+        base_path = os.path.abspath(".") # Assumes script is run from project root
+
+    return os.path.join(base_path, relative_path)
+
+FUNCTIONS_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = os.path.dirname(FUNCTIONS_DIR)
+CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
+
+
+def load_config():
+    """Load config.json, handling env var, AppData, dev, and bundled EXE paths."""
+    # Priority 1: Environment variable set by GUI launcher
+    env_config_path = os.environ.get("CONFIG_PATH")
+    if env_config_path:
+        try:
+            if os.path.exists(env_config_path):
+                with open(env_config_path, encoding="utf-8") as f:
+                    return json.load(f)
+        except Exception:
+            pass
+
+    # Priority 2: Bundled config
+    if getattr(sys, 'frozen', False):
+        bundled_config_path = os.path.join(sys._MEIPASS, "config.json")
+        if os.path.exists(bundled_config_path):
+            try:
+                with open(bundled_config_path, encoding="utf-8") as f:
+                    return json.load(f)
+            except Exception:
+                pass
+
+    # User AppData config path
+    user_config_dir = os.path.join(os.getenv('LOCALAPPDATA', ''), "NukeBot")
+    user_config_path = os.path.join(user_config_dir, "config.json")
+
+    paths_to_try = [
+        user_config_path,  # AppData path
+        CONFIG_PATH,  # Normal path (next to exe)
+        os.path.join(os.getcwd(), "config.json"),  # Current working directory
+        os.path.expanduser("~/config.json"),  # Home directory fallback
+    ]
+    
+    for path in paths_to_try:
+        if not path:
+            continue
+        try:
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    config_data = json.load(f)
+                    return config_data
+        except:
+            continue
+    
+    return {}
+
+
+def get_token():
+    # PRIORITY 1: Environment variable (set by GUI multi-bot launcher)
+    env_token = os.environ.get("BOT_TOKEN") or os.environ.get("NUKE_TOKEN")
+    if env_token:
+        return env_token.strip()
+    
+    # PRIORITY 2: Root "token" field in config.json
+    cfg = load_config()
+    token = (cfg.get("token") or "").strip()
+    if token:
+        return token
+    
+    # PRIORITY 3: Legacy config.py import
+    try:
+        from config import TOKEN
+        return (TOKEN or "").strip()
+    except:
+        return ""
+
+
+TOKEN = get_token()
+
+
+def get_str(key, default=""):
+    val = load_config().get(key, default)
+    if val is None:
+        return default
+    return str(val).strip() or default
+
+
+def get_int(key, default, minimum=1, maximum=250):
+    try:
+        n = int(load_config().get(key, default))
+    except:
+        n = default
+    return max(minimum, min(n, maximum))
+
+
+def get_list(key, default=None):
+    if default is None:
+        default = []
+    val = load_config().get(key, default)
+    return val if isinstance(val, list) else default
+
+
+def get_server_name(default="Nuked"):
+    val = get_str("server_name", "").strip()
+    return val[:100] if val else default
+
+
+def get_channel_name(default="nuked"):
+    val = get_str("channel_name", "").strip()
+    return val[:100] if val else default
+
+
+def get_channel_count(default=250):
+    return get_int("channel_count", default, 1, 250)
+
+
+def get_channel_msg():
+    """STRICT - Only GUI messages"""
+    cfg = load_config()
+    messages = cfg.get("channel_messages", [])
+    if isinstance(messages, list) and len(messages) > 0:
+        msg = random.choice(messages)
+        print(f"[CUSTOM MSG] {msg[:100]}...")
+        return msg
+    
+    print("[CUSTOM MSG] No messages set in GUI - skipping")
+    return ""
+
+
+def load_guild_icon(fallback_filename, user_icon_path=None):
+    """Load guild icon, prioritizing config-specified path, then user-provided path, then bundled, then fallback."""
+    # Priority 1: Configuration-specified icon path
+    cfg = load_config()
+    config_icon_path = cfg.get("server_icon_path", "")
+    if config_icon_path and os.path.exists(config_icon_path):
+        try:
+            with open(config_icon_path, "rb") as f:
+                return f.read()
+        except Exception:
+            pass
+
+    # Priority 2: User-provided icon path
+    if user_icon_path and os.path.exists(user_icon_path):
+        try:
+            with open(user_icon_path, "rb") as f:
+                return f.read()
+        except Exception:
+            pass
+
+    # Priority 3: Bundled custom icon (if any)
+    base_dir = FUNCTIONS_DIR
+    if getattr(sys, 'frozen', False):
+        base_dir = os.path.join(sys._MEIPASS, "functions")
+
+    custom_bundled = os.path.join(base_dir, "custom_icon.png")
+    if os.path.exists(custom_bundled):
+        with open(custom_bundled, "rb") as f:
+            return f.read()
+
+    # Priority 4: Bundled fallback icon
+    fallback_bundled = os.path.join(base_dir, fallback_filename)
+    if os.path.exists(fallback_bundled):
+        with open(fallback_bundled, "rb") as f:
+            return f.read()
+            
+    return None
+
+
+def get_dm_messages(default=None):
+    return get_list("dm_messages", [])
+
+def get_webhook_messages(default=None):
+    return get_list("webhook_messages", [])
+
+def get_chaos_role_name(default=""):
+    return get_str("chaos_role_name", "")
+
+def get_webhook_name(default="nuke-{rand}"):
+    return get_str("webhook_name", default)
+
+def get_server_icon_path_from_env():
+    """Retrieves the server icon path from environment variable."""
+    return os.environ.get("SERVER_ICON_PATH", "")
+
+def format_webhook_name():
+    template = get_webhook_name()
+    return template.replace("{rand}", str(random.randint(10000, 99999)))
+
+
+# Full Speed Presets
+SPEED_PRESETS = {
+    "normal": {
+        "semaphore": 25, "batch_delay": 0.4, "guild_spacing": 1.2,
+        "delete_delay": 0.0, "ban_delay": 0.3, "rebrand_delay": 0.5,
+        "chunk_size": 10, "delay_min": 2.0, "delay_max": 6.0
+    }
+}
+
+def get_speed_preset():
+    return SPEED_PRESETS["normal"]
+
+
+async def ban_member(member, reason=" "):
+    import discord
+    try:
+        await member.ban(reason=reason, delete_message_seconds=604800)
+    except TypeError:
+        await member.ban(reason=reason, delete_message_days=7)
+
+
+if __name__ == "__main__":
+    print("Settings loaded successfully")
