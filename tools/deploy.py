@@ -72,6 +72,10 @@ PANEL_DEFAULTS = {
     # Tokens pasted into the panel. Saved here rather than in harvest.json so a
     # re-harvest never wipes an account the operator added by hand.
     "tokens": [],
+    # The speed preset the operator last clicked. Settings claims it is
+    # remembered across restarts, so it has to live in the file, not just in the
+    # page's memory — without this key the write was silently dropped.
+    "preset": "",
 }
 
 

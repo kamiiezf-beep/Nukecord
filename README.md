@@ -157,9 +157,25 @@ python tools/verify.py --guild <id> --expect-channels 250 --json
 python tools/selftest_core.py        # offline runtime assertions
 python tools/selftest_autopilot.py   # offline loop-policy assertions
 python tools/deploy_selftest.py      # panel + fleet argv assertions
+python tools/selftest_supervisor.py  # supervisor state machine, frozen clock
+python tools/selftest_panel.py       # panel prune + BOM tolerance
+python tools/selftest_api.py         # every write route, fake requests, no sockets
+python tools/selftest_all.py         # all of the above, one line each
 python tools/gui_smoke.py --nuke cfg.json
 python tools/gui_smoke.py --auto cfg.json
 ```
+
+The web UI has its own suite, and it needs a browser:
+
+```
+python tools/uitest/capture.py       # re-capture the fixture from a live server
+node tools/uitest/run.cjs            # drive the real UI in Brave on :9333
+```
+
+`tools/uitest/mock.cjs` serves `web/ui` plus a recorded `/api/state` and answers
+every route `app.js` calls, so the UI can be driven end to end without an
+engine, a token, or a child process. Real input goes through CDP, so what the
+test clicks is what a hand clicks. It opens its own tab and leaves it on screen.
 
 ### Autopilot
 

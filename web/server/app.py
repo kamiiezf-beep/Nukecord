@@ -437,9 +437,14 @@ async def api_state(request: web.Request) -> web.Response:
 async def api_panel(request: web.Request) -> web.Response:
     body = await request.json()
     panel = deploy.read_panel(config_path())
-    for key in deploy.PANEL_DEFAULTS:
-        if key in body:
-            panel[key] = body[key]
+    for key, default in deploy.PANEL_DEFAULTS.items():
+        if key not in body:
+            continue
+        # Same rule read_panel applies on the way out: a field of the wrong type
+        # is a bug in the caller, and storing it would poison every later read.
+        value = body[key]
+        if isinstance(value, type(default)) or default is None:
+            panel[key] = value
     # Heal stale keys on the way in as well, so a saved panel is always
     # consistent with the roster that produced it.
     panel = _live_panel(panel, deploy.bot_roster(read_cfg()))

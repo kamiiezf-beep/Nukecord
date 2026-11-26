@@ -1,0 +1,194 @@
+#!/usr/bin/env node
+/**
+ * run — drive the real Nukecord UI in the operator's real Brave and assert what
+ * it did. The mock is the backend; this file is the user's hands.
+ *
+ *   node tools/uitest/run.cjs
+ *
+ * Needs Brave on --remote-debugging-port=9333 (tools/brave-bridge/ensure-cdp.cjs
+ * guarantees that). A fresh tab is opened for the test and left on screen, so
+ * whatever the operator had open is untouched.
+ *
+ * What this proves that the Python suites cannot: app.js wires up, adopts a
+ * clamped echo, sends the body the button was supposed to send, and throws no
+ * console errors while doing it.
+ */
+const d = require("../brave-bridge/cdp-driver.cjs");
+const mock = require("./mock.cjs");
+
+const DEBUG_PORT = Number(process.env.BRAVE_DEBUG_PORT || 9333);
+const checks = [];
+
+function check(name, ok, detail = "") {
+  checks.push({ name, ok: Boolean(ok), detail: String(detail) });
+  const mark = ok ? "ok  " : "FAIL";
+  console.log(`  ${mark} ${name}${detail ? " — " + detail : ""}`);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function recordedFor(route) {
+  const res = await fetch(`${mockUrl}/api/_rec`);
+  const { rows } = await res.json();
+  return rows.filter((row) => row.route === route);
+}
+
+let mockUrl = "";
+
+function value(selector) {
+  return d.evaluate(`document.querySelector(${JSON.stringify(selector)})?.value`);
+}
+
+function count(selector) {
+  return d.evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+}
+
+function textOf(selector) {
+  return d.evaluate(`(document.querySelector(${JSON.stringify(selector)})?.textContent || "").trim()`);
+}
+
+async function showView(view) {
+  await d.click({ selector: `.nav-item[data-view="${view}"]` });
+  await sleep(220);
+  return d.evaluate(`document.getElementById("view-${view}").classList.contains("enter")`);
+}
+
+async function main() {
+  const { server, url, port } = await mock.start(0);
+  mockUrl = url.replace(/\/+$/, "");
+  console.log(`mock: ${mockUrl}`);
+
+  // A dedicated tab, so the test never navigates over the operator's work.
+  await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
+  await sleep(500);
+  await d.attach({ url: `127.0.0.1:${port}` });
+  await d.consoleLogs({ clear: true });
+  await d.navigate(url);
+  await d.wait({ selector: ".server-card", state: "visible", timeoutMs: 20000 });
+  await sleep(300);
+
+  console.log("\n=== boot ===");
+  check("page title", (await d.evaluate("document.title")) === "Nukecord", await d.evaluate("document.title"));
+  check("connection chip goes live", (await textOf("#conn-text")) === "connected", await textOf("#conn-text"));
+  check("no toast on a clean boot", (await count(".toast")) === 0, String(await count(".toast")));
+  check("fleet badge reads 4/4", (await textOf("#nav-fleet")) === "4/4", await textOf("#nav-fleet"));
+  check("deploy badge counts the servers", (await textOf("#nav-deploy")) === "2", await textOf("#nav-deploy"));
+  check("two server cards", (await count(".server-card")) === 2, String(await count(".server-card")));
+  check("four bot cards", (await count(".bot-card")) === 4, String(await count(".bot-card")));
+  check("engine rail is idle", (await textOf("#rail-engine")) === "idle", await textOf("#rail-engine"));
+  check("account chip shows the operator label",
+    (await textOf("#acct-name")) === "vuumm", await textOf("#acct-name"));
+
+  console.log("\n=== the action bar knows what is selected ===");
+  const note = await textOf("#action-note");
+  check("note names the picked server", note.includes("bot(s) selected"), note);
+  check("nuke is enabled", (await d.evaluate('!document.getElementById("btn-nuke").disabled')) === true);
+
+  console.log("\n=== settings: the HTML ceiling matches the API ceiling ===");
+  check("channels input caps at 500",
+    (await d.evaluate('document.getElementById("cfg-channels").max')) === "500");
+  check("messages input caps at 100",
+    (await d.evaluate('document.getElementById("cfg-messages").max')) === "100");
+  check("concurrency input caps at 40",
+    (await d.evaluate('document.getElementById("cfg-conc").max')) === "40");
+
+  console.log("\n=== settings: a value past the ceiling is clamped back into the field ===");
+  check("settings view opens", await showView("settings"));
+  check("field shows the live config", (await value("#cfg-channels")) === "20", await value("#cfg-channels"));
+  await d.type({ selector: "#cfg-channels" }, "9000");
+  await d.type({ selector: "#cfg-messages" }, "500");
+  await d.type({ selector: "#cfg-conc" }, "999");
+  await d.click({ selector: "#btn-save-cfg" });
+  await sleep(900);
+  check("channels field shows the echo, not 9000", (await value("#cfg-channels")) === "500", await value("#cfg-channels"));
+  check("messages field shows the echo", (await value("#cfg-messages")) === "100", await value("#cfg-messages"));
+  check("concurrency field shows the echo", (await value("#cfg-conc")) === "40", await value("#cfg-conc"));
+  check("a toast confirms the save", (await count(".toast")) >= 1, String(await count(".toast")));
+  const settingsPosts = await recordedFor("/api/settings");
+  check("the raw number was what got sent",
+    settingsPosts.length > 0 && settingsPosts[settingsPosts.length - 1].body.channels === 9000,
+    JSON.stringify(settingsPosts[settingsPosts.length - 1]?.body || {}));
+
+  console.log("\n=== fleet: a preset writes the budget and remembers the pick ===");
+  check("fleet view opens", await showView("fleet"));
+  check("four presets rendered", (await count(".preset")) === 4, String(await count(".preset")));
+  await d.click({ selector: '.preset[data-preset="safe"]' });
+  await sleep(400);
+  check("the preset is highlighted", (await count('.preset[data-preset="safe"].picked')) === 1);
+  const presetPosts = await recordedFor("/api/settings");
+  const lastPreset = presetPosts[presetPosts.length - 1]?.body || {};
+  check("preset sent 60 channels", lastPreset.channels === 60, JSON.stringify(lastPreset));
+  check("preset sent 3 messages", lastPreset.messages_per_channel === 3, JSON.stringify(lastPreset));
+  const panelPosts = await recordedFor("/api/panel");
+  const presetPanel = panelPosts.filter((row) => row.body.preset).slice(-1)[0];
+  check("the pick is persisted", presetPanel?.body.preset === "safe", JSON.stringify(presetPanel?.body || {}));
+
+  console.log("\n=== deploy: the nuke button opens the spec, and Send it sends it ===");
+  await showView("deploy");
+  await sleep(200);
+  const guildId = await d.evaluate('document.querySelectorAll(".server-card")[1].dataset.guild');
+  await d.click({ selector: '.server-card:nth-of-type(2)' });
+  await sleep(300);
+  check("the clicked server is picked",
+    (await count(".server-card.picked")) === 1, String(await count(".server-card.picked")));
+  // Regression: the toast host sits exactly on top of this button. It must not
+  // swallow the click for the 2.8s a toast lives.
+  check("a toast is on screen for the click", (await count(".toast")) >= 1, String(await count(".toast")));
+  await d.click({ selector: "#btn-nuke" });
+  await sleep(400);
+  check("the modal opened", (await d.evaluate('document.getElementById("modal").classList.contains("show")')) === true);
+  const modalTitle = await textOf("#modal-title");
+  check("the modal is a one-pass spec", modalTitle.includes("one pass"), modalTitle);
+  const modalBody = await textOf("#modal-body");
+  check("the spec names the server and the bot count", /KV/.test(modalBody) && /4 bot/.test(modalBody), modalBody);
+  const modalKv = await textOf("#modal-kv");
+  check("the kv block carries the ping budget", /pings/i.test(modalKv), modalKv.replace(/\s+/g, " ").slice(0, 110));
+  await d.click({ selector: "#modal-go" });
+  await sleep(1100);
+  const nukes = await recordedFor("/api/nuke");
+  check("exactly one nuke was sent", nukes.length === 1, String(nukes.length));
+  const nukeBody = nukes[0]?.body || {};
+  check("all four bots went with it", Array.isArray(nukeBody.bots) && nukeBody.bots.length === 4,
+    JSON.stringify(nukeBody.bots));
+  check("the picked server is the target", nukeBody.guild === guildId, `${nukeBody.guild} vs ${guildId}`);
+  check("it is not a nuke-all", nukeBody.all === false, String(nukeBody.all));
+  check("the view switches to the log", (await d.evaluate('document.getElementById("view-log").classList.contains("enter")')) === true);
+
+  console.log("\n=== the command line ===");
+  await d.click({ selector: "#cmd" });
+  await d.type({ selector: "#cmd" }, "log", { submit: true });
+  await sleep(400);
+  check("the log command lands on the log view",
+    (await d.evaluate('document.getElementById("view-log").classList.contains("enter")')) === true);
+  await d.click({ selector: "#cmd" });
+  await d.type({ selector: "#cmd" }, "settings", { submit: true });
+  await sleep(400);
+  check("the settings command lands on settings",
+    (await d.evaluate('document.getElementById("view-settings").classList.contains("enter")')) === true);
+
+  console.log("\n=== console ===");
+  const logs = await d.consoleLogs({ clear: false });
+  const errors = logs.entries.filter((entry) => entry.level === "error" || entry.level === "exception");
+  check("no console errors", errors.length === 0,
+    errors.slice(0, 3).map((entry) => String(entry.text).slice(0, 90)).join(" | "));
+
+  const shot = await d.screenshot({ name: "uitest-final", fullPage: true });
+  console.log(`\nscreenshot: ${shot.path} (${shot.bytes} bytes)`);
+
+  server.close();
+  const failed = checks.filter((row) => !row.ok);
+  console.log(`\n${checks.length - failed.length}/${checks.length} checks passed`);
+  if (failed.length) {
+    console.log("\nfailed:");
+    for (const row of failed) console.log(`  ${row.name} — ${row.detail}`);
+  }
+  console.log(`\n${d.report()}`);
+  return failed.length ? 1 : 0;
+}
+
+main()
+  .then((code) => process.exit(code))
+  .catch((error) => {
+    console.error(`\nuitest crashed: ${error && error.stack ? error.stack : error}`);
+    process.exit(2);
+  });

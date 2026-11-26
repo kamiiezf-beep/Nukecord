@@ -1,0 +1,214 @@
+{
+  "ok": true,
+  "panel": {
+    "account": "",
+    "last_guild": "",
+    "selected": [
+      "b1",
+      "b2",
+      "b3",
+      "b4"
+    ],
+    "dry_run": false,
+    "nuke_all": false,
+    "auto": false,
+    "tokens": []
+  },
+  "accounts": [
+    {
+      "token": "<redacted>",
+      "masked": "MTE2Njg3MD\u2026l58E",
+      "label": "vuumm",
+      "source": "harvest",
+      "ok": true,
+      "error": "",
+      "guilds": 18,
+      "manageable": 2,
+      "avatar": "https://cdn.discordapp.com/embed/avatars/4.png",
+      "id": "1166870649537577040"
+    }
+  ],
+  "bots": [
+    {
+      "key": "b1",
+      "name": "Kai Cenat Barber",
+      "app_id": "1506915163704393849",
+      "ok": true,
+      "error": "",
+      "guilds": 1,
+      "avatar": "https://cdn.discordapp.com/avatars/1506915163704393849/77598f73f80e12e51868e97ffea9a052.png?size=64"
+    },
+    {
+      "key": "b2",
+      "name": "Sukuna Heian Form",
+      "app_id": "1506915735723573339",
+      "ok": true,
+      "error": "",
+      "guilds": 1,
+      "avatar": "https://cdn.discordapp.com/avatars/1506915735723573339/dcf9fcc430a6fd8581ec492bd4739b25.png?size=64"
+    },
+    {
+      "key": "b3",
+      "name": "El Naoya Zenin",
+      "app_id": "1506915959401877594",
+      "ok": true,
+      "error": "",
+      "guilds": 1,
+      "avatar": "https://cdn.discordapp.com/avatars/1506915959401877594/6c62b6e23b6ec1a10989865912145906.png?size=64"
+    },
+    {
+      "key": "b4",
+      "name": "Levi Ackerman",
+      "app_id": "1506915392290033765",
+      "ok": true,
+      "error": "",
+      "guilds": 1,
+      "avatar": "https://cdn.discordapp.com/avatars/1506915392290033765/ce86d0ea35b79b6ff2760df94d25ffdc.png?size=64"
+    }
+  ],
+  "guilds": [
+    {
+      "id": "1574582874718609468",
+      "name": "GETFUCKED",
+      "icon": "682ed2e9fc14953d314fdc0a40f6d803",
+      "owner": true,
+      "members": 6,
+      "bots": {
+        "b1": true,
+        "b2": true,
+        "b3": true,
+        "b4": true
+      }
+    },
+    {
+      "id": "1305375229949907004",
+      "name": "KV",
+      "icon": null,
+      "owner": false,
+      "members": 2,
+      "bots": {
+        "b1": false,
+        "b2": false,
+        "b3": false,
+        "b4": false
+      }
+    }
+  ],
+  "config_path": "C:\\Users\\vuurth\\Desktop\\Nukecord\\NukeBotConfig\\config.json",
+  "omega": {
+    "channels": 20,
+    "messages_per_channel": 3,
+    "channel_concurrency": 8,
+    "phases": [
+      "rebrand",
+      "invites",
+      "roles",
+      "emoji",
+      "purge",
+      "create",
+      "flood",
+      "webhooks",
+      "threads",
+      "ban",
+      "god",
+      "dm"
+    ]
+  },
+  "hydrated_at": 1800000000.0,
+  "run": {
+    "active": false,
+    "kind": "",
+    "started": 0.0,
+    "elapsed": 0.0
+  },
+  "metrics": {
+    "msg_s": 0.0,
+    "pings": 0,
+    "bans": 0,
+    "rps": 48.0,
+    "phase": "",
+    "bot": ""
+  },
+  "supervisor": {
+    "enabled": false,
+    "spec": {
+      "guild": "1574582874718609468",
+      "all": false,
+      "bots": [
+        "b1",
+        "b2",
+        "b3",
+        "b4"
+      ],
+      "bot_count": 4,
+      "channels": 46,
+      "messages": 3,
+      "interval": 10.0,
+      "cycles": 2,
+      "expect_name": "",
+      "expect_icon": true,
+      "expect_topics": true,
+      "egress": []
+    },
+    "cycles_done": 3,
+    "cycles_ok": 2,
+    "fails": 0,
+    "cycles_target": 2,
+    "remaining": 0,
+    "attempts": 0,
+    "crashes": 0,
+    "backoff_s": 0.0,
+    "retry_in": 0.0,
+    "last_exit": 0,
+    "last_error": "",
+    "last_cycle": {
+      "n": 2,
+      "ok": true,
+      "pings": 414,
+      "wall": 17,
+      "mode": "steady",
+      "at": 1795577468.9789984,
+      "detail": "cycle 2 ok \u00b7 guild 'GETFUCKED' \u00b7 46 channels \u00b7 230 pings in sample"
+    },
+    "live_cycle": {},
+    "history": [
+      {
+        "n": 1,
+        "ok": false,
+        "pings": 414,
+        "at": 1795577369.0839317
+      },
+      {
+        "n": 1,
+        "ok": true,
+        "pings": 414,
+        "at": 1795577419.112118
+      },
+      {
+        "n": 2,
+        "ok": true,
+        "pings": 414,
+        "at": 1795577468.9790025
+      }
+    ],
+    "egress": {
+      "route": "direct",
+      "pool": 0,
+      "rotations": 0
+    },
+    "armed_at": 1795577288.872511,
+    "progress": {
+      "done": 2,
+      "attempts": 3,
+      "fails": 0,
+      "target": 2,
+      "pct": 100.0,
+      "counter": "2/2 cycles",
+      "line": "2/2 cycles \u00b7 100% \u00b7 1,242 pings \u00b7 last 414",
+      "per_cycle": 552,
+      "in_cycle": 0,
+      "pings_total": 1242,
+      "next_move": "target reached \u2014 raise the cycle target to keep going"
+    }
+  }
+}

@@ -571,7 +571,10 @@ canvas.spark { width: 100%; height: 90px; display: block; }
   padding: 48px 0; text-align: center;
   color: var(--muted-2); font-size: 13px;
 }
-.toast-host { position: fixed; right: 22px; bottom: 22px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }
+/* The host floats over the action bar, and the action bar holds NUKE. Without
+   this a toast eats every click on the button underneath it for 2.8s — the
+   exact window right after a save, when the next thing a hand does is send it. */
+.toast-host { position: fixed; right: 22px; bottom: 22px; display: flex; flex-direction: column; gap: 8px; z-index: 60; pointer-events: none; }
 .toast {
   padding: 11px 15px;
   border: 1px solid var(--line);
