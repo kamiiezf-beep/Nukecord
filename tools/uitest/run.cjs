@@ -183,6 +183,32 @@ async function main() {
   check("a failed run is marked bad", (await count(".run-row .bad")) === 1,
     String(await count(".run-row .bad")));
 
+  console.log("\n=== history: a row opens and says what it ran ===");
+  check("no detail is open yet", (await count(".run-detail")) === 0,
+    String(await count(".run-detail")));
+  await d.click({ selector: ".run-row:not(.head)" });
+  await sleep(250);
+  check("clicking a row opens one detail", (await count(".run-detail")) === 1,
+    String(await count(".run-detail")));
+  const detail = await d.evaluate('document.querySelector(".run-detail").textContent');
+  check("the detail carries the full argv",
+    /nuke_fleet\.py --bots b1,b2 --guilds 1574582874718609468/.test(detail), detail);
+  check("the detail carries the verdict", /46 channels/.test(detail), detail);
+  check("the detail names the guild and the id",
+    /1574582874718609468/.test(detail) && /fixture-a/.test(detail), detail);
+  check("the row under it did not move", (await count(".run-row:not(.head)")) === 2,
+    String(await count(".run-row:not(.head)")));
+  await d.click({ selector: ".run-row:not(.head)" });
+  await sleep(250);
+  check("clicking again closes it", (await count(".run-detail")) === 0,
+    String(await count(".run-detail")));
+  await d.click({ selector: ".run-row:not(.head)" });
+  await sleep(200);
+  await d.press("Escape");
+  await sleep(250);
+  check("escape closes the detail", (await count(".run-detail")) === 0,
+    String(await count(".run-detail")));
+
   console.log("\n=== settings: the HTML ceiling matches the API ceiling ===");
   check("channels input caps at 500",
     (await d.evaluate('document.getElementById("cfg-channels").max')) === "500");

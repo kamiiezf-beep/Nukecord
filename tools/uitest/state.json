@@ -239,7 +239,8 @@
       "dry_run": false,
       "bots": "b1,b2",
       "pings": 1440,
-      "bans": 0
+      "bans": 0,
+      "line": "GETFUCKED · 46 channels · 48 roles · 45 topics · ok"
     },
     {
       "id": "fixture-b",

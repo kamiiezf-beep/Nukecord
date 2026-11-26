@@ -22,6 +22,7 @@ const S = {
   sup: null,
   verify: { busy: false, ok: false, line: "", at: 0, guild: "", by_guild: {} },
   runs: [],
+  openRun: "",
   picked: "",
   selected: new Set(),
   search: "",
@@ -140,6 +141,13 @@ function renderRuns() {
   }
   const head = `<div class="run-row head"><span>run</span><span>server / argv</span>`
     + `<span>took</span><span>code</span><span>pings</span><span>when</span></div>`;
+  const detail = (row) => `
+    <div class="run-detail">
+      <div><b>argv</b><code>${esc((row.argv || []).join(" ")) || "—"}</code></div>
+      <div><b>verdict</b>${esc(row.line || "—")}</div>
+      <div><b>guild</b>${esc(row.guild || "—")} <b>bots</b>${esc(row.bots || "—")}`
+      + ` <b>id</b>${esc(row.id || "—")}</div>
+    </div>`;
   host.innerHTML = head + rows.map((row) => {
     const when = row.started ? new Date(row.started * 1000).toLocaleString("en-GB",
       { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
@@ -149,12 +157,23 @@ function renderRuns() {
       : row.code === 0 ? `<span class="ok">0</span>` : `<span class="bad">${row.code}</span>`;
     const label = row.dry_run ? "dry run" : (row.kind || "run");
     const target = row.guild ? `guild ${esc(row.guild)}` : (row.bots ? `bots ${esc(row.bots)}` : "");
-    return `<div class="run-row"><span class="k">${esc(label)}</span>`
+    const open = row.id && row.id === S.openRun;
+    return `<div class="run-row" data-id="${esc(row.id || "")}"><span class="k">${esc(label)}</span>`
       + `<span class="g">${target || esc((row.argv || []).slice(1, 4).join(" "))}</span>`
       + `<span>${took}</span><span>${code}</span>`
-      + `<span>${fmt(row.pings || 0)}</span><span>${when}</span></div>`;
+      + `<span>${fmt(row.pings || 0)}</span><span>${when}</span></div>`
+      + (open ? detail(row) : "");
   }).join("");
 }
+
+$("run-history").addEventListener("click", (event) => {
+  const row = event.target.closest(".run-row:not(.head)");
+  if (!row || !row.dataset.id) return;
+  // A row that cannot say what it ran is a notification, not a record. One
+  // click opens the full argv and the verdict; another closes it.
+  S.openRun = S.openRun === row.dataset.id ? "" : row.dataset.id;
+  renderRuns();
+});
 
 /* --------------------------------------------------------------- pulse */
 function applySup(sup) {
@@ -683,6 +702,10 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if ($("modal").classList.contains("show")) {
       closeModal();
+      event.preventDefault();
+    } else if (S.openRun) {
+      S.openRun = "";
+      renderRuns();
       event.preventDefault();
     }
     return;
