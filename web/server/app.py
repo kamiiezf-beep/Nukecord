@@ -633,7 +633,10 @@ async def pump(proc, label: str) -> None:
     # useful half of a failure.
     guild = _auto_verify_guild(argv)
     if label == "NUKE" and guild and not VERIFY["busy"]:
-        await update_verify(guild)
+        # The run just claimed this budget landed; hold it to that. Manual
+        # Verify (the button) sends no expectation on purpose — it is a look,
+        # not a claim, and a guild that was never nuked is not a failure.
+        await update_verify(guild, (read_cfg().get("omega") or {}).get("channels"))
 
 
 async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> dict:

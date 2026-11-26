@@ -103,8 +103,8 @@ async function main() {
   check("exactly one verify was sent", verifies.length === 1, String(verifies.length));
   check("it asked about the picked server",
     verifies[0]?.body.guild === pickedGuild, `${verifies[0]?.body.guild} vs ${pickedGuild}`);
-  check("it carried the live channel budget",
-    verifies[0]?.body.expect_channels === 20, JSON.stringify(verifies[0]?.body || {}));
+  check("manual verify makes no claim about the budget",
+    verifies[0]?.body.expect_channels === undefined, JSON.stringify(verifies[0]?.body || {}));
   check("a toast confirms the read-back", (await count(".toast")) >= 1, String(await count(".toast")));
 
   console.log("\n=== export: the whole ring comes back as a file ===");

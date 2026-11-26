@@ -786,10 +786,7 @@ async function runVerify() {
   S.verify = { ...(S.verify || {}), busy: true };
   renderActionBar();
   try {
-    const res = await api("/api/verify", {
-      guild: guild.id,
-      expect_channels: S.omega.channels,
-    });
+    const res = await api("/api/verify", { guild: guild.id });
     S.verify = { busy: false, ok: !!res.verify?.ok, line: res.line || "",
                  at: Date.now() / 1000, guild: guild.id };
     toast(res.line || "read back", !res.verify?.ok);
