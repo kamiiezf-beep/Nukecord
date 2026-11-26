@@ -40,14 +40,15 @@ def load_cfg() -> dict:
     path = CONF / "config.json"
     if not path.is_file():
         raise SystemExit("NukeBotConfig/config.json missing — run tools/wire_bots.py")
-    return json.loads(path.read_text(encoding="utf-8"))
+    # utf-8-sig: a BOM from a hand edit is not a reason to refuse to grant.
+    return json.loads(path.read_text(encoding="utf-8-sig"))
 
 
 def load_operator(cfg: dict) -> str:
     """The account that performs the grant. Bot tokens cannot do this."""
     harvest = CONF / "harvest.json"
     if harvest.is_file():
-        data = json.loads(harvest.read_text(encoding="utf-8"))
+        data = json.loads(harvest.read_text(encoding="utf-8-sig"))
         for entry in data.get("valid") or []:
             if not (entry.get("validation") or {}).get("bot"):
                 return entry["token"]

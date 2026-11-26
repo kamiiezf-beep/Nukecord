@@ -83,7 +83,9 @@ def read_config(path: str | os.PathLike | None = None) -> dict:
     if not target.is_file():
         return {}
     try:
-        return json.loads(target.read_text(encoding="utf-8"))
+        # utf-8-sig, not utf-8: a config saved by an editor that writes a BOM
+        # would otherwise fail to parse and read as an empty fleet.
+        return json.loads(target.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
 
@@ -146,7 +148,7 @@ def operator_tokens(cfg: dict) -> list[dict]:
 
     if HARVEST_PATH.is_file():
         try:
-            data = json.loads(HARVEST_PATH.read_text(encoding="utf-8"))
+            data = json.loads(HARVEST_PATH.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             data = {}
         for entry in data.get("valid") or []:

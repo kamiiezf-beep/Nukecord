@@ -169,10 +169,25 @@ def _guild_rows(state: dict) -> list[dict]:
     return sorted(rows.values(), key=lambda row: (-row["members"], row["name"].lower()))
 
 
+def _live_panel(panel: dict, roster: list[dict]) -> dict:
+    """Drop selection entries the fleet no longer has.
+
+    The panel block outlives bot edits, so removing a bot from config.json
+    leaves its key behind and it comes back as a tick for something that does
+    not exist. An empty roster means the config could not be read, not that the
+    fleet is empty, so it is left untouched rather than clearing the selection.
+    """
+    if not roster:
+        return panel
+    keys = {bot["key"] for bot in roster}
+    panel["selected"] = [str(key) for key in panel.get("selected") or [] if str(key) in keys]
+    return panel
+
+
 def build_state(state: dict) -> dict:
-    panel = deploy.read_panel(config_path())
     cfg = read_cfg()
     roster = deploy.bot_roster(cfg)
+    panel = _live_panel(deploy.read_panel(config_path()), roster)
     bots = []
     for bot in roster:
         live = (state.get("bots") or {}).get(bot["key"]) or {}
@@ -422,6 +437,9 @@ async def api_panel(request: web.Request) -> web.Response:
     for key in deploy.PANEL_DEFAULTS:
         if key in body:
             panel[key] = body[key]
+    # Heal stale keys on the way in as well, so a saved panel is always
+    # consistent with the roster that produced it.
+    panel = _live_panel(panel, deploy.bot_roster(read_cfg()))
     ok = deploy.write_panel(panel, config_path())
     return web.json_response({"ok": ok, "panel": panel})
 
