@@ -141,13 +141,22 @@ function renderRuns() {
   }
   const head = `<div class="run-row head"><span>run</span><span>server / argv</span>`
     + `<span>took</span><span>code</span><span>pings</span><span>when</span></div>`;
-  const detail = (row) => `
+  const detail = (row) => {
+    const facts = row.facts || {};
+    const hasFacts = Object.keys(facts).length > 0;
+    const numbers = hasFacts
+      ? `${facts.channels || 0} channels · ${facts.roles || 0} roles · ${facts.topics || 0} topics`
+        + ` · ${facts.members || 0} members · ${facts.sampled_pings || 0} pings sampled`
+      : "";
+    return `
     <div class="run-detail">
       <div><b>argv</b><code>${esc((row.argv || []).join(" ")) || "—"}</code></div>
       <div><b>verdict</b>${esc(row.line || "—")}</div>
+      ${numbers ? `<div><b>facts</b>${esc(numbers)}</div>` : ""}
       <div><b>guild</b>${esc(row.guild || "—")} <b>bots</b>${esc(row.bots || "—")}`
       + ` <b>id</b>${esc(row.id || "—")}</div>
     </div>`;
+  };
   host.innerHTML = head + rows.map((row) => {
     const when = row.started ? new Date(row.started * 1000).toLocaleString("en-GB",
       { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";

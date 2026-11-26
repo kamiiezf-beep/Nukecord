@@ -325,6 +325,8 @@ def record_verify_history(guild: str, result: dict, started: float) -> None:
     often as about a nuke. The sweep writes one row per guild.
     """
     rows = read_history()
+    facts = result.get("facts") or {}
+    sampled = (result.get("messages") or {}).get("sampled_pings") or 0
     rows.append({
         "id": f"{int(time.time() * 1000)}-{os.getpid()}-v",
         "kind": "verify",
@@ -338,6 +340,16 @@ def record_verify_history(guild: str, result: dict, started: float) -> None:
         "pings": 0,
         "bans": 0,
         "line": verify_summary(result),
+        # A verdict line is a sentence; the numbers behind it are the evidence.
+        # Kept compact on purpose: role names would triple the file.
+        "facts": {
+            "channels": int(facts.get("channels") or 0),
+            "text_channels": int(facts.get("text_channels") or 0),
+            "roles": int(facts.get("roles") or 0),
+            "topics": int(facts.get("topics") or 0),
+            "members": int(facts.get("members") or 0),
+            "sampled_pings": int(sampled),
+        },
     })
     write_history(rows)
 
@@ -781,6 +793,41 @@ async def api_verify_all(request: web.Request) -> web.Response:
     })
 
 
+def wants_sweep(label: str, argv: list[str], code: int) -> bool:
+    """A clean live nuke-all earns a read-back of every server it touched.
+
+    A single-guild run reads one guild back; a nuke-all has no one guild, but
+    every server in it was just claimed to be built, so every server gets held
+    to that. A dry run never reached Discord, and a failed run already has the
+    problem in its output.
+    """
+    if label != "NUKE" or code != 0:
+        return False
+    if "--dry-run" in argv:
+        return False
+    return not _auto_verify_guild(argv)
+
+
+async def auto_verify_all() -> list[dict] | None:
+    """Read the whole inventory back after a run, with the configured claim."""
+    try:
+        inventory = await hydrate(force=True)
+    except Exception as exc:  # noqa: BLE001 - a dead token is not a dead panel
+        log(f"[verify] could not inventory the fleet: {exc}", "warn")
+        return None
+    guilds = [row["id"] for row in inventory.get("guilds") or []][:25]
+    if not guilds:
+        log("[verify] the run reported no servers to read back.", "warn")
+        return None
+    results = await run_verify_sweep(
+        guilds, (read_cfg().get("omega") or {}).get("channels")
+    )
+    if results:
+        level = "good" if all(row["ok"] for row in results) else "warn"
+        log(f"[verify] {sweep_summary(results)}", level)
+    return results
+
+
 def _auto_verify_guild(argv: list[str]) -> str:
     """The guild a finished run should be read back from, or "".
 
@@ -824,11 +871,15 @@ async def pump(proc, label: str) -> None:
     # landed nothing, and a bad one reads back too — the problems are the
     # useful half of a failure.
     guild = _auto_verify_guild(argv)
+    channels = (read_cfg().get("omega") or {}).get("channels")
     if label == "NUKE" and guild and not VERIFY["busy"]:
         # The run just claimed this budget landed; hold it to that. Manual
-        # Verify (the button) sends no expectation on purpose — it is a look,
+        # Verify (the button) sends no expectation on purpose - it is a look,
         # not a claim, and a guild that was never nuked is not a failure.
-        await update_verify(guild, (read_cfg().get("omega") or {}).get("channels"))
+        await update_verify(guild, channels)
+    elif wants_sweep(label, argv, code):
+        log("[verify] the run covered every server — reading them all back.")
+        asyncio.create_task(auto_verify_all())
 
 
 async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> dict:

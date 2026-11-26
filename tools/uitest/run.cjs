@@ -194,6 +194,8 @@ async function main() {
   check("the detail carries the full argv",
     /nuke_fleet\.py --bots b1,b2 --guilds 1574582874718609468/.test(detail), detail);
   check("the detail carries the verdict", /46 channels/.test(detail), detail);
+  check("the detail carries the numbers",
+    /46 channels · 48 roles · 45 topics · 6 members · 230 pings sampled/.test(detail), detail);
   check("the detail names the guild and the id",
     /1574582874718609468/.test(detail) && /fixture-a/.test(detail), detail);
   check("the row under it did not move", (await count(".run-row:not(.head)")) === 2,

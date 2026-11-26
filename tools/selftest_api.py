@@ -452,6 +452,9 @@ check("it is a verify row", row.get("kind") == "verify", str(row.get("kind")))
 check("exit 0 for a clean report", row.get("code") == 0, str(row.get("code")))
 check("it names the guild", row.get("guild") == "444", str(row.get("guild")))
 check("it keeps the verdict line", "250 channels" in str(row.get("line")), str(row.get("line")))
+check("it keeps the facts behind the verdict",
+      (row.get("facts") or {}).get("channels") == 250 and
+      (row.get("facts") or {}).get("sampled_pings") == 37, json.dumps(row.get("facts")))
 check("it is not marked a dry run", row.get("dry_run") is False, str(row.get("dry_run")))
 
 print("=== verify all: one read per server, one row per read ===")
@@ -485,6 +488,41 @@ A.child_alive = lambda: True
 status, payload = call(A.api_verify_all, {"guilds": ["111"]})
 check("409 while a run is active", status == 409, str(status))
 A.child_alive = original_alive
+
+print("=== a clean nuke-all earns a read-back of every server ===")
+check("a live nuke-all wants a sweep", A.wants_sweep("NUKE", ["nuke_fleet.py", "--bots", "b1"], 0) is True)
+check("a dry nuke-all does not", A.wants_sweep("NUKE", ["nuke_fleet.py", "--dry-run"], 0) is False)
+check("a failed nuke-all does not", A.wants_sweep("NUKE", ["nuke_fleet.py"], 1) is False)
+check("a single-guild run reads one, not all",
+      A.wants_sweep("NUKE", ["nuke_fleet.py", "--guilds", "77"], 0) is False)
+check("an autopilot cycle is the supervisor's business",
+      A.wants_sweep("AUTOPILOT", ["autopilot.py"], 0) is False)
+
+A.write_history([])
+A.VERIFY["by_guild"] = {}
+A.VERIFY["sweep"] = {}
+A._verify_child = _stub_child
+
+
+async def _stub_inventory(force=False):
+    _stub_inventory.forced = force
+    return {"guilds": [{"id": "11"}, {"id": "12"}]}
+
+
+original_hydrate = A.hydrate
+A.hydrate = _stub_inventory
+results = asyncio.run(A.auto_verify_all())
+check("it read both servers", [row["guild"] for row in results or []] == ["11", "12"],
+      json.dumps(results))
+check("it refreshed the inventory first", getattr(_stub_inventory, "forced", False) is True)
+check("it held each server to the configured budget",
+      "--expect-channels" in getattr(_stub_child, "argv", []),
+      str(getattr(_stub_child, "argv", [])))
+check("it wrote a row per server", len(A.read_history()) == 2, str(len(A.read_history())))
+A.hydrate = original_hydrate
+A._verify_child = original_child
+A.VERIFY["by_guild"] = {}
+A.VERIFY["sweep"] = {}
 
 print("=== verify all with no list asks the inventory, not the client ===")
 original_hydrate = A.hydrate

@@ -240,7 +240,15 @@
       "bots": "b1,b2",
       "pings": 1440,
       "bans": 0,
-      "line": "GETFUCKED · 46 channels · 48 roles · 45 topics · ok"
+      "line": "GETFUCKED · 46 channels · 48 roles · 45 topics · ok",
+      "facts": {
+        "channels": 46,
+        "text_channels": 46,
+        "roles": 48,
+        "topics": 45,
+        "members": 6,
+        "sampled_pings": 230
+      }
     },
     {
       "id": "fixture-b",
