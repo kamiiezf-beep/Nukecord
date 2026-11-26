@@ -163,7 +163,16 @@ async function route(req, res) {
         problems: [], ok: true,
       };
       const line = `${facts.name} · ${facts.channels} channels · ${facts.roles} roles · ${facts.topics} topics · ok`;
-      return sendJson(res, 200, { ok: true, verify, line });
+      // The badge map the real backend returns: one entry per guild that has
+      // been read back, so the card can answer without a second request.
+      const by_guild = { ...((state.verify && state.verify.by_guild) || {}) };
+      by_guild[guild] = {
+        ok: true,
+        at: Date.now() / 1000,
+        line,
+        channels: facts.channels,
+      };
+      return sendJson(res, 200, { ok: true, verify, line, by_guild });
     }
 
     if (routePath === "/api/autopilot" || routePath === "/api/stop") {

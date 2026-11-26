@@ -410,7 +410,7 @@ async def kill_tree(proc) -> None:
 # *has*. Until now that second half was only reachable from a shell, so the panel
 # could show a green run that never landed a channel. One shared result, read by
 # the route and by /api/state, so a reload still shows the last read-back.
-VERIFY: dict = {"busy": False, "last": {}, "at": 0.0, "guild": ""}
+VERIFY: dict = {"busy": False, "last": {}, "at": 0.0, "guild": "", "by_guild": {}}
 VERIFY_TIMEOUT = 45.0
 
 
@@ -431,17 +431,40 @@ def load_verify() -> None:
     if not isinstance(payload, dict):
         return
     last = payload.get("verify")
-    if not isinstance(last, dict):
+    if isinstance(last, dict):
+        VERIFY.update({
+            "last": last,
+            "at": float(payload.get("at") or 0),
+            "guild": str(payload.get("guild") or ""),
+        })
+    # One badge per guild survives the restart too: the panel is a wall of
+    # servers, and "which of these was actually built" is the whole question.
+    known = payload.get("by_guild")
+    if not isinstance(known, dict):
         return
-    VERIFY.update({
-        "last": last,
-        "at": float(payload.get("at") or 0),
-        "guild": str(payload.get("guild") or ""),
-    })
+    cleaned = {}
+    for key, row in known.items():
+        if not isinstance(row, dict) or not str(key).strip():
+            continue
+        try:
+            cleaned[str(key)] = {
+                "ok": bool(row.get("ok")),
+                "at": float(row.get("at") or 0),
+                "line": str(row.get("line") or ""),
+                "channels": int(row.get("channels") or 0),
+            }
+        except (TypeError, ValueError):
+            continue
+    VERIFY["by_guild"].update(cleaned)
 
 
 def save_verify() -> None:
-    payload = {"verify": VERIFY["last"], "at": VERIFY["at"], "guild": VERIFY["guild"]}
+    payload = {
+        "verify": VERIFY["last"],
+        "at": VERIFY["at"],
+        "guild": VERIFY["guild"],
+        "by_guild": VERIFY["by_guild"],
+    }
     try:
         verify_path().parent.mkdir(parents=True, exist_ok=True)
         verify_path().write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -549,6 +572,7 @@ async def run_verify(guild: str, expect_channels=None, flags: dict | None = None
     VERIFY["last"] = result
     VERIFY["at"] = time.time()
     VERIFY["guild"] = str(guild)
+    VERIFY["by_guild"][str(guild)] = verify_entry(result)
     save_verify()
     return result
 
@@ -569,6 +593,17 @@ def verify_summary(result: dict) -> str:
     return line + " · ok"
 
 
+def verify_entry(result: dict) -> dict:
+    """The compact, per-guild form the server cards render."""
+    facts = result.get("facts") or {}
+    return {
+        "ok": bool(result.get("ok")),
+        "at": time.time(),
+        "line": verify_summary(result),
+        "channels": int(facts.get("channels") or 0),
+    }
+
+
 def verify_snapshot() -> dict:
     """What the panel renders about the last read-back."""
     last = VERIFY["last"] or {}
@@ -580,6 +615,7 @@ def verify_snapshot() -> dict:
         "line": verify_summary(last) if last else "",
         "problems": last.get("problems") or [],
         "facts": last.get("facts") or {},
+        "by_guild": dict(VERIFY["by_guild"]),
     }
 
 
@@ -631,7 +667,12 @@ async def api_verify(request: web.Request) -> web.Response:
     )
     if result is None:
         return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
-    return web.json_response({"ok": True, "verify": result, "line": verify_summary(result)})
+    return web.json_response({
+        "ok": True,
+        "verify": result,
+        "line": verify_summary(result),
+        "by_guild": dict(VERIFY["by_guild"]),
+    })
 
 
 def _auto_verify_guild(argv: list[str]) -> str:

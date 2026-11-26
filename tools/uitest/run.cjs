@@ -107,6 +107,10 @@ async function main() {
     (await d.evaluate('!document.getElementById("btn-verify").disabled')) === true);
   check("no verify note before the first read-back",
     (await d.evaluate('document.getElementById("verify-note").hidden')) === true);
+  check("every card starts unverified",
+    (await d.evaluate('[...document.querySelectorAll(".server-card .server-verify")]'
+      + '.every((el) => el.textContent === "unverified")')) === true,
+    await d.evaluate('[...document.querySelectorAll(".server-card .server-verify")].map((el) => el.textContent).join(",")'));
   await d.click({ selector: "#btn-verify" });
   await sleep(900);
   const verifyNote = await textOf("#verify-note");
@@ -114,6 +118,19 @@ async function main() {
   check("the note is marked ok",
     (await d.evaluate('document.getElementById("verify-note").classList.contains("ok")')) === true);
   check("the note includes the ping verdict", /ok$/.test(verifyNote), verifyNote);
+  const badge = await d.evaluate(
+    `(() => {
+      const card = document.querySelector('.server-card[data-guild="${pickedGuild}"] .server-verify');
+      return card ? { text: card.textContent, cls: card.className, title: card.title } : null;
+    })()`);
+  check("the card it read now carries a badge", Boolean(badge), JSON.stringify(badge));
+  check("the badge says how many channels and that it is ok",
+    /\d+ ch · ok$/.test(badge?.text || ""), badge?.text);
+  check("the badge is green", /(^| )ok( |$)/.test(badge?.cls || ""), badge?.cls);
+  check("the badge tooltip is the full line", /channels/.test(badge?.title || ""), badge?.title);
+  check("the other card is still unverified",
+    (await d.evaluate('document.querySelectorAll(".server-card .server-verify:not(.ok)").length')) === 1,
+    String(await d.evaluate('document.querySelectorAll(".server-card .server-verify:not(.ok)").length')));
   const verifies = await recordedFor("/api/verify");
   check("exactly one verify was sent", verifies.length === 1, String(verifies.length));
   check("it asked about the picked server",

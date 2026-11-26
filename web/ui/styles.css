@@ -370,6 +370,15 @@ input, select { font: inherit; color: inherit; }
 }
 .server-sub { font-size: 11.5px; color: var(--muted-2); margin-top: 2px; }
 .server-dots { display: flex; gap: 5px; align-items: center; }
+.server-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.server-verify {
+  font-size: 10.5px; color: var(--muted-2);
+  border: 1px solid var(--line); border-radius: 6px;
+  padding: 1px 6px; white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.server-verify.ok { color: var(--mint); border-color: var(--mint-dim); background: rgba(61,220,151,.06); }
+.server-verify.bad { color: var(--red); border-color: var(--red-dim); background: var(--red-glow); }
 .bdot {
   width: 7px; height: 7px; border-radius: 50%;
   background: #22282e;

@@ -312,6 +312,11 @@ snap = A.verify_snapshot()
 check("the snapshot carries the line", "250 channels" in snap["line"], snap["line"])
 check("the snapshot is not busy", snap["busy"] is False)
 check("the snapshot remembers the guild", snap["guild"] == "123")
+check("the badge map has this guild", snap["by_guild"].get("123", {}).get("ok") is True,
+      json.dumps(snap["by_guild"]))
+check("the badge carries the channel count", snap["by_guild"]["123"]["channels"] == 250,
+      str(snap["by_guild"]["123"]))
+check("the badge carries the line", "250 channels" in snap["by_guild"]["123"]["line"])
 
 print("=== verify_summary says what is wrong when it is wrong ===")
 check("a clean report ends in ok", A.verify_summary(CANNED).endswith("ok"), A.verify_summary(CANNED))
@@ -395,11 +400,35 @@ check("it was written beside the config", A.verify_path().is_file(), str(A.verif
 saved_verify = json.loads(A.verify_path().read_text(encoding="utf-8"))
 check("the guild is in the file", saved_verify["guild"] == "321", str(saved_verify.get("guild")))
 check("the report is in the file", saved_verify["verify"]["facts"]["channels"] == 250)
-A.VERIFY.update({"last": {}, "at": 0.0, "guild": ""})
+check("the badge is in the file", saved_verify["by_guild"]["321"]["channels"] == 250,
+      json.dumps(saved_verify.get("by_guild")))
+A.VERIFY.update({"last": {}, "at": 0.0, "guild": "", "by_guild": {}})
 A.load_verify()
 check("a restart gets the guild back", A.verify_snapshot()["guild"] == "321",
       A.verify_snapshot()["guild"])
 check("a restart gets the verdict back", A.verify_snapshot()["ok"] is True)
+check("a restart gets the badges back", A.verify_snapshot()["by_guild"].get("321", {}).get("ok") is True,
+      json.dumps(A.verify_snapshot()["by_guild"]))
+
+print("=== a hand-mangled badge file does not take the panel down ===")
+A.VERIFY["by_guild"] = {}
+A.verify_path().write_text(json.dumps({
+    "verify": {"ok": True, "facts": {"channels": 3}},
+    "at": 5,
+    "guild": "77",
+    "by_guild": {
+        "77": {"ok": True, "at": 5, "line": "fine", "channels": 3},
+        "": {"ok": True},
+        "88": {"channels": "lots"},
+        "99": "not a row",
+    },
+}), encoding="utf-8")
+A.load_verify()
+kept = A.verify_snapshot()["by_guild"]
+check("the good row survives", kept.get("77", {}).get("channels") == 3, json.dumps(kept))
+check("a bad channel count is dropped", "88" not in kept, json.dumps(kept))
+check("a non-row is dropped", "99" not in kept, json.dumps(kept))
+check("an empty guild id is dropped", "" not in kept, json.dumps(kept))
 A.verify_path().unlink(missing_ok=True)
 
 print("=== POST /api/verify refuses to read a half-built room ===")

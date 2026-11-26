@@ -20,7 +20,7 @@ const S = {
   run: { active: false, kind: "", started: 0, elapsed: 0 },
   metrics: { msg_s: 0, pings: 0, bans: 0, rps: 48, phase: "" },
   sup: null,
-  verify: { busy: false, ok: false, line: "", at: 0, guild: "" },
+  verify: { busy: false, ok: false, line: "", at: 0, guild: "", by_guild: {} },
   runs: [],
   picked: "",
   selected: new Set(),
@@ -232,6 +232,13 @@ function renderGuilds() {
       const icon = guild.icon
         ? `<img src="https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=64" alt="">`
         : esc((guild.name[0] || "?").toUpperCase());
+      // The badge answers the question the card is for: was this one actually
+      // built, and when was the last time anyone looked? A guild that was never
+      // read back says so instead of pretending to be fine.
+      const seen = (S.verify && S.verify.by_guild && S.verify.by_guild[guild.id]) || null;
+      const badge = seen && seen.line
+        ? `<span class="server-verify ${seen.ok ? "ok" : "bad"}" title="${esc(seen.line)}">${seen.channels} ch · ${seen.ok ? "ok" : "mismatch"}</span>`
+        : `<span class="server-verify">unverified</span>`;
       return `
         <button class="server-card ${picked ? "picked" : ""}" data-guild="${guild.id}">
           <div class="server-top">
@@ -241,7 +248,10 @@ function renderGuilds() {
               <div class="server-sub">${fmt(guild.members)} members${guild.owner ? " · owner" : ""}</div>
             </div>
           </div>
-          <div class="server-dots">${dots}</div>
+          <div class="server-foot">
+            <div class="server-dots">${dots}</div>
+            ${badge}
+          </div>
         </button>`;
     }).join("");
     grid.querySelectorAll(".server-card").forEach((card) =>
@@ -806,13 +816,15 @@ async function runVerify() {
   try {
     const res = await api("/api/verify", { guild: guild.id });
     S.verify = { busy: false, ok: !!res.verify?.ok, line: res.line || "",
-                 at: Date.now() / 1000, guild: guild.id };
+                 at: Date.now() / 1000, guild: guild.id,
+                 by_guild: res.by_guild || (S.verify && S.verify.by_guild) || {} };
     toast(res.line || "read back", !res.verify?.ok);
   } catch (err) {
     S.verify = { ...(S.verify || {}), busy: false };
     toast(err.message, true);
   }
   renderActionBar();
+  renderGuilds();
 }
 
 $("btn-verify").addEventListener("click", runVerify);

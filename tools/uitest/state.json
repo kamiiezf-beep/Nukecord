@@ -129,6 +129,16 @@
     "phase": "",
     "bot": ""
   },
+  "verify": {
+    "busy": false,
+    "at": 0.0,
+    "guild": "",
+    "ok": false,
+    "line": "",
+    "problems": [],
+    "facts": {},
+    "by_guild": {}
+  },
   "supervisor": {
     "enabled": false,
     "spec": {
