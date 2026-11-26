@@ -317,6 +317,31 @@ def open_run(argv: list[str], kind: str) -> dict:
     return row
 
 
+def record_verify_history(guild: str, result: dict, started: float) -> None:
+    """One row for a read-back someone asked for.
+
+    A manual Verify is a run too: it can take fifteen seconds, it can fail,
+    and the operator asks "what did it say last time" about it exactly as
+    often as about a nuke. The sweep writes one row per guild.
+    """
+    rows = read_history()
+    rows.append({
+        "id": f"{int(time.time() * 1000)}-{os.getpid()}-v",
+        "kind": "verify",
+        "argv": ["verify.py", "--guild", str(guild), "--json"],
+        "started": float(started),
+        "ended": time.time(),
+        "code": 0 if result.get("ok") else 1,
+        "guild": str(guild),
+        "dry_run": False,
+        "bots": "",
+        "pings": 0,
+        "bans": 0,
+        "line": verify_summary(result),
+    })
+    write_history(rows)
+
+
 def close_run(row: dict | None, code: int) -> None:
     """Stamp the row open_run wrote. Missing row is not an error."""
     if not row:
@@ -655,6 +680,7 @@ async def api_verify(request: web.Request) -> web.Response:
     kwargs = {}
     if isinstance(timeout, (int, float)):
         kwargs["timeout"] = max(8.0, min(120.0, float(timeout)))
+    started = time.time()
     result = await update_verify(
         guild,
         body.get("expect_channels"),
@@ -667,10 +693,83 @@ async def api_verify(request: web.Request) -> web.Response:
     )
     if result is None:
         return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
+    record_verify_history(guild, result, started)
     return web.json_response({
         "ok": True,
         "verify": result,
         "line": verify_summary(result),
+        "by_guild": dict(VERIFY["by_guild"]),
+    })
+
+
+async def run_verify_sweep(guilds: list[str], expect_channels=None) -> list[dict] | None:
+    """Read every named guild back, one at a time.
+
+    One bot session per read and a 45s ceiling each: in parallel they would
+    rate-limit each other and a sweep would answer slower than a queue.
+    """
+    if VERIFY["busy"]:
+        return None
+    VERIFY["busy"] = True
+    await broadcast_state()
+    results = []
+    try:
+        for guild in guilds:
+            started = time.time()
+            result = await run_verify(guild, expect_channels)
+            record_verify_history(guild, result, started)
+            results.append({
+                "guild": str(guild),
+                "ok": bool(result.get("ok")),
+                "line": verify_summary(result),
+            })
+    finally:
+        VERIFY["busy"] = False
+        await broadcast_state()
+    return results
+
+
+def sweep_summary(results: list[dict]) -> str:
+    ok = sum(1 for row in results if row.get("ok"))
+    if ok == len(results):
+        return f"{ok}/{len(results)} servers read back · all ok"
+    bad = ", ".join(
+        ((VERIFY["by_guild"].get(row["guild"]) or {}).get("line") or row["line"]).split(" · ")[0]
+        for row in results if not row.get("ok")
+    )
+    return f"{ok}/{len(results)} servers read back · mismatch: {bad}"
+
+
+async def api_verify_all(request: web.Request) -> web.Response:
+    body = await request.json() if request.can_read_body else {}
+    body = body or {}
+    if VERIFY["busy"]:
+        return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
+    if child_alive():
+        return web.json_response(
+            {"ok": False, "error": "a run is active — verify after it exits"}, status=409
+        )
+    guilds = body.get("guilds")
+    if not isinstance(guilds, list) or not guilds:
+        # The sweep is "every server the panel shows", so it asks the same
+        # inventory the panel does instead of trusting a client-side list.
+        try:
+            inventory = await hydrate()
+        except Exception as exc:  # noqa: BLE001 - a dead token is not a dead panel
+            return web.json_response(
+                {"ok": False, "error": f"could not hydrate the fleet: {exc}"}, status=502
+            )
+        guilds = [row["id"] for row in inventory.get("guilds") or []]
+    guilds = [str(guild).strip() for guild in guilds if str(guild).strip()][:25]
+    if not guilds:
+        return web.json_response({"ok": False, "error": "no servers to read back"}, status=400)
+    results = await run_verify_sweep(guilds, body.get("expect_channels"))
+    if results is None:
+        return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
+    return web.json_response({
+        "ok": True,
+        "results": results,
+        "line": sweep_summary(results),
         "by_guild": dict(VERIFY["by_guild"]),
     })
 
@@ -1460,6 +1559,7 @@ def build_app() -> web.Application:
             web.post("/api/supervisor", api_supervisor),
             web.post("/api/spec", api_spec),
             web.post("/api/verify", api_verify),
+            web.post("/api/verify_all", api_verify_all),
             web.post("/api/stop", api_stop),
             web.get("/api/log", api_log),
             web.get("/api/log/export", api_log_export),

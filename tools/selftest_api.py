@@ -439,6 +439,76 @@ check("409 while a run is active", status == 409, str(status))
 check("the refusal says when to try again", "run is active" in payload["error"], payload["error"])
 A.child_alive = original_alive
 
+print("=== a manual read-back is a run too ===")
+A.write_history([])
+A._verify_child = _stub_child
+status, payload = call(A.api_verify, {"guild": "444"})
+check("200", status == 200, str(status))
+rows = A.read_history()
+check("one row was written", len(rows) == 1, str(len(rows)))
+row = rows[0] if rows else {}
+check("it is a verify row", row.get("kind") == "verify", str(row.get("kind")))
+check("exit 0 for a clean report", row.get("code") == 0, str(row.get("code")))
+check("it names the guild", row.get("guild") == "444", str(row.get("guild")))
+check("it keeps the verdict line", "250 channels" in str(row.get("line")), str(row.get("line")))
+check("it is not marked a dry run", row.get("dry_run") is False, str(row.get("dry_run")))
+
+print("=== verify all: one read per server, one row per read ===")
+A.write_history([])
+A.VERIFY["by_guild"] = {}
+status, payload = call(A.api_verify_all, {"guilds": ["111", "222"]})
+check("200", status == 200, str(status))
+check("two results", len(payload.get("results") or []) == 2, json.dumps(payload)[:120])
+check("both are ok", all(r.get("ok") for r in payload.get("results") or []))
+check("the line counts them", "2/2 servers read back" in payload.get("line", ""), payload.get("line"))
+check("both badges came back", set(payload.get("by_guild") or {}) == {"111", "222"},
+      json.dumps(sorted(payload.get("by_guild") or {})))
+check("two history rows", len(A.read_history()) == 2, str(len(A.read_history())))
+
+A.VERIFY["busy"] = True
+status, payload = call(A.api_verify_all, {"guilds": ["111"]})
+check("409 while a read is in flight", status == 409, str(status))
+A.VERIFY["busy"] = False
+
+original_alive = A.child_alive
+A.child_alive = lambda: True
+status, payload = call(A.api_verify_all, {"guilds": ["111"]})
+check("409 while a run is active", status == 409, str(status))
+A.child_alive = original_alive
+
+print("=== verify all with no list asks the inventory, not the client ===")
+original_hydrate = A.hydrate
+
+
+async def _stub_hydrate(force=False):
+    _stub_hydrate.calls = getattr(_stub_hydrate, "calls", 0) + 1
+    return {"guilds": [{"id": "900", "name": "nine"}]}
+
+
+A.hydrate = _stub_hydrate
+A.write_history([])
+status, payload = call(A.api_verify_all, {})
+check("200 with an empty body", status == 200, str(status))
+check("the inventory was asked", getattr(_stub_hydrate, "calls", 0) == 1)
+check("the one server was read", [r["guild"] for r in payload.get("results") or []] == ["900"],
+      json.dumps(payload.get("results")))
+
+
+async def _stub_empty(force=False):
+    return {"guilds": []}
+
+
+A.hydrate = _stub_empty
+status, payload = call(A.api_verify_all, {})
+check("400 when there is nothing to read", status == 400, str(status))
+A.hydrate = original_hydrate
+
+print("=== a sweep's failure line names the server, not the timestamp ===")
+A.VERIFY["by_guild"] = {"5": {"ok": False, "line": "badplace · channels 3 · roles 1 · topics 0 · channels 3 < expected 250"}}
+line = A.sweep_summary([{"guild": "5", "ok": False, "line": "badplace · something"}])
+check("it names the guild", "badplace" in line, line)
+check("it counts the good ones", line.startswith("0/1"), line)
+
 print("=== run history: open, close, newest first, capped ===")
 A.write_history([])
 row = A.open_run(["nuke_fleet.py", "--bots", "b1,b2", "--guilds", "42"], "nuke")

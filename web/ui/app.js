@@ -279,6 +279,13 @@ function renderActionBar() {
   vbtn.disabled = running || !!verify.busy || !guild;
   vbtn.classList.toggle("busy", !!verify.busy);
   vbtn.textContent = verify.busy ? "Reading…" : "Verify";
+  const vall = $("btn-verify-all");
+  if (vall) {
+    // The sweep asks about every server the panel shows, so it needs at least
+    // one and it is just as blocked by a running child as the single read.
+    vall.disabled = running || !!verify.busy || !S.guilds.length;
+    vall.textContent = S.sweeping ? "Reading all…" : "Verify all";
+  }
   const note = $("verify-note");
   if (verify.line) {
     note.hidden = false;
@@ -828,6 +835,28 @@ async function runVerify() {
 }
 
 $("btn-verify").addEventListener("click", runVerify);
+
+async function runVerifyAll() {
+  if (!S.guilds.length) return toast("no servers to read back", true);
+  if (S.verify && S.verify.busy) return;
+  S.sweeping = true;
+  S.verify = { ...(S.verify || {}), busy: true };
+  renderActionBar();
+  try {
+    const res = await api("/api/verify_all", { guilds: S.guilds.map((g) => g.id) });
+    S.verify = { ...(S.verify || {}), busy: false, by_guild: res.by_guild || {} };
+    const bad = (res.results || []).filter((row) => !row.ok);
+    toast(res.line || "read back", bad.length > 0);
+  } catch (err) {
+    S.verify = { ...(S.verify || {}), busy: false };
+    toast(err.message, true);
+  }
+  S.sweeping = false;
+  renderActionBar();
+  renderGuilds();
+}
+
+$("btn-verify-all").addEventListener("click", runVerifyAll);
 
 $("btn-arm").addEventListener("click", async () => {
   const armed = !!(S.sup && S.sup.enabled);

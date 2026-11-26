@@ -139,6 +139,24 @@ async function main() {
     verifies[0]?.body.expect_channels === undefined, JSON.stringify(verifies[0]?.body || {}));
   check("a toast confirms the read-back", (await count(".toast")) >= 1, String(await count(".toast")));
 
+  console.log("\n=== verify all: every server gets read, one call ===");
+  check("the sweep button is enabled",
+    (await d.evaluate('!document.getElementById("btn-verify-all").disabled')) === true);
+  await d.click({ selector: "#btn-verify-all" });
+  await sleep(900);
+  const sweeps = await recordedFor("/api/verify_all");
+  check("one sweep was sent", sweeps.length === 1, String(sweeps.length));
+  const wanted = await d.evaluate('[...document.querySelectorAll(".server-card")].map((c) => c.dataset.guild)');
+  check("it named every server on the panel",
+    JSON.stringify(sweeps[0]?.body.guilds) === JSON.stringify(wanted),
+    `${JSON.stringify(sweeps[0]?.body.guilds)} vs ${JSON.stringify(wanted)}`);
+  check("both cards are now verified",
+    (await d.evaluate('document.querySelectorAll(".server-card .server-verify.ok").length')) === 2,
+    String(await d.evaluate('document.querySelectorAll(".server-card .server-verify.ok").length')));
+  const sweepToasts = await d.evaluate('[...document.querySelectorAll(".toast")].map((t) => t.textContent)');
+  check("the toast counts the sweep", sweepToasts.some((t) => /2\/2 servers read back · all ok/.test(t)),
+    JSON.stringify(sweepToasts));
+
   console.log("\n=== export: the whole ring comes back as a file ===");
   check("the export button is in the log tools",
     (await count("#btn-export-log")) === 1, String(await count("#btn-export-log")));

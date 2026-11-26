@@ -145,6 +145,28 @@ async function route(req, res) {
       return sendJson(res, 200, { ok: true, pid: 4242 });
     }
 
+    if (routePath === "/api/verify_all") {
+      record(routePath, body);
+      const state = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
+      const ids = Array.isArray(body.guilds) && body.guilds.length
+        ? body.guilds.map(String)
+        : state.guilds.map((g) => g.id);
+      const by_guild = { ...((state.verify && state.verify.by_guild) || {}) };
+      const results = ids.map((id) => {
+        const row = state.guilds.find((g) => g.id === id) || state.guilds[0];
+        const channels = state.omega.channels;
+        const line = `${row.name} · ${channels} channels · 8 roles · ${channels - 2} topics · ok`;
+        by_guild[id] = { ok: true, at: Date.now() / 1000, line, channels };
+        return { guild: id, ok: true, line };
+      });
+      return sendJson(res, 200, {
+        ok: true,
+        results,
+        line: `${results.length}/${results.length} servers read back · all ok`,
+        by_guild,
+      });
+    }
+
     if (routePath === "/api/verify") {
       record(routePath, body);
       const state = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));

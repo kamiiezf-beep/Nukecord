@@ -412,6 +412,7 @@ input, select { font: inherit; color: inherit; }
   transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
 }
 .verify-btn:hover { border-color: var(--muted); background: rgba(255,255,255,.03); }
+.verify-btn.all { font-size: 11px; padding-left: 10px; padding-right: 10px; color: var(--muted); }
 .verify-btn:disabled { color: var(--muted-2); border-color: var(--line-soft); cursor: not-allowed; }
 .verify-btn.busy { color: var(--muted); }
 .nuke-btn {
