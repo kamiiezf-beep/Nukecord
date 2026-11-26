@@ -109,7 +109,13 @@ class Supervisor:
             return state
         if isinstance(stored, dict):
             for key, value in stored.items():
-                if key in state and isinstance(value, type(state[key])):
+                if key not in state:
+                    continue
+                default = state[key]
+                # A None default means "any scalar": last_exit is written as an
+                # int and would otherwise be dropped on every reload, which made
+                # a crashed run read as clean after a shell restart.
+                if default is None or isinstance(value, type(default)):
                     state[key] = value
         # A restart of the shell must not resurrect a stale backoff window.
         state["next_at"] = float(state.get("next_at") or 0.0)
@@ -338,6 +344,13 @@ class Supervisor:
             self.state["attempts"] = 0
             self.state["backoff_s"] = 0.0
             self.state["last_error"] = ""
+            if not self.state.get("enabled"):
+                # A run started by hand is not the supervisor's cycle. Nothing
+                # follows it, so promising a next cycle would be a lie in the log.
+                self.state["next_at"] = 0.0
+                self.save()
+                self.emit("[SUP] clean exit — supervisor idle", "good")
+                return
             self.state["next_at"] = now + interval
             self.save()
             self.emit(f"[SUP] clean exit — next cycle in {interval:.0f}s", "good")
@@ -356,6 +369,11 @@ class Supervisor:
             self.state["last_error"] = f"exit {code} · quota wall ({self.state['quota_hits']} 429s)"
             self.state["quota_hits"] = 0
             self.rotate()
+        if not self.state.get("enabled"):
+            self.state["next_at"] = 0.0
+            self.save()
+            self.emit(f"[SUP] exit {code} — supervisor idle", "warn")
+            return
         self.save()
         self.emit(
             f"[SUP] exit {code} — retry {attempts} in {backoff:.0f}s"
@@ -395,7 +413,7 @@ class Supervisor:
         target = int(self.state.get("cycles_target") or 0)
         done = int(self.state.get("cycles_ok") or 0)
         fails = int(self.state.get("fails") or 0)
-        bots = max(1, int(spec.get("bot_count") or 1))
+        bots = max(1, int(spec.get("bot_count") or len(spec.get("bots") or []) or 1))
         channels = max(1, int(spec.get("channels") or 1))
         messages = max(1, int(spec.get("messages") or 1))
         per_cycle = bots * channels * messages
