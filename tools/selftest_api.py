@@ -388,6 +388,48 @@ check("a nuke-all has no guild",
 
 A._verify_child = original_child
 
+print("=== run history: open, close, newest first, capped ===")
+A.write_history([])
+row = A.open_run(["nuke_fleet.py", "--bots", "b1,b2", "--guilds", "42"], "nuke")
+check("the row is on disk", len(A.read_history()) == 1)
+check("it names the guild", row["guild"] == "42", str(row.get("guild")))
+check("it names the bots", row["bots"] == "b1,b2", str(row.get("bots")))
+check("code starts unknown", row["code"] is None, str(row.get("code")))
+A.METRICS["pings"] = 99
+A.close_run(row, 0)
+saved = A.read_history()[-1]
+check("the exit code is stamped", saved["code"] == 0, str(saved.get("code")))
+check("the end time is stamped", saved["ended"] > 0, str(saved.get("ended")))
+check("the pings are stamped", saved["pings"] == 99, str(saved.get("pings")))
+
+A.open_run(["nuke_fleet.py", "--guilds", "43", "--dry-run"], "nuke")
+check("a dry run is recorded as one", A.read_history()[-1]["dry_run"] is True)
+check("a dry run has no guild to verify", A.read_history()[-1]["guild"] == "")
+newest = A.history_snapshot()
+check("newest first", newest[0]["guild"] == "" and newest[-1]["guild"] == "42", str([r["guild"] for r in newest]))
+check("the snapshot is bounded", len(A.history_snapshot(1)) == 1)
+
+for index in range(60):
+    A.open_run(["nuke_fleet.py", "--guilds", str(index)], "nuke")
+check("the file is capped at the limit", len(A.read_history()) == A.HISTORY_LIMIT,
+      str(len(A.read_history())))
+A.write_history([])
+
+print("=== GET /api/log/export is the whole ring as a file ===")
+A.LOG.clear()
+A.log("hello from the selftest")
+A.log("and a second line", "warn")
+res = asyncio.run(A.api_log_export(Req({}, {})))
+check("200", res.status == 200, str(res.status))
+check("plain text", res.content_type == "text/plain", res.content_type)
+check("an attachment", "attachment" in (res.headers.get("Content-Disposition") or ""),
+      str(res.headers.get("Content-Disposition")))
+exported = res.text
+check("the lines are there", "hello from the selftest" in exported and "and a second line" in exported)
+check("each line is stamped", exported.splitlines()[0][:4].isdigit(), exported.splitlines()[0][:20])
+check("the level rides along", "warn" in exported)
+check("the file ends in one newline", exported.endswith("\n") and not exported.endswith("\n\n"))
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

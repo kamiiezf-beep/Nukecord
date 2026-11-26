@@ -222,6 +222,19 @@ async function route(req, res) {
     return sendJson(res, 404, { ok: false, error: "no route " + routePath });
   }
 
+  if (routePath === "/api/log/export") {
+    // Same shape as api_log_export: a plain-text attachment.
+    const body = "2026-01-01 00:00:00  good  [NUKE] exited code=0\n";
+    res.writeHead(200, {
+      "Content-Type": "text/plain; charset=utf-8",
+      "Content-Length": Buffer.byteLength(body),
+      "Content-Disposition": 'attachment; filename="nukecord-test.log"',
+      "Cache-Control": "no-store",
+    });
+    res.end(body);
+    return undefined;
+  }
+
   if (routePath === "/api/log") return sendJson(res, 200, { ok: true, rows: [], seq: 0 });
   if (routePath === "/api/metrics") return sendJson(res, 200, { ok: true, metrics: {} });
 

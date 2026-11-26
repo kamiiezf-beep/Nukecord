@@ -261,8 +261,86 @@ async def hydrate(force: bool = False) -> dict:
 # ---------------------------------------------------------------------------
 # child processes
 # ---------------------------------------------------------------------------
-RUN: dict = {"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": []}
+RUN: dict = {"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [], "row": None}
 METRICS: dict = {"msg_s": 0.0, "pings": 0, "bans": 0, "rps": 48.0, "phase": "", "bot": ""}
+
+# ---------------------------------------------------------------------------
+# run history — what the last N runs were, and how they ended
+# ---------------------------------------------------------------------------
+HISTORY_LIMIT = 50
+
+
+def history_path() -> Path:
+    # Beside the config, not in TEMP: the operator asked what the last runs
+    # were after a restart, and a temp sweep would take the answer with it.
+    return config_path().parent / "runs.json"
+
+
+def read_history() -> list[dict]:
+    target = history_path()
+    if not target.is_file():
+        return []
+    try:
+        rows = json.loads(target.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return []
+    return [row for row in rows if isinstance(row, dict)][-HISTORY_LIMIT:]
+
+
+def write_history(rows: list[dict]) -> None:
+    target = history_path()
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(rows[-HISTORY_LIMIT:], indent=2), encoding="utf-8")
+    except OSError as exc:
+        log(f"[history] could not save: {exc}", "warn")
+
+
+def open_run(argv: list[str], kind: str) -> dict:
+    """The row a run starts as. Kept in RUN so pump can finish it."""
+    guild = _auto_verify_guild(argv)
+    row = {
+        "id": f"{int(time.time() * 1000)}-{os.getpid()}",
+        "kind": kind,
+        "argv": [Path(part).name if index == 0 else part for index, part in enumerate(argv)],
+        "started": time.time(),
+        "ended": 0.0,
+        "code": None,
+        "guild": guild,
+        "dry_run": "--dry-run" in argv,
+        "bots": next((argv[i + 1] for i, a in enumerate(argv) if a == "--bots"), ""),
+        "pings": 0,
+        "bans": 0,
+    }
+    rows = read_history() + [row]
+    write_history(rows)
+    return row
+
+
+def close_run(row: dict | None, code: int) -> None:
+    """Stamp the row open_run wrote. Missing row is not an error."""
+    if not row:
+        return
+    rows = read_history()
+    for candidate in rows:
+        if candidate.get("id") == row.get("id"):
+            candidate.update({
+                "ended": time.time(),
+                "code": int(code),
+                "pings": int(METRICS.get("pings") or 0),
+                "bans": int(METRICS.get("bans") or 0),
+            })
+            break
+    else:
+        return
+    write_history(rows)
+
+
+def history_snapshot(limit: int = 12) -> list[dict]:
+    rows = read_history()[-limit:]
+    rows.reverse()
+    return rows
+
 
 PINGS_RE = re.compile(r"(\d[\d,]*)\s+pings")
 RATE_RE = re.compile(r"([\d.]+)\s+msg/s")
@@ -543,9 +621,11 @@ async def pump(proc, label: str) -> None:
     code = await proc.wait()
     log(f"[{label}] exited code={code}", "good" if code == 0 else "bad")
     argv = list(RUN["argv"]) if RUN["proc"] is proc else []
+    row = RUN.get("row") if RUN["proc"] is proc else None
     if RUN["proc"] is proc:
-        RUN.update({"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": []})
+        RUN.update({"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [], "row": None})
         supervisor().note_exit(code)
+    close_run(row, code)
     await broadcast_state()
     # The run said it was done; now ask Discord whether it was. A clean fleet
     # run reads back on its own so the panel never shows a green run that
@@ -574,7 +654,8 @@ async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> di
         stderr=asyncio.subprocess.STDOUT,
         creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0),
     )
-    RUN.update({"proc": proc, "kind": kind, "started": time.time(), "argv": argv})
+    RUN.update({"proc": proc, "kind": kind, "started": time.time(), "argv": argv,
+                "row": open_run(argv, kind)})
     METRICS.update({"msg_s": 0.0, "pings": 0, "bans": 0, "phase": "", "bot": ""})
     if kind == "autopilot":
         supervisor().note_spawn(supervisor().remaining())
@@ -593,6 +674,7 @@ async def broadcast_state() -> None:
         "metrics": dict(METRICS),
         "supervisor": supervisor().snapshot(live_state()),
         "verify": verify_snapshot(),
+        "runs": history_snapshot(),
     }
     for queue in list(CLIENTS):
         try:
@@ -644,7 +726,8 @@ async def api_state(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status=500)
     return web.json_response({"ok": True, **data, "run": run_snapshot(), "metrics": METRICS,
                               "supervisor": supervisor().snapshot(live_state()),
-                              "verify": verify_snapshot()})
+                              "verify": verify_snapshot(),
+                              "runs": history_snapshot()})
 
 
 async def api_panel(request: web.Request) -> web.Response:
@@ -1205,6 +1288,31 @@ async def api_log(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "rows": rows, "seq": _seq})
 
 
+async def api_log_export(request: web.Request) -> web.Response:
+    """The whole ring as one downloadable file.
+
+    The browser has only seen the lines that arrived while it was open; this is
+    what a session actually printed, including the start-up it missed. UTC
+    stamps in front so the file can be lined up with a Discord audit log.
+    """
+    stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    lines = [
+        time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(row["ts"])) + "  "
+        + f"{row['level']:<5} {row['text']}"
+        for row in LOG
+    ]
+    body = "\n".join(lines) + ("\n" if lines else "")
+    return web.Response(
+        text=body,
+        content_type="text/plain",
+        charset="utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="nukecord-{stamp}.log"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 async def api_stream(request: web.Request) -> web.StreamResponse:
     response = web.StreamResponse(
         headers={
@@ -1265,6 +1373,7 @@ def build_app() -> web.Application:
             web.post("/api/verify", api_verify),
             web.post("/api/stop", api_stop),
             web.get("/api/log", api_log),
+            web.get("/api/log/export", api_log_export),
             web.get("/api/stream", api_stream),
             web.get("/api/metrics", api_metrics),
         ]

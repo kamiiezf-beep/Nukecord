@@ -107,6 +107,32 @@ async function main() {
     verifies[0]?.body.expect_channels === 20, JSON.stringify(verifies[0]?.body || {}));
   check("a toast confirms the read-back", (await count(".toast")) >= 1, String(await count(".toast")));
 
+  console.log("\n=== export: the whole ring comes back as a file ===");
+  check("the export button is in the log tools",
+    (await count("#btn-export-log")) === 1, String(await count("#btn-export-log")));
+  const exported = await fetch(`${mockUrl}/api/log/export`);
+  check("it is served as plain text",
+    (exported.headers.get("content-type") || "").startsWith("text/plain"),
+    exported.headers.get("content-type") || "");
+  check("it is an attachment",
+    (exported.headers.get("content-disposition") || "").includes("attachment"),
+    exported.headers.get("content-disposition") || "");
+  check("the body is the log", (await exported.text()).includes("[NUKE] exited code=0"));
+
+  console.log("\n=== history: recent runs render from state ===");
+  check("autopilot view opens", await showView("autopilot"));
+  check("two runs are listed", (await count(".run-row:not(.head)")) === 2,
+    String(await count(".run-row:not(.head)")));
+  const firstRun = await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[0].textContent');
+  const secondRun = await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[1].textContent');
+  check("the newest run is first",
+    firstRun.includes("1574582874718609468") && secondRun.includes("guild 1"),
+    `${firstRun} | ${secondRun}`);
+  check("a clean run is marked ok", (await count(".run-row .ok")) === 1,
+    String(await count(".run-row .ok")));
+  check("a failed run is marked bad", (await count(".run-row .bad")) === 1,
+    String(await count(".run-row .bad")));
+
   console.log("\n=== settings: the HTML ceiling matches the API ceiling ===");
   check("channels input caps at 500",
     (await d.evaluate('document.getElementById("cfg-channels").max')) === "500");
@@ -188,6 +214,40 @@ async function main() {
   await sleep(400);
   check("the settings command lands on settings",
     (await d.evaluate('document.getElementById("view-settings").classList.contains("enter")')) === true);
+
+  console.log("\n=== keyboard: navigation, the command box, and escape ===");
+  await showView("deploy");
+  await d.press("2");
+  await sleep(250);
+  check("2 goes to fleet",
+    (await d.evaluate('document.getElementById("view-fleet").classList.contains("enter")')) === true);
+  await d.press("4");
+  await sleep(250);
+  check("4 goes to the log",
+    (await d.evaluate('document.getElementById("view-log").classList.contains("enter")')) === true);
+  await d.press("/");
+  await sleep(150);
+  check("slash puts the caret in the command box",
+    (await d.evaluate("document.activeElement.id")) === "cmd");
+  await d.press("3");
+  await sleep(200);
+  check("a digit typed into the box does not navigate",
+    (await d.evaluate('document.getElementById("view-log").classList.contains("enter")')) === true);
+  await d.evaluate("document.activeElement.blur()");
+  await sleep(100);
+
+  await showView("deploy");
+  const openGuild = await d.evaluate('document.querySelector(".server-card").dataset.guild');
+  await d.click({ selector: '.server-card[data-guild="' + openGuild + '"]' });
+  await sleep(250);
+  await d.press("n");
+  await sleep(350);
+  check("n opens the nuke spec",
+    (await d.evaluate('document.getElementById("modal").classList.contains("show")')) === true);
+  await d.press("Escape");
+  await sleep(250);
+  check("escape closes it",
+    (await d.evaluate('document.getElementById("modal").classList.contains("show")')) === false);
 
   console.log("\n=== console ===");
   const logs = await d.consoleLogs({ clear: false });

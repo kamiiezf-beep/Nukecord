@@ -180,6 +180,16 @@
           </div>
           <canvas class="spark" id="spark" width="900" height="90"></canvas>
         </div>
+
+        <div class="section" style="margin-top:28px">
+          <div class="section-head">
+            <div class="section-title">Recent runs</div>
+            <div class="section-hint">what the fleet did, newest first — survives a restart</div>
+          </div>
+          <div class="runs" id="run-history">
+            <div class="runs-empty">No runs yet.</div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -199,6 +209,7 @@
             <span>auto-scroll</span>
           </label>
           <div class="spacer" style="margin-left:auto"></div>
+          <button class="btn ghost" id="btn-export-log" title="Download every line this session printed">Export</button>
           <button class="btn ghost" id="btn-clear-log">Clear</button>
         </div>
         <div class="log-body" id="log-body"></div>

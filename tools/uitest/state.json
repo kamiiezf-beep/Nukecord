@@ -210,5 +210,45 @@
       "pings_total": 1242,
       "next_move": "target reached \u2014 raise the cycle target to keep going"
     }
-  }
+  },
+  "runs": [
+    {
+      "id": "fixture-a",
+      "kind": "nuke",
+      "argv": [
+        "nuke_fleet.py",
+        "--bots",
+        "b1,b2",
+        "--guilds",
+        "1574582874718609468"
+      ],
+      "started": 1795687000.0,
+      "ended": 1795687042.0,
+      "code": 0,
+      "guild": "1574582874718609468",
+      "dry_run": false,
+      "bots": "b1,b2",
+      "pings": 1440,
+      "bans": 0
+    },
+    {
+      "id": "fixture-b",
+      "kind": "nuke",
+      "argv": [
+        "nuke_fleet.py",
+        "--bots",
+        "b1",
+        "--guilds",
+        "1"
+      ],
+      "started": 1795686000.0,
+      "ended": 1795686015.0,
+      "code": 1,
+      "guild": "1",
+      "dry_run": false,
+      "bots": "b1",
+      "pings": 0,
+      "bans": 0
+    }
+  ]
 }

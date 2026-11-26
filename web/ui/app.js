@@ -21,6 +21,7 @@ const S = {
   metrics: { msg_s: 0, pings: 0, bans: 0, rps: 48, phase: "" },
   sup: null,
   verify: { busy: false, ok: false, line: "", at: 0, guild: "" },
+  runs: [],
   picked: "",
   selected: new Set(),
   search: "",
@@ -109,6 +110,42 @@ function render() {
   renderNav();
   renderEngine();
   renderPulse();
+  renderRuns();
+}
+
+/* --------------------------------------------------------- recent runs */
+function fmtDuration(seconds) {
+  const total = Math.max(0, Math.round(seconds || 0));
+  if (total < 60) return `${total}s`;
+  const mins = Math.floor(total / 60);
+  if (mins < 60) return `${mins}m ${String(total % 60).padStart(2, "0")}s`;
+  return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m`;
+}
+
+function renderRuns() {
+  const host = $("run-history");
+  if (!host) return;
+  const rows = S.runs || [];
+  if (!rows.length) {
+    host.innerHTML = `<div class="runs-empty">No runs yet.</div>`;
+    return;
+  }
+  const head = `<div class="run-row head"><span>run</span><span>server / argv</span>`
+    + `<span>took</span><span>code</span><span>pings</span><span>when</span></div>`;
+  host.innerHTML = head + rows.map((row) => {
+    const when = row.started ? new Date(row.started * 1000).toLocaleString("en-GB",
+      { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
+    const took = row.ended && row.started ? fmtDuration(row.ended - row.started)
+      : (row.started ? "running" : "—");
+    const code = row.code == null ? `<span class="warn">—</span>`
+      : row.code === 0 ? `<span class="ok">0</span>` : `<span class="bad">${row.code}</span>`;
+    const label = row.dry_run ? "dry run" : (row.kind || "run");
+    const target = row.guild ? `guild ${esc(row.guild)}` : (row.bots ? `bots ${esc(row.bots)}` : "");
+    return `<div class="run-row"><span class="k">${esc(label)}</span>`
+      + `<span class="g">${target || esc((row.argv || []).slice(1, 4).join(" "))}</span>`
+      + `<span>${took}</span><span>${code}</span>`
+      + `<span>${fmt(row.pings || 0)}</span><span>${when}</span></div>`;
+  }).join("");
 }
 
 /* --------------------------------------------------------------- pulse */
@@ -478,6 +515,7 @@ function connectStream() {
       S.metrics = payload.metrics;
       applySup(payload.supervisor);
       if (payload.verify) S.verify = payload.verify;
+      if (payload.runs) { S.runs = payload.runs; renderRuns(); }
       renderMeters();
       renderActionBar();
       renderNav();
@@ -530,6 +568,7 @@ async function boot(force = false) {
     S.metrics = data.metrics || S.metrics;
     S.sup = data.supervisor || S.sup;
     if (data.verify) S.verify = data.verify;
+    S.runs = data.runs || [];
     S.config_path = data.config_path;
 
     S.picked = S.panel.last_guild && S.guilds.some((g) => g.id === S.panel.last_guild)
@@ -575,6 +614,60 @@ $("log-search").addEventListener("input", (event) => {
 $("btn-clear-log").addEventListener("click", () => {
   S.log = [];
   $("log-body").innerHTML = "";
+});
+
+$("btn-export-log").addEventListener("click", () => {
+  // A real download, not window.open: the server sends it as an attachment,
+  // and a click on a synthetic anchor keeps the page exactly where it is.
+  const a = document.createElement("a");
+  a.href = "/api/log/export";
+  a.download = "";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast("log export started");
+});
+
+/* -------------------------------------------------------- key bindings */
+// One-key navigation, the way a terminal-driven hand expects. Never fires
+// while typing: the command box and every field keep their own keys.
+const VIEW_KEYS = { 1: "deploy", 2: "fleet", 3: "autopilot", 4: "log", 5: "settings" };
+
+function typingIn(event) {
+  const el = event.target;
+  if (!el || !el.tagName) return false;
+  const tag = el.tagName.toLowerCase();
+  return tag === "input" || tag === "textarea" || tag === "select" || el.isContentEditable;
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    if ($("modal").classList.contains("show")) {
+      closeModal();
+      event.preventDefault();
+    }
+    return;
+  }
+  if (typingIn(event) || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (VIEW_KEYS[event.key]) {
+    show(VIEW_KEYS[event.key]);
+    event.preventDefault();
+    return;
+  }
+  if (event.key === "/") {
+    $("cmd").focus();
+    event.preventDefault();
+    return;
+  }
+  if (event.key === "v") {
+    if (!$("btn-verify").disabled) runVerify();
+    event.preventDefault();
+    return;
+  }
+  if (event.key === "n" && !S.run.active) {
+    if (!$("btn-nuke").disabled) $("btn-nuke").click();
+    event.preventDefault();
+  }
 });
 
 /* ---------------------------------------------------------------- modal */
@@ -823,6 +916,7 @@ const COMMANDS = {
   fleet: () => show("fleet"),
   settings: () => show("settings"),
   clear: () => $("btn-clear-log").click(),
+  export: () => $("btn-export-log").click(),
 };
 
 $("cmd").addEventListener("keydown", async (event) => {
