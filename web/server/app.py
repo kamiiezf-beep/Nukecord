@@ -325,6 +325,209 @@ async def kill_tree(proc) -> None:
         pass
 
 
+# ---------------------------------------------------------------------------
+# verify — ask Discord what is actually there
+# ---------------------------------------------------------------------------
+# The pipeline prints what it *tried*. `tools/verify.py` prints what Discord
+# *has*. Until now that second half was only reachable from a shell, so the panel
+# could show a green run that never landed a channel. One shared result, read by
+# the route and by /api/state, so a reload still shows the last read-back.
+VERIFY: dict = {"busy": False, "last": {}, "at": 0.0, "guild": ""}
+VERIFY_TIMEOUT = 45.0
+
+
+def _json_object(text: str) -> dict:
+    """First JSON object in a stdout blob, or {}.
+
+    verify.py prints its report with json.dumps(indent=2), but a library warning
+    can land on the same stream first, so the parse starts at the first brace
+    instead of at character zero.
+    """
+    start = text.find("{")
+    if start < 0:
+        return {}
+    try:
+        value, _end = json.JSONDecoder().raw_decode(text[start:])
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+async def _verify_child(argv: list[str], timeout: float) -> tuple[int, str]:
+    """Run verify.py once and hand back (exit code, output).
+
+    Kept separate from everything else on purpose: nothing above this line knows
+    Discord exists, so a test can stand in for the network by replacing this one
+    function.
+    """
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
+    env["CONFIG_PATH"] = str(config_path())
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=str(ROOT),
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        out, _err = await asyncio.wait_for(proc.communicate(), timeout)
+    except asyncio.TimeoutError:
+        await kill_tree(proc)
+        return 124, ""
+    return int(proc.returncode or 0), out.decode("utf-8", "replace")
+
+
+def verify_argv(guild: str, expect_channels=None, flags: dict | None = None) -> list[str]:
+    flags = flags or {}
+    argv = child_cmd("verify.py") + [
+        "--config", str(config_path()),
+        "--guild", str(guild),
+        "--json",
+    ]
+    got = clamp_count("channels", expect_channels)
+    if got is not None:
+        argv += ["--expect-channels", str(got)]
+    if flags.get("expect_name"):
+        argv += ["--expect-name", str(flags["expect_name"])]
+    if flags.get("expect_icon"):
+        argv.append("--expect-icon")
+    if flags.get("expect_topics"):
+        argv.append("--expect-topics")
+    return argv
+
+
+async def run_verify(guild: str, expect_channels=None, flags: dict | None = None,
+                     timeout: float = VERIFY_TIMEOUT) -> dict:
+    """One read-back, logged, shared. Returns the dict the route sends back."""
+    argv = verify_argv(guild, expect_channels, flags)
+    log(f"[verify] reading back guild {guild}…")
+    code, out = await _verify_child(argv, timeout)
+    payload = _json_object(out)
+
+    if code == 124:
+        result = {"guild": str(guild), "facts": None, "problems": [], "ok": False,
+                  "error": f"timed out after {timeout:.0f}s"}
+    elif not payload:
+        result = {"guild": str(guild), "facts": None, "problems": [], "ok": False,
+                  "error": f"verify printed nothing usable (exit {code})"}
+    else:
+        result = payload
+
+    facts = result.get("facts") or {}
+    problems = result.get("problems") or []
+    name = facts.get("name") or result.get("guild") or guild
+    if result.get("ok"):
+        messages = (result.get("messages") or {}).get("sampled_pings", 0)
+        log(
+            f"[verify] {name}: {facts.get('channels', 0)} channels · "
+            f"{facts.get('roles', 0)} roles · {messages} pings sampled · ok",
+            "good",
+        )
+    else:
+        detail = "; ".join(str(p) for p in problems[:3]) or result.get("error") or "not ok"
+        log(f"[verify] {name}: {detail}", "bad")
+
+    VERIFY["last"] = result
+    VERIFY["at"] = time.time()
+    VERIFY["guild"] = str(guild)
+    return result
+
+
+def verify_summary(result: dict) -> str:
+    """One line for the panel: what landed, and what did not."""
+    facts = result.get("facts") or {}
+    if not facts:
+        return result.get("error") or "could not read the guild back"
+    problems = result.get("problems") or []
+    line = (
+        f"{facts.get('name') or result.get('guild')} · "
+        f"{facts.get('channels', 0)} channels · {facts.get('roles', 0)} roles · "
+        f"{facts.get('topics', 0)} topics"
+    )
+    if problems:
+        return line + " · " + "; ".join(str(p) for p in problems[:2])
+    return line + " · ok"
+
+
+def verify_snapshot() -> dict:
+    """What the panel renders about the last read-back."""
+    last = VERIFY["last"] or {}
+    return {
+        "busy": VERIFY["busy"],
+        "at": VERIFY["at"],
+        "guild": VERIFY["guild"],
+        "ok": bool(last.get("ok")),
+        "line": verify_summary(last) if last else "",
+        "problems": last.get("problems") or [],
+        "facts": last.get("facts") or {},
+    }
+
+
+async def update_verify(guild: str, expect_channels=None, flags: dict | None = None) -> dict | None:
+    """One read-back at a time, announced to the page. None while one runs."""
+    if VERIFY["busy"]:
+        return None
+    VERIFY["busy"] = True
+    await broadcast_state()
+    try:
+        return await run_verify(guild, expect_channels, flags)
+    finally:
+        VERIFY["busy"] = False
+        await broadcast_state()
+
+
+async def api_verify(request: web.Request) -> web.Response:
+    body = await request.json() if request.can_read_body else {}
+    body = body or {}
+    guild = str(body.get("guild") or "").strip()
+    panel = deploy.read_panel(config_path())
+    if not guild:
+        guild = str(panel.get("last_guild") or "")
+    if not guild:
+        return web.json_response(
+            {"ok": False, "error": "pick a server, or pass ?guild="}, status=400
+        )
+    if VERIFY["busy"]:
+        return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
+    timeout = body.get("timeout")
+    kwargs = {}
+    if isinstance(timeout, (int, float)):
+        kwargs["timeout"] = max(8.0, min(120.0, float(timeout)))
+    result = await update_verify(
+        guild,
+        body.get("expect_channels"),
+        {
+            "expect_name": body.get("expect_name") or "",
+            "expect_icon": bool(body.get("expect_icon")),
+            "expect_topics": bool(body.get("expect_topics")),
+        },
+        **kwargs,
+    )
+    if result is None:
+        return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
+    return web.json_response({"ok": True, "verify": result, "line": verify_summary(result)})
+
+
+def _auto_verify_guild(argv: list[str]) -> str:
+    """The guild a finished run should be read back from, or "".
+
+    Only a live single-guild fleet run earns a read-back: a dry run never
+    touched Discord, and a nuke-all has no one guild to ask about.
+    """
+    if "--dry-run" in argv:
+        return ""
+    guild = ""
+    for index, arg in enumerate(argv):
+        if arg == "--guilds" and index + 1 < len(argv):
+            guild = argv[index + 1]
+        elif arg.startswith("--guilds="):
+            guild = arg.split("=", 1)[1]
+    return guild.split(",")[0].strip() if guild else ""
+
+
 async def pump(proc, label: str) -> None:
     """Relay a child's stdout to the log and to the metrics chip."""
     assert proc.stdout is not None
@@ -339,10 +542,18 @@ async def pump(proc, label: str) -> None:
         log(line)
     code = await proc.wait()
     log(f"[{label}] exited code={code}", "good" if code == 0 else "bad")
+    argv = list(RUN["argv"]) if RUN["proc"] is proc else []
     if RUN["proc"] is proc:
         RUN.update({"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": []})
         supervisor().note_exit(code)
     await broadcast_state()
+    # The run said it was done; now ask Discord whether it was. A clean fleet
+    # run reads back on its own so the panel never shows a green run that
+    # landed nothing, and a bad one reads back too — the problems are the
+    # useful half of a failure.
+    guild = _auto_verify_guild(argv)
+    if label == "NUKE" and guild and not VERIFY["busy"]:
+        await update_verify(guild)
 
 
 async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> dict:
@@ -381,6 +592,7 @@ async def broadcast_state() -> None:
         "run": run_snapshot(),
         "metrics": dict(METRICS),
         "supervisor": supervisor().snapshot(live_state()),
+        "verify": verify_snapshot(),
     }
     for queue in list(CLIENTS):
         try:
@@ -431,7 +643,8 @@ async def api_state(request: web.Request) -> web.Response:
     except Exception as exc:  # noqa: BLE001
         return web.json_response({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status=500)
     return web.json_response({"ok": True, **data, "run": run_snapshot(), "metrics": METRICS,
-                              "supervisor": supervisor().snapshot(live_state())})
+                              "supervisor": supervisor().snapshot(live_state()),
+                              "verify": verify_snapshot()})
 
 
 async def api_panel(request: web.Request) -> web.Response:
@@ -1049,6 +1262,7 @@ def build_app() -> web.Application:
             web.post("/api/autopilot", api_autopilot),
             web.post("/api/supervisor", api_supervisor),
             web.post("/api/spec", api_spec),
+            web.post("/api/verify", api_verify),
             web.post("/api/stop", api_stop),
             web.get("/api/log", api_log),
             web.get("/api/stream", api_stream),

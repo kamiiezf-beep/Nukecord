@@ -101,7 +101,12 @@
       </div>
 
       <div class="action-bar">
-        <div class="action-note" id="action-note">Pick a server to begin.</div>
+        <div class="action-col">
+          <div class="action-note" id="action-note">Pick a server to begin.</div>
+          <div class="action-sub" id="verify-note" hidden></div>
+        </div>
+        <button class="verify-btn" id="btn-verify" disabled
+                title="Ask Discord what is actually in this server">Verify</button>
         <button class="nuke-btn" id="btn-nuke" disabled>Nuke</button>
       </div>
     </section>

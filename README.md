@@ -146,6 +146,14 @@ config, one message per line in the GUI. Omega can override them with
   Flip **autopilot** and the same button launches the autonomous loop instead;
   while it runs the button reads **STOP** and kills the process tree.
 
+  **Verify** sits beside NUKE and does one thing: asks Discord what is actually
+  in the picked server — channel count, role count, topics, icon — and reports
+  the difference under the action note. A clean single-guild NUKE triggers the
+  same read-back on its own when the child exits, so a green run can never be
+  the last word. The last read-back is part of `/api/state`, and
+  `POST /api/verify {"guild": "...", "expect_channels": 250}` runs one on
+  demand (409 while another is in flight).
+
 Measurement tools:
 
 ```

@@ -249,6 +249,145 @@ check("a string is not a bool", payload["panel"]["dry_run"] is False, str(payloa
 check("a number is not a guild id", payload["panel"]["last_guild"] == "", str(payload["panel"]["last_guild"]))
 check("disk agrees", on_disk()["panel"]["selected"] == ["b1"])
 
+print("=== _json_object finds the report past a leading warning ===")
+check("a bare object parses", A._json_object('{"ok": true}') == {"ok": True})
+check("a warning line before it is skipped",
+      A._json_object('warning: something\n{"a": 1}') == {"a": 1})
+check("trailing noise is ignored", A._json_object('{"a": 1} then more') == {"a": 1})
+check("no brace is empty", A._json_object("nope") == {})
+check("broken JSON is empty, not an exception", A._json_object('{"a": ') == {})
+check("a bare array is not an object", A._json_object("[1, 2]") == {})
+
+print("=== verify_argv builds the read-back command ===")
+argv = A.verify_argv("123", None, None)
+check("the script is verify.py", any(part.endswith("verify.py") for part in argv), str(argv[:3]))
+check("the config is passed explicitly", "--config" in argv)
+check("the guild is passed", argv[argv.index("--guild") + 1] == "123")
+check("json output is requested", "--json" in argv)
+check("no expectation means no flag", "--expect-channels" not in argv)
+argv = A.verify_argv("123", 9000, {"expect_name": "GETFUCKED", "expect_icon": True, "expect_topics": True})
+check("the channel count is clamped like every other surface",
+      argv[argv.index("--expect-channels") + 1] == "500",
+      str(argv))
+check("the name expectation rides along", argv[argv.index("--expect-name") + 1] == "GETFUCKED")
+check("icon expectation is a flag", "--expect-icon" in argv)
+check("topic expectation is a flag", "--expect-topics" in argv)
+
+CANNED = {
+    "guild": "123", "bot": "bot1", "bot_key": "b1",
+    "facts": {"id": "123", "name": "GETFUCKED", "channels": 250, "text_channels": 248,
+              "roles": 8, "topics": 248, "icon": True, "description": "x"},
+    "messages": {"sampled_messages": 40, "sampled_pings": 37},
+    "problems": [], "ok": True,
+}
+
+
+async def _stub_child(argv, timeout):
+    _stub_child.argv = argv
+    return 0, json.dumps(CANNED, indent=2)
+
+
+async def _stub_timeout(argv, timeout):
+    return 124, ""
+
+
+async def _stub_garbage(argv, timeout):
+    return 0, "Traceback (most recent call last):\n  ...\nRuntimeError: boom"
+
+
+async def _stub_fail(argv, timeout):
+    bad = dict(CANNED, ok=False, problems=["channels 0, expected 250"])
+    return 1, json.dumps(bad)
+
+
+original_child = A._verify_child
+
+print("=== run_verify reads a clean report and logs why ===")
+A._verify_child = _stub_child
+result = asyncio.run(A.run_verify("123"))
+check("ok", result["ok"] is True)
+check("the facts survive", result["facts"]["channels"] == 250)
+check("the argv carried the guild", "--guild" in _stub_child.argv)
+snap = A.verify_snapshot()
+check("the snapshot carries the line", "250 channels" in snap["line"], snap["line"])
+check("the snapshot is not busy", snap["busy"] is False)
+check("the snapshot remembers the guild", snap["guild"] == "123")
+
+print("=== verify_summary says what is wrong when it is wrong ===")
+check("a clean report ends in ok", A.verify_summary(CANNED).endswith("ok"), A.verify_summary(CANNED))
+check("a problem is named", "channels 0" in A.verify_summary(dict(CANNED, problems=["channels 0"])),
+      A.verify_summary(dict(CANNED, problems=["channels 0"])))
+check("no facts falls back to the error",
+      A.verify_summary({"error": "timed out after 45s"}) == "timed out after 45s")
+check("no facts and no error still says something",
+      A.verify_summary({}) == "could not read the guild back")
+
+print("=== run_verify refuses to invent a report ===")
+A._verify_child = _stub_timeout
+result = asyncio.run(A.run_verify("123", timeout=45))
+check("a timeout is not ok", result["ok"] is False)
+check("the timeout is named", "timed out" in (result.get("error") or ""), str(result))
+check("the snapshot mirrors it", A.verify_snapshot()["ok"] is False)
+
+A._verify_child = _stub_garbage
+result = asyncio.run(A.run_verify("123"))
+check("unparseable stdout is not ok", result["ok"] is False)
+check("the exit code is in the error", "exit 0" in (result.get("error") or ""), str(result))
+
+A._verify_child = _stub_fail
+result = asyncio.run(A.run_verify("123"))
+check("a failing report keeps its problems", result["problems"] == ["channels 0, expected 250"], str(result["problems"]))
+check("the snapshot does not claim ok", A.verify_snapshot()["ok"] is False)
+check("the line carries the problem", "channels 0" in A.verify_snapshot()["line"])
+
+print("=== update_verify runs one at a time ===")
+A.VERIFY.update({"busy": True})
+refused = asyncio.run(A.update_verify("123"))
+check("a second read-back is refused", refused is None)
+A.VERIFY.update({"busy": False})
+
+print("=== POST /api/verify needs a guild, takes the panel's ===")
+A._verify_child = _stub_child
+write_cfg({"channels": 250})
+A.deploy.write_panel({**A.deploy.PANEL_DEFAULTS, "last_guild": ""}, CFG)
+status, payload = call(A.api_verify, {})
+check("400 with nothing picked", status == 400, str(status))
+check("the error says how to fix it", "guild" in payload["error"], payload["error"])
+
+A.deploy.write_panel({**A.deploy.PANEL_DEFAULTS, "last_guild": "987"}, CFG)
+status, payload = call(A.api_verify, {})
+check("200 once the panel names a server", status == 200, str(status))
+check("it verified the panel's guild", _stub_child.argv[_stub_child.argv.index("--guild") + 1] == "987",
+      str(_stub_child.argv))
+check("the line comes back with it", "250 channels" in payload["line"], payload["line"])
+
+status, payload = call(A.api_verify, {"guild": "555", "expect_channels": 9000,
+                                       "expect_name": "GETFUCKED", "expect_icon": True})
+check("200", status == 200, str(status))
+check("an explicit guild wins", _stub_child.argv[_stub_child.argv.index("--guild") + 1] == "555")
+check("the expectation is clamped on the way out", "500" in _stub_child.argv, str(_stub_child.argv))
+check("the name is passed", "--expect-name" in _stub_child.argv)
+
+A.VERIFY.update({"busy": True})
+status, payload = call(A.api_verify, {"guild": "555"})
+check("409 while a read-back runs", status == 409, str(status))
+check("the refusal is explained", "already running" in payload["error"], payload["error"])
+A.VERIFY.update({"busy": False, "last": {}, "at": 0.0, "guild": ""})
+
+print("=== a finished run picks the guild it should read back ===")
+check("a live single-guild fleet run earns a read-back",
+      A._auto_verify_guild(["nuke_fleet.py", "--bots", "b1", "--guilds", "123"]) == "123")
+check("a comma list uses the first guild",
+      A._auto_verify_guild(["nuke_fleet.py", "--guilds", "123,456"]) == "123")
+check("--guilds=value parses too",
+      A._auto_verify_guild(["nuke_fleet.py", "--guilds=123"]) == "123")
+check("a dry run never earns one",
+      A._auto_verify_guild(["nuke_fleet.py", "--guilds", "123", "--dry-run"]) == "")
+check("a nuke-all has no guild",
+      A._auto_verify_guild(["nuke_fleet.py", "--bots", "b1"]) == "")
+
+A._verify_child = original_child
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

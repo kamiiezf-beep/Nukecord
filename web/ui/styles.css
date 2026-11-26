@@ -387,6 +387,23 @@ input, select { font: inherit; color: inherit; }
 }
 .action-note { font-size: 12px; color: var(--muted); min-width: 0; }
 .action-note b { color: var(--text); font-weight: 600; }
+.action-col { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.action-sub { font-size: 11px; color: var(--muted-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.action-sub.ok { color: var(--green, #4ade80); }
+.action-sub.bad { color: var(--red); }
+.verify-btn {
+  height: 44px; padding: 0 20px;
+  border-radius: 10px;
+  font-size: 12px; font-weight: 600;
+  letter-spacing: 0.04em; text-transform: uppercase;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid var(--line);
+  transition: border-color var(--fast) var(--ease), background var(--fast) var(--ease);
+}
+.verify-btn:hover { border-color: var(--muted); background: rgba(255,255,255,.03); }
+.verify-btn:disabled { color: var(--muted-2); border-color: var(--line-soft); cursor: not-allowed; }
+.verify-btn.busy { color: var(--muted); }
 .nuke-btn {
   margin-left: auto;
   height: 44px; padding: 0 30px;

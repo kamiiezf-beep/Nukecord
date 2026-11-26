@@ -20,6 +20,7 @@ const S = {
   run: { active: false, kind: "", started: 0, elapsed: 0 },
   metrics: { msg_s: 0, pings: 0, bans: 0, rps: 48, phase: "" },
   sup: null,
+  verify: { busy: false, ok: false, line: "", at: 0, guild: "" },
   picked: "",
   selected: new Set(),
   search: "",
@@ -213,7 +214,24 @@ function renderActionBar() {
   const all = !!S.panel.nuke_all;
   const guild = S.guilds.find((g) => g.id === S.picked);
   const btn = $("btn-nuke");
+  const vbtn = $("btn-verify");
   const running = S.run.active;
+
+  // Verify is always about one guild, so it stays off during a run and while
+  // nuke-all is armed. A read-back against a server the fleet is still
+  // writing to would report a half-built room as a failure.
+  const verify = S.verify || {};
+  vbtn.disabled = running || !!verify.busy || !guild;
+  vbtn.classList.toggle("busy", !!verify.busy);
+  vbtn.textContent = verify.busy ? "Reading…" : "Verify";
+  const note = $("verify-note");
+  if (verify.line) {
+    note.hidden = false;
+    note.textContent = verify.line;
+    note.className = "action-sub " + (verify.ok ? "ok" : "bad");
+  } else {
+    note.hidden = true;
+  }
 
   if (running) {
     btn.textContent = "Stop";
@@ -459,6 +477,7 @@ function connectStream() {
       S.run = payload.run;
       S.metrics = payload.metrics;
       applySup(payload.supervisor);
+      if (payload.verify) S.verify = payload.verify;
       renderMeters();
       renderActionBar();
       renderNav();
@@ -510,6 +529,7 @@ async function boot(force = false) {
     S.run = data.run || S.run;
     S.metrics = data.metrics || S.metrics;
     S.sup = data.supervisor || S.sup;
+    if (data.verify) S.verify = data.verify;
     S.config_path = data.config_path;
 
     S.picked = S.panel.last_guild && S.guilds.some((g) => g.id === S.panel.last_guild)
@@ -666,6 +686,29 @@ async function stopRun() {
   } catch (err) { toast(err.message, true); }
 }
 
+async function runVerify() {
+  const guild = S.guilds.find((g) => g.id === S.picked);
+  if (!guild) return toast("pick a server first", true);
+  if (S.verify && S.verify.busy) return;
+  S.verify = { ...(S.verify || {}), busy: true };
+  renderActionBar();
+  try {
+    const res = await api("/api/verify", {
+      guild: guild.id,
+      expect_channels: S.omega.channels,
+    });
+    S.verify = { busy: false, ok: !!res.verify?.ok, line: res.line || "",
+                 at: Date.now() / 1000, guild: guild.id };
+    toast(res.line || "read back", !res.verify?.ok);
+  } catch (err) {
+    S.verify = { ...(S.verify || {}), busy: false };
+    toast(err.message, true);
+  }
+  renderActionBar();
+}
+
+$("btn-verify").addEventListener("click", runVerify);
+
 $("btn-arm").addEventListener("click", async () => {
   const armed = !!(S.sup && S.sup.enabled);
   try {
@@ -770,6 +813,7 @@ $("account-chip").addEventListener("click", () => {
 /* ----------------------------------------------------------- command box */
 const COMMANDS = {
   nuke: () => $("btn-nuke").click(),
+  verify: () => $("btn-verify").click(),
   auto: () => $("btn-arm").click(),
   autopilot: () => $("btn-arm").click(),
   stop: () => stopRun(),

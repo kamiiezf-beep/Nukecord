@@ -84,6 +84,29 @@ async function main() {
   check("note names the picked server", note.includes("bot(s) selected"), note);
   check("nuke is enabled", (await d.evaluate('!document.getElementById("btn-nuke").disabled')) === true);
 
+  console.log("\n=== verify: the button asks Discord and shows the answer ===");
+  const pickedGuild = await d.evaluate(
+    'document.querySelector(".server-card.picked")?.dataset.guild || ""');
+  check("a server is picked at boot", Boolean(pickedGuild), pickedGuild);
+  check("verify is enabled with a server picked",
+    (await d.evaluate('!document.getElementById("btn-verify").disabled')) === true);
+  check("no verify note before the first read-back",
+    (await d.evaluate('document.getElementById("verify-note").hidden')) === true);
+  await d.click({ selector: "#btn-verify" });
+  await sleep(900);
+  const verifyNote = await textOf("#verify-note");
+  check("the note reports the read-back", /channels/.test(verifyNote) && /roles/.test(verifyNote), verifyNote);
+  check("the note is marked ok",
+    (await d.evaluate('document.getElementById("verify-note").classList.contains("ok")')) === true);
+  check("the note includes the ping verdict", /ok$/.test(verifyNote), verifyNote);
+  const verifies = await recordedFor("/api/verify");
+  check("exactly one verify was sent", verifies.length === 1, String(verifies.length));
+  check("it asked about the picked server",
+    verifies[0]?.body.guild === pickedGuild, `${verifies[0]?.body.guild} vs ${pickedGuild}`);
+  check("it carried the live channel budget",
+    verifies[0]?.body.expect_channels === 20, JSON.stringify(verifies[0]?.body || {}));
+  check("a toast confirms the read-back", (await count(".toast")) >= 1, String(await count(".toast")));
+
   console.log("\n=== settings: the HTML ceiling matches the API ceiling ===");
   check("channels input caps at 500",
     (await d.evaluate('document.getElementById("cfg-channels").max')) === "500");

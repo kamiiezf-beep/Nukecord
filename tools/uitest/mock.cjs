@@ -145,6 +145,27 @@ async function route(req, res) {
       return sendJson(res, 200, { ok: true, pid: 4242 });
     }
 
+    if (routePath === "/api/verify") {
+      record(routePath, body);
+      const state = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
+      const guild = String(body.guild || state.guilds[0].id);
+      const row = state.guilds.find((g) => g.id === guild) || state.guilds[0];
+      const wanted = clampCount("channels", body.expect_channels);
+      // A report shaped exactly like tools/verify.py's --json output.
+      const facts = {
+        id: row.id, name: row.name, channels: wanted ?? state.omega.channels,
+        text_channels: (wanted ?? state.omega.channels) - 2, roles: 8,
+        topics: (wanted ?? state.omega.channels) - 2, icon: true, description: "",
+      };
+      const verify = {
+        guild, bot: "bot1", bot_key: "b1", facts,
+        messages: { sampled_messages: 40, sampled_pings: 37 },
+        problems: [], ok: true,
+      };
+      const line = `${facts.name} · ${facts.channels} channels · ${facts.roles} roles · ${facts.topics} topics · ok`;
+      return sendJson(res, 200, { ok: true, verify, line });
+    }
+
     if (routePath === "/api/autopilot" || routePath === "/api/stop") {
       record(routePath, body);
       return sendJson(res, 200, { ok: true, note: "nothing running" });
