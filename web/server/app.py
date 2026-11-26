@@ -680,6 +680,10 @@ PRESET_WORDS = {
     "everything": ("push", 400, 20),
 }
 
+# Used only when the live config carries no omega.phases, so a spec always has
+# a phase list to show. The engine still reads the real list from omega.
+DEFAULT_PHASES = ["rebrand", "purge", "create", "flood", "roles"]
+
 
 def build_spec(text: str) -> dict:
     """Rewrite a sentence into the exact shape the engine takes.
@@ -726,17 +730,28 @@ def build_spec(text: str) -> dict:
     if not bots:
         bots = [bot["key"] for bot in roster]
 
-    preset_key, channels, messages = PRESET_WORDS.get("fast")
+    # Order of authority: a number typed in the sentence beats a preset word,
+    # which beats the live config. The engine resolves its own counts from
+    # omega at run time (see api_nuke), so seeding the spec from omega here is
+    # what keeps the preview and the actual run reporting the same numbers.
+    omega_cfg = read_cfg().get("omega") or {}
+    preset_key = "config"
+    channels = int(omega_cfg.get("channels") or 120)
+    messages = int(omega_cfg.get("messages_per_channel") or 6)
+    channels_source = messages_source = "config"
     for word, preset in PRESET_WORDS.items():
         if word in low:
             preset_key, channels, messages = preset
+            channels_source = messages_source = "preset"
             break
     channel_hit = re.search(r"(\d{1,4})\s*(?:channels|chans|ch)", low)
     if channel_hit:
         channels = max(1, min(500, int(channel_hit.group(1))))
+        channels_source = "text"
     message_hit = re.search(r"(\d{1,3})\s*(?:messages|msgs|msg)", low)
     if message_hit:
         messages = max(1, min(100, int(message_hit.group(1))))
+        messages_source = "text"
 
     cycles = 0
     cycle_hit = re.search(r"(\d{1,4})\s*(?:cycles?|rounds?|passes|times)\b", low)
@@ -766,10 +781,12 @@ def build_spec(text: str) -> dict:
         "bot_count": max(1, len(bots)),
         "channels": channels,
         "messages": messages,
+        "channels_source": channels_source,
+        "messages_source": messages_source,
         "cycles": cycles,
         "interval": interval,
         "preset": preset_key,
-        "phases": ["rebrand", "purge", "create", "flood", "roles"],
+        "phases": list(omega_cfg.get("phases") or DEFAULT_PHASES),
         "expect_name": "",
         "expect_icon": True,
         "expect_topics": True,
