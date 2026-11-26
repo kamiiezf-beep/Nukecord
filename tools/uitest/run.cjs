@@ -29,6 +29,20 @@ function check(name, ok, detail = "") {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A toast lives ~2.6 s, but the paint can land a frame or three after the click
+// that caused it. Poll instead of guessing, so the check tests the behaviour
+// rather than the scheduler.
+async function waitForCount(selector, minimum = 1, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  let seen = 0;
+  while (Date.now() < deadline) {
+    seen = await d.evaluate(`document.querySelectorAll(${JSON.stringify(selector)}).length`);
+    if (seen >= minimum) return seen;
+    await sleep(100);
+  }
+  return seen;
+}
+
 async function recordedFor(route) {
   const res = await fetch(`${mockUrl}/api/_rec`);
   const { rows } = await res.json();
@@ -401,7 +415,7 @@ async function main() {
   check("the box count follows the save", (await textOf("#content-channel-count")) === "2",
     await textOf("#content-channel-count"));
   check("a toast confirms the save",
-    (await count(".toast")) >= 1, String(await count(".toast")));
+    (await waitForCount(".toast")) >= 1, String(await count(".toast")));
 
   await d.click({ selector: "#content-attach-every" });
   await d.type({ selector: "#content-attach-every" }, "5", { clear: true });
@@ -430,6 +444,25 @@ async function main() {
   check("the input cleared after adding", (await value("#media-url")) === "", await value("#media-url"));
   check("the chip count grew", (await count(".media-chip")) === beforeChips + 1,
     `${await count(".media-chip")} vs ${beforeChips + 1}`);
+
+  console.log("\n=== content: grab a remote file onto disk ===");
+  await d.click({ selector: "#media-url" });
+  await d.type({ selector: "#media-url" }, "https://example.test/grab/cool.png", { clear: true });
+  await d.click({ selector: "#btn-media-fetch" });
+  await sleep(900);
+  const grabs = await recordedFor("/api/media/fetch");
+  check("grab asks the server to download it", grabs.length === 1,
+    JSON.stringify(grabs.map((row) => row.body)));
+  check("it sends the URL as a list",
+    JSON.stringify(grabs[0]?.body?.urls) === JSON.stringify(["https://example.test/grab/cool.png"]),
+    JSON.stringify(grabs[0]?.body));
+  check("the grabbed file became a chip", (await count('.media-chip[data-ref="cool.png"]')) === 1,
+    String(await count('.media-chip[data-ref="cool.png"]')));
+  check("the grabbed file joined the pool",
+    ((await recordedFor("/api/content")).filter((row) => "media" in (row.body || {})).pop()?.body.media || [])
+      .includes("cool.png"),
+    JSON.stringify((await recordedFor("/api/content")).filter((row) => "media" in (row.body || {})).pop()?.body.media));
+  check("the box cleared after the grab", (await value("#media-url")) === "", await value("#media-url"));
 
   console.log("\n=== content: one live message, no nuke ===");
   await d.click({ selector: "#btn-content-preview" });

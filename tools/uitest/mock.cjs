@@ -204,6 +204,39 @@ async function route(req, res) {
     return sendBytes(res, 200, "image/png", fs.readFileSync(SAMPLE_PNG));
   }
 
+  if (routePath === "/api/media/fetch" && req.method === "POST") {
+    const body = await readBody(req);
+    record("/api/media/fetch", body);
+    const urls = Array.isArray(body.urls) ? body.urls : [body.url];
+    const stored = [];
+    const failed = [];
+    for (const raw of urls) {
+      const ref = String(raw || "").trim();
+      if (!/^https?:\/\//i.test(ref)) {
+        failed.push({ url: ref, error: "not an http(s) URL" });
+        continue;
+      }
+      const tail = ref.split("?")[0].split("#")[0].split("/").pop() || "grabbed";
+      const name = safeMediaName(/\.[a-z0-9]{2,5}$/i.test(tail) ? tail : `${tail}.png`);
+      if (!name) {
+        failed.push({ url: ref, error: "not a media extension" });
+        continue;
+      }
+      const size = 1234;
+      mediaState.files = mediaState.files.filter((file) => file.name !== name);
+      mediaState.files.push({ name, size });
+      mediaState.files.sort((a, b) => a.name.localeCompare(b.name));
+      stored.push({ name, size, url: ref });
+    }
+    return sendJson(res, stored.length ? 200 : 400, {
+      ok: Boolean(stored.length),
+      stored,
+      failed,
+      files: mediaState.files,
+      error: stored.length ? "" : "nothing usable in those URLs",
+    });
+  }
+
   if (routePath === "/api/preview" && req.method === "POST") {
     const body = await readBody(req);
     record("/api/preview", body);

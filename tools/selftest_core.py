@@ -15,6 +15,7 @@ expectation that broke, and the process exits 1 so a build script can gate on it
 from __future__ import annotations
 
 import asyncio
+import re
 import sys
 import types
 from pathlib import Path
@@ -85,6 +86,15 @@ def test_helpers() -> None:
     check("render {n}", render("nuke-{n}", 7) == "nuke-8")
     check("render {rand} is digits", render("{rand}", 0).isdigit())
     check("render empty template", render("", 3) == "")
+    check("render {date} is a date", re.fullmatch(r"\d{4}-\d{2}-\d{2}", render("{date}")) is not None,
+          render("{date}"))
+    check("render {time} is a clock", re.fullmatch(r"\d{2}:\d{2}:\d{2}", render("{time}")) is not None,
+          render("{time}"))
+    check("render {unix} is seconds", render("{unix}").isdigit() and len(render("{unix}")) == 10,
+          render("{unix}"))
+    check("a message mixes index and clock",
+          re.fullmatch(r"nuked 5 at \d{2}:\d{2}:\d{2}", render("nuked {i} at {time}", 5)) is not None,
+          render("nuked {i} at {time}", 5))
     check("pick from pool", pick(["a"]) == "a")
     check("pick fallback", pick([], "x") == "x")
 

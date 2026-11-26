@@ -138,7 +138,7 @@
           <div class="section">
             <div class="section-head">
               <div class="section-title">Message pools</div>
-              <div class="section-hint">one per line · {i} index · {n} index+1 · {rand} noise</div>
+              <div class="section-hint">one per line · {i} index · {n} index+1 · {rand} noise · {date} {time} now</div>
             </div>
             <label class="content-field">
               <span>channel messages <em id="content-channel-count">0</em></span>
@@ -174,9 +174,10 @@
               <div class="drop-sub">png · jpg · gif · webp · mp4 · webm · mp3 · up to 8 MiB</div>
               <input type="file" id="media-file" accept="image/*,video/*,audio/*" hidden>
             </div>
-            <div class="content-row">
+            <div class="content-row grab">
               <input class="field" id="media-url" placeholder="https://…/image.png" autocomplete="off">
               <button class="btn ghost" id="btn-media-url">Add URL</button>
+              <button class="btn ghost" id="btn-media-fetch" title="Download the URL into the media folder">Grab</button>
             </div>
             <div class="media-list" id="media-list"></div>
           </div>

@@ -468,6 +468,76 @@ async def api_preview(request: web.Request) -> web.Response:
     })
 
 
+async def api_media_fetch(request: web.Request) -> web.Response:
+    """Pull remote refs into the media folder so they stop depending on a host.
+
+    The engine downloads a URL at send time anyway; this is for the case where
+    the operator wants the bytes on disk — a link that may rot, or a file they
+    want to see sitting in the pool as a real size.
+    """
+    body = await request.json() if request.can_read_body else {}
+    body = body or {}
+    raw = body.get("urls") if isinstance(body.get("urls"), list) else [body.get("url")]
+    wanted: list[str] = []
+    for item in raw:
+        ref = str(item or "").strip()
+        if ref.lower().startswith(("http://", "https://")) and ref not in wanted:
+            wanted.append(ref)
+    if not wanted:
+        return web.json_response({"ok": False, "error": "give one or more http(s) URLs"}, status=400)
+    if len(wanted) > 10:
+        return web.json_response({"ok": False, "error": "ten URLs per call"}, status=400)
+
+    import aiohttp
+
+    import media as media_engine
+
+    folder = media_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+
+    stored: list[dict] = []
+    failed: list[dict] = []
+    session_timeout = aiohttp.ClientTimeout(total=media_engine.TIMEOUT_SECONDS)
+    try:
+        async with aiohttp.ClientSession(timeout=session_timeout, trust_env=True) as session:
+            for ref in wanted:
+                loaded = await media_engine.load_ref(session, ref)
+                if loaded is None:
+                    failed.append({"url": ref, "error": "refused or unreachable"})
+                    continue
+                blob, name = loaded
+                safe = safe_media_name(name)
+                if not safe:
+                    failed.append({"url": ref, "error": "not a media extension"})
+                    continue
+                name = safe
+                target = folder / name
+                try:
+                    temp = folder / (name + ".part")
+                    temp.write_bytes(blob)
+                    os.replace(temp, target)
+                except OSError as exc:
+                    failed.append({"url": ref, "error": str(exc)[:120]})
+                    continue
+                stored.append({"name": name, "size": len(blob), "url": ref})
+    except aiohttp.ClientError as exc:
+        return web.json_response(
+            {"ok": False, "error": f"network: {type(exc).__name__}: {exc}"[:200]}, status=502)
+
+    if stored:
+        log(f"[api] media fetched: {', '.join(row['name'] for row in stored)}")
+    return web.json_response({
+        "ok": bool(stored),
+        "stored": stored,
+        "failed": failed,
+        "files": media_files(),
+        "error": "" if stored else "nothing usable in those URLs",
+    }, status=200 if stored else 400)
+
+
 def _guild_rows(state: dict) -> list[dict]:
     """Flatten every manageable guild with per-bot presence, deduped by id."""
     rows: dict[str, dict] = {}
@@ -1945,6 +2015,7 @@ def build_app() -> web.Application:
             web.post("/api/media", api_media),
             web.delete("/api/media", api_media),
             web.get("/api/media/raw", api_media_raw),
+            web.post("/api/media/fetch", api_media_fetch),
             web.post("/api/preview", api_preview),
             web.post("/api/content", api_content),
             web.post("/api/nuke", api_nuke),

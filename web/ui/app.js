@@ -665,6 +665,40 @@ $("btn-content-save").addEventListener("click", async () => {
   catch (err) { toast(err.message, true); }
 });
 
+// Same URL box, other verb: pull the bytes down now and pool the file by name,
+// so the pool stops depending on a host that might rot before the run.
+async function grabMediaUrl() {
+  const input = $("media-url");
+  const button = $("btn-media-fetch");
+  const ref = input.value.trim();
+  if (!ref) return;
+  if (!/^https?:\/\//i.test(ref)) {
+    toast("needs to start with http:// or https://", true);
+    return;
+  }
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "grabbing…";
+  try {
+    const res = await api("/api/media/fetch", { urls: [ref] });
+    const landed = (res.stored || []).map((row) => row.name);
+    if (!landed.length) throw new Error((res.failed && res.failed[0] && res.failed[0].error) || "nothing landed");
+    const refs = contentRefs();
+    const merged = refs.concat(landed.filter((name) => !refs.includes(name)));
+    adoptContent({ ...S.content, files: res.files || S.content.files });
+    await putRefs(merged);
+    input.value = "";
+    toast(`grabbed ${landed.join(", ")}`);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+$("btn-media-fetch").addEventListener("click", grabMediaUrl);
+
 // One message, one pooled file, sent through the bot's own REST token so the
 // pool can be eyeballed in Discord without spending a nuke on it.
 async function sendPreview() {

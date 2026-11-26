@@ -727,6 +727,45 @@ check("the folder is empty again",
 status, payload = call(A.api_media, method="GET")
 check("GET lists the refs too", "refs" in payload, str(payload))
 
+print("=== grabbing a remote file onto disk ===")
+import media as _media_engine
+
+grabbed: list[str] = []
+
+
+async def fake_load_ref(session, ref):
+    grabbed.append(ref)
+    if "bad" in ref:
+        return None
+    return b"\x89PNG\r\n\x1a\n" + b"\x00" * 16, "grabbed.png"
+
+
+original_load_ref = _media_engine.load_ref
+_media_engine.load_ref = fake_load_ref
+try:
+    status, payload = call(A.api_media_fetch, {"urls": ["https://x.test/a.png", "https://x.test/bad.png"]})
+    check("a grab with one good URL is 200", status == 200, f"{status} {payload}")
+    check("the good one is stored", [row["name"] for row in payload.get("stored") or []] == ["grabbed.png"],
+          str(payload.get("stored")))
+    check("the bad one is reported, not fatal",
+          [row["url"] for row in payload.get("failed") or []] == ["https://x.test/bad.png"],
+          str(payload.get("failed")))
+    check("the bytes are on disk", (A.media_dir() / "grabbed.png").read_bytes().startswith(b"\x89PNG"))
+    check("both refs were routed to the loader", grabbed == ["https://x.test/a.png", "https://x.test/bad.png"],
+          str(grabbed))
+
+    status, payload = call(A.api_media_fetch, {"urls": ["file:///C:/Windows/win.ini"]})
+    check("a file:// ref is a 400", status == 400, str(status))
+    status, payload = call(A.api_media_fetch, {})
+    check("no URL is a 400", status == 400, str(status))
+    status, payload = call(A.api_media_fetch, {"urls": [f"https://x.test/{i}.png" for i in range(11)]})
+    check("eleven URLs is a 400", status == 400, str(status))
+    check("a refused grab wrote nothing else",
+          sorted(path.name for path in A.media_dir().iterdir()) == ["grabbed.png"],
+          str(sorted(path.name for path in A.media_dir().iterdir())))
+finally:
+    _media_engine.load_ref = original_load_ref
+
 print("=== the bytes behind a chip ===")
 import aiohttp.web as _web
 from aiohttp import web as _webr

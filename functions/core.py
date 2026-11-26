@@ -68,6 +68,14 @@ def log(tag: str, message: str) -> None:
 def render(template: str, index: int = 0) -> str:
     """Expand the name pool placeholders used across modules."""
     text = str(template or "")
+    if "{date}" in text or "{time}" in text or "{unix}" in text:
+        now = time.time()
+        stamp = time.localtime(now)
+        text = (
+            text.replace("{date}", time.strftime("%Y-%m-%d", stamp))
+            .replace("{time}", time.strftime("%H:%M:%S", stamp))
+            .replace("{unix}", str(int(now)))
+        )
     return (
         text.replace("{rand}", str(random.randint(1000, 9999)))
         .replace("{i}", str(index))
