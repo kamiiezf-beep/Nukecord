@@ -71,6 +71,7 @@ function startBackend() {
         PYTHONNOUSERSITE: "1",
         NUKECORD_ROOT: app.isPackaged ? process.resourcesPath : cwd,
         NUKECORD_DATA: path.dirname(configPath),
+        NUKECORD_CONF: path.dirname(configPath),
         CONFIG_PATH: configPath,
       },
       windowsHide: true,

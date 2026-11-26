@@ -31,8 +31,26 @@ import aiohttp  # noqa: E402
 from invite import fleet, grant, confirm  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-CONF = ROOT / "NukeBotConfig"
-CONFIG_PATH = CONF / "config.json"
+
+
+def _conf_dir() -> Path:
+    """One directory holds config.json, harvest.json and the avatar cache.
+
+    A packaged build ships its code read-only, so the shell relocates this to
+    APPDATA. NUKECORD_CONF wins; CONFIG_PATH alone is enough when only the file
+    was overridden, and a plain checkout keeps using NukeBotConfig/.
+    """
+    override = os.environ.get("NUKECORD_CONF") or os.environ.get("NUKECORD_DATA")
+    if override:
+        return Path(override)
+    cfg = os.environ.get("CONFIG_PATH")
+    if cfg:
+        return Path(cfg).resolve().parent
+    return ROOT / "NukeBotConfig"
+
+
+CONF = _conf_dir()
+CONFIG_PATH = Path(os.environ["CONFIG_PATH"]) if os.environ.get("CONFIG_PATH") else CONF / "config.json"
 HARVEST_PATH = CONF / "harvest.json"
 CACHE_DIR = CONF / "cache"
 
