@@ -1,11 +1,20 @@
 # -*- mode: python ; coding: utf-8 -*-
 
+import os
 
+# tools/ is bundled because the Deploy tab imports tools/deploy.py at runtime
+# and launches tools/nuke_fleet.py as a child process. The glob keeps the
+# modules and leaves __pycache__ behind.
 a = Analysis(
     ['gui.py'],
     pathex=[],
     binaries=[],
-    datas=[('config.json', '.'), ('functions', 'functions'), ('bot_icon.ico', '.')],
+    datas=[
+        ('config.json', '.'),
+        ('functions', 'functions'),
+        ('bot_icon.ico', '.'),
+        ('tools/*.py', 'tools'),
+    ],
     hiddenimports=['discord', 'customtkinter', 'urllib3'],
     hookspath=[],
     hooksconfig={},

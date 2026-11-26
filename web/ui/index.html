@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' https://cdn.discordapp.com data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'">
+<title>Nukecord</title>
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<aside class="rail">
+  <div class="brand">
+    <div class="brand-mark">N</div>
+    <div>
+      <div class="brand-name">Nukecord</div>
+      <div class="brand-sub">control</div>
+    </div>
+  </div>
+
+  <button class="nav-item active" data-view="deploy">
+    <span class="nav-glyph">▦</span> Deploy <span class="nav-badge" id="nav-deploy"></span>
+  </button>
+  <button class="nav-item" data-view="fleet">
+    <span class="nav-glyph">◈</span> Fleet <span class="nav-badge" id="nav-fleet"></span>
+  </button>
+  <button class="nav-item" data-view="autopilot">
+    <span class="nav-glyph">∞</span> Autopilot <span class="nav-badge" id="nav-auto"></span>
+  </button>
+  <button class="nav-item" data-view="log">
+    <span class="nav-glyph">›_</span> Log
+  </button>
+  <button class="nav-item" data-view="settings">
+    <span class="nav-glyph">⚙</span> Settings
+  </button>
+
+  <div class="rail-foot">
+    <div class="k">engine</div>
+    <div class="v" id="rail-engine">idle</div>
+  </div>
+</aside>
+
+<div class="shell">
+  <header class="topbar">
+    <button class="account-chip" id="account-chip" title="Switch account">
+      <img id="acct-avatar" alt="">
+      <span class="who" id="acct-name">no account</span>
+      <span class="caret">▼</span>
+    </button>
+
+    <div class="status-dot">
+      <span class="dot" id="conn-dot"></span>
+      <span id="conn-text">connecting</span>
+    </div>
+
+    <div class="cmd">
+      <span class="prompt">›</span>
+      <input id="cmd" placeholder="command — nuke, auto, stop, refresh, log" spellcheck="false" autocomplete="off">
+    </div>
+  </header>
+
+  <div class="pulse" id="pulse" hidden>
+    <span class="pulse-dot" id="pulse-dot"></span>
+    <span class="pulse-text" id="pulse-text">—</span>
+    <span class="pulse-next" id="pulse-next"></span>
+  </div>
+
+  <main class="views">
+
+    <!-- ---------------------------------------------------------- deploy -->
+    <section class="view enter" id="view-deploy">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Deploy</div>
+          <div class="view-sub">Pick a server, pick the bots, send it.</div>
+        </div>
+        <div class="spacer"></div>
+        <label class="toggle" id="tg-all">
+          <span class="track"><span class="knob"></span></span>
+          <span>nuke all servers</span>
+        </label>
+      </div>
+
+      <div class="stat-strip">
+        <div class="stat"><div class="k">messages / s</div><div class="v" id="m-rate">0.0<span class="unit">m/s</span></div></div>
+        <div class="stat"><div class="k">bans / s</div><div class="v" id="m-bans">0<span class="unit">/s</span></div></div>
+        <div class="stat"><div class="k">pings sent</div><div class="v" id="m-pings">0</div></div>
+        <div class="stat"><div class="k">rate limit</div><div class="v live" id="m-gov">48<span class="unit">rps</span></div></div>
+        <div class="stat"><div class="k">phase</div><div class="v" id="m-phase" style="font-size:15px;padding-top:4px">idle</div></div>
+      </div>
+
+      <div class="search" style="margin-bottom:14px">
+        <span class="mag">⌕</span>
+        <input class="field" id="guild-search" placeholder="Search servers…" autocomplete="off">
+        <button class="btn ghost" id="btn-refresh" title="Re-read the fleet">Refresh</button>
+      </div>
+
+      <div class="body-scroll">
+        <div class="server-grid" id="server-grid"></div>
+      </div>
+
+      <div class="action-bar">
+        <div class="action-note" id="action-note">Pick a server to begin.</div>
+        <button class="nuke-btn" id="btn-nuke" disabled>Nuke</button>
+      </div>
+    </section>
+
+    <!-- ----------------------------------------------------------- fleet -->
+    <section class="view" id="view-fleet">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Fleet</div>
+          <div class="view-sub">Every bot token, its health, and how hard the run pushes.</div>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn ghost" id="btn-fleet-refresh">Re-check tokens</button>
+      </div>
+      <div class="body-scroll">
+        <div class="bot-grid" id="bot-grid"></div>
+
+        <div class="section" style="margin-top:28px">
+          <div class="section-head">
+            <div class="section-title">Speed preset</div>
+            <div class="section-hint" id="preset-hint">sets channels and messages per cycle</div>
+          </div>
+          <div class="presets" id="presets"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------------- autopilot -->
+    <section class="view" id="view-autopilot">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Autopilot</div>
+          <div class="view-sub">Nuke, verify, heal, repeat — until you stop it.</div>
+        </div>
+      </div>
+      <div class="body-scroll">
+        <div class="auto-hero" id="auto-hero">
+          <div class="auto-state">
+            <div class="auto-label">autonomous mode</div>
+            <div class="auto-title" id="auto-title">Disarmed</div>
+            <div class="auto-desc" id="auto-desc">
+              Arm it and the loop runs on its own: full pipeline, read-back verify,
+              heal on mismatch, then sleep and do it again. STOP kills the whole tree.
+            </div>
+          </div>
+          <button class="arm" id="btn-arm" title="Arm or stop autopilot"><span class="knob"></span></button>
+        </div>
+
+        <div class="auto-stats">
+          <div class="auto-stat"><div class="k">cycles</div><div class="v" id="a-cycles">0</div></div>
+          <div class="auto-stat"><div class="k">last cycle</div><div class="v" id="a-last">—</div></div>
+          <div class="auto-stat"><div class="k">last pings</div><div class="v" id="a-pings">—</div></div>
+          <div class="auto-stat"><div class="k">verified</div><div class="v" id="a-verified">0</div></div>
+          <div class="auto-stat"><div class="k">retry in</div><div class="v" id="a-retry">—</div></div>
+          <div class="auto-stat"><div class="k">egress</div><div class="v" id="a-egress" style="font-size:14px;padding-top:6px">direct</div></div>
+        </div>
+
+        <div class="sup-row">
+          <label class="lbl" style="max-width:190px">cycle target
+            <input class="field" id="sup-target" type="number" min="0" max="9999" placeholder="0 = until stopped">
+          </label>
+          <button class="btn" id="btn-set-target">Set target</button>
+          <button class="btn ghost" id="btn-reset-sup">Reset counters</button>
+          <div class="sup-note" id="sup-note">the supervisor restarts the loop after a crash, a quota wall, or a shell restart</div>
+        </div>
+
+        <div class="spark-wrap">
+          <div class="spark-head">
+            <span class="k">pings per cycle</span>
+            <span class="v" id="spark-note">waiting for the first cycle</span>
+          </div>
+          <canvas class="spark" id="spark" width="900" height="90"></canvas>
+        </div>
+      </div>
+    </section>
+
+    <!-- ------------------------------------------------------------- log -->
+    <section class="view" id="view-log">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Log</div>
+          <div class="view-sub">Everything the engine prints, live.</div>
+        </div>
+      </div>
+      <div class="log-wrap">
+        <div class="log-tools">
+          <input class="field" id="log-search" placeholder="Filter…" autocomplete="off">
+          <label class="toggle on" id="tg-scroll">
+            <span class="track"><span class="knob"></span></span>
+            <span>auto-scroll</span>
+          </label>
+          <div class="spacer" style="margin-left:auto"></div>
+          <button class="btn ghost" id="btn-clear-log">Clear</button>
+        </div>
+        <div class="log-body" id="log-body"></div>
+      </div>
+    </section>
+
+    <!-- -------------------------------------------------------- settings -->
+    <section class="view" id="view-settings">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Settings</div>
+          <div class="view-sub">Tokens, budget, and what gets remembered.</div>
+        </div>
+      </div>
+      <div class="body-scroll">
+
+        <div class="section">
+          <div class="section-head">
+            <div class="section-title">Accounts</div>
+            <div class="section-hint">operator sessions — grants need a user token, not a bot</div>
+          </div>
+          <div id="acct-list"></div>
+          <div class="row" style="background:none;border-style:dashed">
+            <input class="field grow" id="new-token" placeholder="paste a user token" autocomplete="off" spellcheck="false">
+            <button class="btn mint" id="btn-add-token">Add account</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
+            <div class="section-title">Pipeline budget</div>
+            <div class="section-hint">applies to the next run</div>
+          </div>
+          <div class="grid-form">
+            <label class="lbl">channels <input class="field" id="cfg-channels" type="number" min="1" max="500"></label>
+            <label class="lbl">messages / channel <input class="field" id="cfg-messages" type="number" min="1" max="100"></label>
+            <label class="lbl">channel concurrency <input class="field" id="cfg-conc" type="number" min="1" max="40"></label>
+          </div>
+          <div style="margin-top:14px;display:flex;gap:10px">
+            <button class="btn mint" id="btn-save-cfg">Save budget</button>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
+            <div class="section-title">Remembered state</div>
+            <div class="section-hint">reopening lands you where you left off</div>
+          </div>
+          <div class="row">
+            <div class="grow">
+              <div class="name">Last server · last picks · speed preset</div>
+              <div class="sub" id="persist-note">—</div>
+            </div>
+            <button class="btn ghost" id="btn-forget">Forget</button>
+          </div>
+          <div class="row">
+            <div class="grow">
+              <div class="name">Config file</div>
+              <div class="sub" id="cfg-path">—</div>
+            </div>
+            <button class="btn ghost" id="btn-copy-path">Copy</button>
+          </div>
+        </div>
+
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<div class="modal-back" id="modal">
+  <div class="modal">
+    <h3 id="modal-title">Confirm</h3>
+    <p id="modal-body"></p>
+    <div class="kv" id="modal-kv"></div>
+    <div class="acts">
+      <button class="btn ghost" id="modal-cancel">Cancel</button>
+      <button class="btn danger" id="modal-go">Send it</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast-host" id="toasts"></div>
+
+<script src="app.js"></script>
+</body>
+</html>

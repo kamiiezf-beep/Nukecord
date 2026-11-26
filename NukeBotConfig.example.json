@@ -1,0 +1,114 @@
+{
+  "token": "YOUR_MAIN_TOKEN_HERE",
+  "server_name": "GETFUCKED",
+  "server_description": "FUCKIG",
+  "channel_topic": "nuke-{i} · @everyone @here",
+  "server_icon_path": "",
+  "channel_name": "nuke-{i}",
+  "channel_count": 1,
+  "dm_messages": [],
+  "channel_messages": [
+    "@everyone @here nuked by ollie {i}",
+    "@everyone @here absolute ollie {i}",
+    "@here owned by ollie {i}"
+  ],
+  "webhook_messages": [
+    "@everyone @here webhook from ollie {i}"
+  ],
+  "webhook_name": "",
+  "modules": {
+    "chaos": false,
+    "clean": false,
+    "dm": false,
+    "loop": false,
+    "nuke": false,
+    "omega": false,
+    "purge": false,
+    "silent": false,
+    "super_nuke": false,
+    "webhook": false
+  },
+  "bots": [
+    {
+      "name": "Kai Cenat Barber",
+      "token": "YOUR_BOT_1_TOKEN_HERE",
+      "valid": true,
+      "assigned_module": "",
+      "application_id": "1506915163704393849",
+      "guilds": [],
+      "key": "b1"
+    },
+    {
+      "name": "Sukuna Heian Form",
+      "token": "YOUR_BOT_2_TOKEN_HERE",
+      "valid": true,
+      "assigned_module": "",
+      "application_id": "1506915735723573339",
+      "guilds": [],
+      "key": "b2"
+    },
+    {
+      "name": "El Naoya Zenin",
+      "token": "YOUR_BOT_3_TOKEN_HERE",
+      "valid": true,
+      "assigned_module": "loop",
+      "application_id": "1506915959401877594",
+      "guilds": [],
+      "key": "b3"
+    },
+    {
+      "name": "Levi Ackerman",
+      "token": "YOUR_BOT_4_TOKEN_HERE",
+      "valid": true,
+      "assigned_module": "",
+      "application_id": "1506915392290033765",
+      "guilds": [],
+      "key": "b4"
+    }
+  ],
+  "omega": {
+    "channels": 20,
+    "channel_concurrency": 8,
+    "messages_per_channel": 3,
+    "webhook_messages_per_channel": 30,
+    "threads_per_channel": 3,
+    "roles_to_create": 5,
+    "phases": [
+      "rebrand",
+      "invites",
+      "roles",
+      "emoji",
+      "purge",
+      "create",
+      "flood",
+      "webhooks",
+      "threads",
+      "ban",
+      "god",
+      "dm"
+    ],
+    "ban_members": true,
+    "mass_dm": true,
+    "god_role": true,
+    "autonuke": true,
+    "leave_after": false,
+    "flood_concurrency": 64,
+    "webhooks": 5
+  },
+  "panel": {
+    "account": "",
+    "last_guild": "",
+    "selected": [
+      "b1",
+      "b2",
+      "b3",
+      "b4",
+      "b5"
+    ],
+    "dry_run": false,
+    "nuke_all": false,
+    "auto": false,
+    "tokens": []
+  },
+  "speed_preset": "max"
+}

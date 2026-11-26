@@ -16,7 +16,35 @@
     "purge": false,
     "silent": false,
     "loop": false,
-    "clean": false
+    "clean": false,
+    "omega": false
+  },
+  "omega": {
+    "channels": 250,
+    "channel_concurrency": 6,
+    "messages_per_channel": 10,
+    "webhook_messages_per_channel": 30,
+    "threads_per_channel": 3,
+    "roles_to_create": 0,
+    "phases": [
+      "rebrand",
+      "invites",
+      "roles",
+      "emoji",
+      "purge",
+      "create",
+      "flood",
+      "webhooks",
+      "threads",
+      "ban",
+      "god",
+      "dm"
+    ],
+    "ban_members": true,
+    "mass_dm": false,
+    "god_role": false,
+    "autonuke": true,
+    "leave_after": false
   },
   "bots": []
 }

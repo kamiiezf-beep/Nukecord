@@ -1,0 +1,178 @@
+/*
+ * main.js — the Electron shell.
+ *
+ * Owns exactly one thing the browser cannot: the Python backend process. It
+ * spawns the server, waits for the `NUKECORD_PORT=` line, and loads that
+ * origin. Every button in the UI is a call to that server; nothing about the
+ * engine lives here.
+ */
+
+const { app, BrowserWindow, shell, dialog } = require("electron");
+const { spawn, execFile } = require("child_process");
+const path = require("path");
+const fs = require("fs");
+
+let backend = null;
+let window = null;
+let shuttingDown = false;
+
+const ROOT = app.isPackaged
+  ? path.join(process.resourcesPath, "..", "..")
+  : path.resolve(__dirname, "..", "..");
+
+/* The packaged app ships a frozen config; the live one lives in APPDATA so a
+ * portable exe run from a read-only location still has somewhere to write. */
+function ensureConfig() {
+  const home = path.join(app.getPath("appData"), "Nukecord");
+  fs.mkdirSync(home, { recursive: true });
+  const live = path.join(home, "config.json");
+  if (!fs.existsSync(live)) {
+    const seed = app.isPackaged
+      ? path.join(process.resourcesPath, "seed", "config.json")
+      : path.join(__dirname, "..", "..", "NukeBotConfig", "config.json");
+    if (fs.existsSync(seed)) fs.copyFileSync(seed, live);
+  }
+  // harvest.json holds the operator tokens; carry it over on first packaged run
+  // so the account list is not empty on a fresh install.
+  const harvest = path.join(home, "harvest.json");
+  if (app.isPackaged && !fs.existsSync(harvest)) {
+    const seed = path.join(process.resourcesPath, "seed", "harvest.json");
+    if (fs.existsSync(seed)) fs.copyFileSync(seed, harvest);
+  }
+  fs.mkdirSync(path.join(home, "cache"), { recursive: true });
+  return live;
+}
+
+function resolveServer() {
+  const runtime = path.join(process.resourcesPath || "", "runtime", "python.exe");
+  if (app.isPackaged && fs.existsSync(runtime)) {
+    return {
+      cmd: runtime,
+      args: ["-u", path.join(process.resourcesPath, "server", "app.py"), "--port", "0"],
+      cwd: process.resourcesPath,
+    };
+  }
+  // Dev: run the module straight from the repo so a backend edit is a reload.
+  const script = path.resolve(__dirname, "..", "server", "app.py");
+  const python = process.env.NUKECORD_PYTHON || "python";
+  return { cmd: python, args: ["-u", script, "--port", "0"], cwd: path.resolve(__dirname, "..", "..") };
+}
+
+function startBackend() {
+  return new Promise((resolve, reject) => {
+    const { cmd, args, cwd } = resolveServer();
+    const configPath = ensureConfig();
+    backend = spawn(cmd, args, {
+      cwd,
+      env: {
+        ...process.env,
+        PYTHONIOENCODING: "utf-8",
+        PYTHONUNBUFFERED: "1",
+        PYTHONNOUSERSITE: "1",
+        NUKECORD_ROOT: app.isPackaged ? process.resourcesPath : cwd,
+        NUKECORD_DATA: path.dirname(configPath),
+        CONFIG_PATH: configPath,
+      },
+      windowsHide: true,
+    });
+
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (!settled) { settled = true; reject(new Error("backend did not report a port in 30s")); }
+    }, 30000);
+
+    backend.stdout.on("data", (chunk) => {
+      const text = chunk.toString();
+      process.stdout.write(text);
+      const match = /NUKECORD_PORT=(\d+)/.exec(text);
+      if (match && !settled) {
+        settled = true;
+        clearTimeout(timer);
+        resolve(Number(match[1]));
+      }
+    });
+
+    backend.stderr.on("data", (chunk) => process.stderr.write(chunk.toString()));
+
+    backend.on("exit", (code) => {
+      backend = null;
+      if (!settled) {
+        settled = true;
+        clearTimeout(timer);
+        reject(new Error(`backend exited with code ${code} before binding`));
+      } else if (!shuttingDown) {
+        dialog.showErrorBox("Backend stopped", `The engine exited with code ${code}. Restart the app.`);
+        app.quit();
+      }
+    });
+
+    backend.on("error", (err) => {
+      if (!settled) { settled = true; clearTimeout(timer); reject(err); }
+    });
+  });
+}
+
+function createWindow(port) {
+  window = new BrowserWindow({
+    width: 1180,
+    height: 780,
+    minWidth: 940,
+    minHeight: 620,
+    backgroundColor: "#000000",
+    show: false,
+    title: "Nukecord",
+    autoHideMenuBar: true,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  window.once("ready-to-show", () => {
+    window.maximize();
+    window.show();
+  });
+  window.loadURL(`http://127.0.0.1:${port}/`);
+
+  // External links go to the real browser, never into the shell.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    shell.openExternal(url);
+    return { action: "deny" };
+  });
+}
+
+function killBackend() {
+  if (!backend) return;
+  const pid = backend.pid;
+  backend = null;
+  try {
+    execFile("taskkill", ["/T", "/F", "/PID", String(pid)], () => {});
+  } catch {
+    /* already gone */
+  }
+}
+
+app.whenReady().then(async () => {
+  try {
+    const port = await startBackend();
+    createWindow(port);
+  } catch (err) {
+    dialog.showErrorBox("Nukecord could not start", String(err.message || err));
+    app.quit();
+  }
+});
+
+app.on("window-all-closed", () => {
+  shuttingDown = true;
+  killBackend();
+  app.quit();
+});
+
+app.on("before-quit", () => {
+  shuttingDown = true;
+  killBackend();
+});
+
+process.on("exit", killBackend);

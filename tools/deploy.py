@@ -1,0 +1,457 @@
+"""
+deploy.py — the headless half of the Deploy tab.
+
+The GUI is a view over this module; `tools/invite.py` still owns what "add a
+bot" *means*. `grant()` and `confirm()` are imported, never re-implemented, so a
+change to the grant path lands in the panel and the command line at the same
+time.
+
+Two token roles, kept separate on purpose:
+
+    operator  a user session. It performs the OAuth2 grant.
+    bot       a bot token. Read only, to discover which guilds it is in.
+
+Everything that hits the network lives in `hydrate()`, which the panel runs once
+on open and again on Refresh. The panel then repaints from the returned dict, so
+switching accounts is a lookup, not a request.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import aiohttp  # noqa: E402
+
+from invite import fleet, grant, confirm  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+CONF = ROOT / "NukeBotConfig"
+CONFIG_PATH = CONF / "config.json"
+HARVEST_PATH = CONF / "harvest.json"
+CACHE_DIR = CONF / "cache"
+
+CDN = "https://cdn.discordapp.com"
+
+# MANAGE_GUILD. A guild without it cannot receive an install grant, so it has no
+# business in the picker regardless of what the operator can read.
+MANAGE_GUILD = 0x20
+
+PANEL_DEFAULTS = {
+    "account": "",
+    "last_guild": "",
+    "selected": [],
+    "dry_run": False,
+    "nuke_all": False,
+    # Armed = NUKE launches tools/autopilot.py (nuke → verify → heal → repeat)
+    # instead of a single fleet run.
+    "auto": False,
+    # Tokens pasted into the panel. Saved here rather than in harvest.json so a
+    # re-harvest never wipes an account the operator added by hand.
+    "tokens": [],
+}
+
+
+# --------------------------------------------------------------------------
+# config and panel persistence
+# --------------------------------------------------------------------------
+def read_config(path: str | os.PathLike | None = None) -> dict:
+    target = Path(path) if path else CONFIG_PATH
+    if not target.is_file():
+        return {}
+    try:
+        return json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def read_panel(path: str | os.PathLike | None = None) -> dict:
+    """The persisted view state, with every key guaranteed present."""
+    stored = read_config(path).get("panel")
+    panel = dict(PANEL_DEFAULTS)
+    if isinstance(stored, dict):
+        for key, default in PANEL_DEFAULTS.items():
+            value = stored.get(key, default)
+            panel[key] = value if isinstance(value, type(default)) or default is None else default
+    return panel
+
+
+def write_panel(panel: dict, path: str | os.PathLike | None = None) -> bool:
+    """Merge the panel block into the live config without touching other keys."""
+    target = Path(path) if path else CONFIG_PATH
+    data = read_config(target)
+    merged = dict(PANEL_DEFAULTS)
+    merged.update({k: panel[k] for k in PANEL_DEFAULTS if k in panel})
+    data["panel"] = merged
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+# --------------------------------------------------------------------------
+# token inventory
+# --------------------------------------------------------------------------
+def bot_roster(cfg: dict) -> list[dict]:
+    """The fleet as the panel needs it: stable key, name, token, app id."""
+    roster = []
+    for index, bot in enumerate(cfg.get("bots") or []):
+        if not isinstance(bot, dict):
+            continue
+        token = (bot.get("token") or "").strip()
+        if not token:
+            continue
+        roster.append(
+            {
+                "key": f"b{index + 1}",
+                "name": bot.get("name") or f"bot{index + 1}",
+                "token": token,
+                # application_id is what the grant needs; bot_id is written by
+                # the older validate path in the GUI and holds the same value.
+                "app_id": str(bot.get("application_id") or bot.get("bot_id") or "").strip() or None,
+            }
+        )
+    return roster
+
+
+def operator_tokens(cfg: dict) -> list[dict]:
+    """Every user-session token we hold, best first. Same precedence as invite.py."""
+    found: list[dict] = []
+    seen: set[str] = set()
+
+    if HARVEST_PATH.is_file():
+        try:
+            data = json.loads(HARVEST_PATH.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            data = {}
+        for entry in data.get("valid") or []:
+            token = (entry.get("token") or "").strip()
+            if not token or token in seen:
+                continue
+            validation = entry.get("validation") or {}
+            if validation.get("bot"):
+                continue
+            seen.add(token)
+            found.append(
+                {
+                    "token": token,
+                    "name": validation.get("global_name") or validation.get("username") or "operator",
+                    "source": "harvest",
+                }
+            )
+
+    fallback = (cfg.get("operator_token") or "").strip()
+    if fallback and fallback not in seen:
+        seen.add(fallback)
+        found.append({"token": fallback, "name": "operator_token", "source": "config"})
+
+    saved = (cfg.get("panel") or {}).get("tokens")
+    if isinstance(saved, list):
+        for entry in saved:
+            if not isinstance(entry, dict):
+                continue
+            token = (entry.get("token") or "").strip()
+            if not token or token in seen:
+                continue
+            seen.add(token)
+            found.append(
+                {
+                    "token": token,
+                    "name": entry.get("name") or "pasted",
+                    "source": "panel",
+                }
+            )
+
+    return found
+
+
+def mask(token: str) -> str:
+    return token[:10] + "…" + token[-4:] if len(token) > 18 else "••••••••"
+
+
+def readable_name(me: dict, fallback: str = "account") -> str:
+    """Discord display names are often emoji-only. A chip needs letters."""
+    me = me or {}
+    for value in (me.get("global_name"), me.get("username"), fallback):
+        text = (value or "").strip()
+        if text and any(character.isalnum() for character in text):
+            return text
+    return fallback or "account"
+
+
+# --------------------------------------------------------------------------
+# cache
+# --------------------------------------------------------------------------
+def ensure_cache() -> Path:
+    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    return CACHE_DIR
+
+
+def avatar_file(user: dict) -> Path:
+    """Default avatars are numbered by user id; the file is content addressed."""
+    uid = str(user.get("id") or "0")
+    avatar = user.get("avatar")
+    if avatar:
+        return ensure_cache() / f"u_{uid}_{avatar}.png"
+    index = (int(uid) >> 22) % 6 if uid.isdigit() else 0
+    return ensure_cache() / f"u_{uid}_default{index}.png"
+
+
+def avatar_url(user: dict) -> str:
+    uid = str(user.get("id") or "0")
+    avatar = user.get("avatar")
+    if avatar:
+        return f"{CDN}/avatars/{uid}/{avatar}.png?size=64"
+    index = (int(uid) >> 22) % 6 if uid.isdigit() else 0
+    return f"{CDN}/embed/avatars/{index}.png"
+
+
+def guild_icon_file(guild: dict) -> Path | None:
+    icon = guild.get("icon")
+    if not icon:
+        return None
+    return ensure_cache() / f"g_{guild.get('id')}_{icon}.png"
+
+
+def guild_icon_url(guild: dict) -> str | None:
+    icon = guild.get("icon")
+    if not icon:
+        return None
+    return f"{CDN}/icons/{guild.get('id')}/{icon}.png?size=64"
+
+
+async def _download(session: aiohttp.ClientSession, url: str, dest: Path) -> bool:
+    if dest.is_file() and dest.stat().st_size > 0:
+        return True
+    try:
+        async with session.get(url) as response:
+            if response.status != 200:
+                return False
+            blob = await response.read()
+        if not blob:
+            return False
+        dest.write_bytes(blob)
+        return True
+    except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
+        return False
+
+
+async def _warm_cache(users: list[dict], guilds: list[dict]) -> None:
+    """Best effort: a missing icon leaves the row with a placeholder, never a stall."""
+    if not users and not guilds:
+        return
+    tasks = [(avatar_url(u), avatar_file(u)) for u in users if u.get("id")]
+    tasks += [
+        (url, guild_icon_file(g))
+        for g in guilds
+        for url in [guild_icon_url(g)]
+        if url and guild_icon_file(g) is not None
+    ]
+    if not tasks:
+        return
+    ensure_cache()
+    gate = asyncio.Semaphore(8)
+    async with aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=15),
+        headers={"User-Agent": "Mozilla/5.0"},
+    ) as session:
+
+        async def one(url: str, dest: Path) -> None:
+            async with gate:
+                await _download(session, url, dest)
+
+        await asyncio.gather(*(one(url, dest) for url, dest in tasks), return_exceptions=True)
+
+
+# --------------------------------------------------------------------------
+# hydration
+# --------------------------------------------------------------------------
+async def _snapshot(token: str, label: str, with_counts: bool) -> dict:
+    from rest import Client
+
+    record = {"ok": False, "me": {}, "guilds": [], "error": ""}
+    try:
+        async with Client(token, label=label, rps=6, concurrency=4) as client:
+            me = await client.identify()
+            record["me"] = {
+                "id": str(me.get("id") or ""),
+                "username": me.get("username") or label,
+                "global_name": me.get("global_name") or "",
+                "avatar": me.get("avatar"),
+                "bot": bool(me.get("bot")),
+            }
+            record["guilds"] = await client.guilds(with_counts=with_counts)
+            record["ok"] = True
+    except Exception as exc:  # a dead token must not take the panel down
+        record["error"] = f"{type(exc).__name__}: {exc}"[:160]
+    return record
+
+
+def is_manageable(guild: dict) -> bool:
+    if guild.get("owner"):
+        return True
+    try:
+        return bool(int(guild.get("permissions") or 0) & MANAGE_GUILD)
+    except (TypeError, ValueError):
+        return False
+
+
+async def probe_account(token: str, label: str = "pasted") -> dict:
+    """Validate a pasted token and warm its icon cache. Additive, never raises."""
+    record = await _snapshot(token, label, True)
+    record["label"] = readable_name(record.get("me") or {}, label)
+    record["source"] = "panel"
+    record["token"] = token
+    record["manageable"] = [g for g in record.get("guilds") or [] if is_manageable(g)]
+    if record.get("ok"):
+        await _warm_cache(
+            [record["me"]] if record.get("me") else [],
+            list(record.get("guilds") or []),
+        )
+    return record
+
+
+async def hydrate(cfg: dict, path: str | os.PathLike | None = None) -> dict:
+    """Resolve every token once. Returns the dict the panel repaints from."""
+    operators = operator_tokens(cfg)
+    roster = bot_roster(cfg)
+
+    account_jobs = [_snapshot(a["token"], a["name"], True) for a in operators]
+    bot_jobs = [_snapshot(b["token"], b["name"], False) for b in roster]
+
+    accounts = await asyncio.gather(*account_jobs) if account_jobs else []
+    bots = await asyncio.gather(*bot_jobs) if bot_jobs else []
+
+    account_map = {}
+    for entry, record in zip(operators, accounts):
+        me = record.get("me") or {}
+        # The harvest copy of global_name is whatever the browser profile held,
+        # sometimes mojibake. The live identity wins when we have it.
+        record["label"] = readable_name(me, entry["name"])
+        record["source"] = entry["source"]
+        record["token"] = entry["token"]
+        record["manageable"] = [g for g in record.get("guilds") or [] if is_manageable(g)]
+        account_map[entry["token"]] = record
+
+    bot_map = {}
+    for entry, record in zip(roster, bots):
+        record["key"] = entry["key"]
+        record["name"] = entry["name"]
+        record["app_id"] = entry["app_id"]
+        record["token"] = entry["token"]
+        record["guild_ids"] = {str(g.get("id")) for g in record.get("guilds") or []}
+        bot_map[entry["key"]] = record
+
+    users = [r["me"] for r in account_map.values() if r.get("me")]
+    users += [r["me"] for r in bot_map.values() if r.get("me")]
+    guilds = [g for r in account_map.values() for g in r.get("guilds") or []]
+    await _warm_cache(users, guilds)
+
+    return {"accounts": account_map, "bots": bot_map}
+
+
+# --------------------------------------------------------------------------
+# grants
+# --------------------------------------------------------------------------
+async def first_text_channel(operator, guild_id: str) -> str | None:
+    channels = await operator.try_request("GET", f"/guilds/{guild_id}/channels") or []
+    for channel in channels:
+        if channel.get("type") == 0:
+            return str(channel.get("id"))
+    return None
+
+
+async def grant_missing(
+    operator_token: str,
+    guild_id: str,
+    bots: list[dict],
+    on_event=None,
+) -> dict:
+    """Grant each bot in turn, then verify against the bot's own guild list.
+
+    `on_event` fires per bot as the outcome lands, so the panel can log a line
+    the moment it is true instead of after the batch drains. It runs on the
+    calling thread's loop — the GUI hands over a thread-safe poster.
+    """
+    from rest import Client
+
+    outcomes: list[dict] = []
+    present: dict[str, bool] = {}
+
+    async with Client(operator_token, label="operator", rps=3, concurrency=2) as operator:
+        me = await operator.identify()
+        if me.get("_is_bot"):
+            return {
+                "ok": False,
+                "error": "operator token is a bot — grants need a user session",
+                "outcomes": outcomes,
+                "present": present,
+            }
+        channel_id = await first_text_channel(operator, guild_id)
+        for bot in bots:
+            outcome = await grant(operator, guild_id, channel_id, bot)
+            record = {
+                "name": outcome.name,
+                "status": outcome.status,
+                "detail": outcome.detail,
+                "ms": outcome.ms,
+                "in_guild": None,
+            }
+            outcomes.append(record)
+            if on_event:
+                on_event(dict(record))
+        present = await confirm(operator, guild_id, bots)
+
+    for record in outcomes:
+        record["in_guild"] = bool(present.get(record["name"]))
+    return {"ok": True, "error": "", "outcomes": outcomes, "present": present}
+
+
+def missing_bots(roster: list[dict], bots: dict, guild_id: str, selected: list[str]) -> list[dict]:
+    """Fleet entries that are selected, alive, and absent from the guild."""
+    out = []
+    for bot in roster:
+        if selected and bot["key"] not in selected:
+            continue
+        live = bots.get(bot["key"]) or {}
+        if not live.get("ok"):
+            continue
+        if guild_id in (live.get("guild_ids") or set()):
+            continue
+        out.append(bot)
+    return out
+
+
+def present_count(roster: list[dict], bots: dict, guild_id: str) -> int:
+    """Only live tokens count. A dead token's last known state is not a green dot."""
+    total = 0
+    for bot in roster:
+        record = bots.get(bot["key"]) or {}
+        if record.get("ok") and guild_id in (record.get("guild_ids") or set()):
+            total += 1
+    return total
+
+
+if __name__ == "__main__":
+    import argparse
+
+    ap = argparse.ArgumentParser(description="hydrate the deploy inventory and print it")
+    ap.add_argument("--config", default=None)
+    args = ap.parse_args()
+
+    cfg = read_config(args.config)
+    state = asyncio.run(hydrate(cfg, args.config))
+    print("accounts")
+    for token, record in state["accounts"].items():
+        guilds = len(record.get("guilds") or [])
+        print(f"  {record['label']:<18} ok={record['ok']!s:<5} guilds={guilds:<3} {record['error']}")
+    print("bots")
+    for key, record in state["bots"].items():
+        print(f"  {key} {record['name']:<22} in={len(record['guild_ids']):<3} {record['error']}")

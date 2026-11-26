@@ -1,122 +1,80 @@
-import discord
+"""
+chaos.py — god-role injection.
+
+Creates an all-permissions role, lifts it above the bot's own role, and
+grants it to every human member through a bounded pool. Uses the shared
+governor instead of a hand-rolled rate guard, and the token resolver from
+settings so multi-bot launches hand each process its own token.
+"""
+
+from __future__ import annotations
+
 import asyncio
-import time
-import os
-import json
-import sys
-from collections import deque
 
-# Fix for asyncio on Windows with PyInstaller
-if sys.platform == 'win32':
-    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
+import discord
 
-# Read token from config file (set by launcher via CONFIG_PATH env var)
-config_path = os.environ.get('CONFIG_PATH', 'config.json')
-try:
-    with open(config_path) as f:
-        config_data = json.load(f)
-    # Token is in bots[0].token
-    bots = config_data.get('bots', [])
-    TOKEN = bots[0]['token'] if bots else None
-except Exception as e:
-    print(f"[FATAL] Could not read token from {config_path}: {e}")
-    sys.exit(1)
+from core import FAILED, bounded_map, call, log
+from settings import TOKEN
 
-if not TOKEN:
-    print("[FATAL] No token found in config")
-    sys.exit(1)
-
+TAG = "[CHAOS]"
+ROLE_NAME = "Member"
 intents = discord.Intents.all()
 bot = discord.Client(intents=intents)
 
-class RateGuard:
-    def __init__(self, max_rps=40):
-        self.timestamps = deque()
-        self.max_rps = max_rps
-        self.global_cooldown_until = 0
-    
-    async def wait_if_needed(self):
-        now = time.time()
-        if now < self.global_cooldown_until:
-            wait = self.global_cooldown_until - now + 1.0
-            print(f"[GLOBAL COOLDOWN] Sleeping {wait:.1f}s")
-            await asyncio.sleep(wait)
-            return
-        
-        while self.timestamps and now - self.timestamps[0] > 1.0:
-            self.timestamps.popleft()
-        
-        if len(self.timestamps) >= self.max_rps:
-            sleep_for = 1.0 - (now - self.timestamps[0]) + 0.05
-            await asyncio.sleep(sleep_for)
-    
-    def record(self):
-        self.timestamps.append(time.time())
-    
-    def handle_global_429(self, retry_after):
-        self.global_cooldown_until = time.time() + float(retry_after) + 3
-        self.timestamps.clear()
 
-guard = RateGuard(max_rps=40)
+async def inject(guild: discord.Guild) -> int:
+    me = guild.me
+    if me is None or not me.guild_permissions.manage_roles:
+        log(TAG, f"{guild.id}: no manage_roles permission")
+        return 0
 
-async def assign_role(member, role):
-    for attempt in range(5):
-        await guard.wait_if_needed()
-        try:
-            await member.add_roles(role, reason="Role sync")
-            guard.record()
-            return True
-        except discord.HTTPException as e:
-            if e.status == 429:
-                retry_after = float(e.response.headers.get('Retry-After', 5))
-                if e.response.headers.get('x-ratelimit-global') == 'true':
-                    print(f"[GLOBAL 429] {retry_after}s")
-                    guard.handle_global_429(retry_after)
-                else:
-                    await asyncio.sleep(retry_after + 0.5)
-                continue
-            raise
-    return False
+    role = await call(
+        lambda: guild.create_role(
+            name=ROLE_NAME,
+            permissions=discord.Permissions.all(),
+            colour=discord.Colour.default(),
+            hoist=False,
+            mentionable=False,
+            reason="Member update",
+        ),
+        label=TAG,
+    )
+    if role is FAILED:
+        log(TAG, f"{guild.id}: role create failed")
+        return 0
+
+    if me.top_role > role:
+        await call(
+            lambda: role.edit(position=me.top_role.position - 1), label=TAG
+        )
+
+    members = [member for member in guild.members if member.id != bot.user.id]
+
+    async def grant(member: discord.Member) -> bool:
+        return (await call(lambda: member.add_roles(role, reason="Role sync"), label=TAG)) is not FAILED
+
+    granted, failed = await bounded_map(
+        grant, members, concurrency=16, label=f"{TAG} grant", progress_every=0
+    )
+    log(TAG, f"{guild.id}: {granted} granted, {failed} failed")
+    return granted
+
 
 @bot.event
-async def on_ready():
-    print(f'[CHAOS] {bot.user} - {len(bot.guilds)} servers')
-    
-    for guild in bot.guilds:
-        if not guild.me.guild_permissions.manage_roles:
-            print(f"[SKIP] {guild.id} - no manage_roles perm")
-            continue
-        
+async def on_ready() -> None:
+    log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
+    for guild in list(bot.guilds):
         try:
-            god_role = await guild.create_role(
-                name="Member",
-                permissions=discord.Permissions.all(),
-                color=discord.Color.default(),
-                hoist=False,
-                mentionable=False,
-                reason="Member update"
-            )
-            
-            if guild.me.top_role > god_role:
-                await god_role.edit(position=guild.me.top_role.position - 1)
-            
-            members = [m for m in guild.members if m != bot.user]
-            print(f"[CHAOS] {guild.id} - {len(members)} members")
-            
-            chunk_size = 25
-            for i in range(0, len(members), chunk_size):
-                chunk = members[i:i + chunk_size]
-                tasks = [assign_role(m, god_role) for m in chunk]
-                results = await asyncio.gather(*tasks)
-                success = sum(1 for r in results if r)
-                if success < len(results):
-                    print(f"  {len(results) - success} failures in chunk {i//chunk_size}")
-            
-            print(f"[DONE] {guild.id}")
-            
-        except Exception as e:
-            print(f"[ERROR] {guild.id}: {e}")
-    
-    print("[CHAOS COMPLETE]")
+            await inject(guild)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log(TAG, f"{guild.id}: {exc}")
+    log(TAG, "complete")
 
-bot.run(TOKEN)
+
+if __name__ == "__main__":
+    if not TOKEN:
+        log(TAG, "no token configured")
+        raise SystemExit(1)
+    bot.run(TOKEN)

@@ -1,0 +1,929 @@
+"""
+app.py — the Nukecord control API.
+
+The engine is untouched: this process is a thin JSON layer over the same
+modules and CLIs the Tk panel used. `tools/deploy.py` supplies the inventory,
+`tools/nuke_fleet.py` and `tools/autopilot.py` are spawned as children exactly
+as `gui.py` spawned them, and their stdout is relayed verbatim to the browser.
+
+    python web/server/app.py --port 0
+
+Prints `NUKECORD_PORT=<port>` on stdout once bound, which is how the Electron
+shell learns where to connect. Everything is 127.0.0.1 only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import re
+import sys
+import time
+from collections import deque
+from pathlib import Path
+
+ROOT = (
+    Path(os.environ["NUKECORD_ROOT"]).resolve()
+    if os.environ.get("NUKECORD_ROOT")
+    else Path(__file__).resolve().parents[2]
+)
+TOOLS = ROOT / "tools"
+FUNCTIONS = ROOT / "functions"
+for entry in (str(TOOLS), str(FUNCTIONS), str(ROOT)):
+    if entry not in sys.path:
+        sys.path.insert(0, entry)
+
+from aiohttp import web  # noqa: E402
+
+import deploy  # noqa: E402
+from supervisor import Supervisor  # noqa: E402
+
+# Packaged runs keep their mutable state in the user's app-data directory: the
+# install directory is read-only for a portable exe, and harvest.json is user
+# data that must survive an upgrade. Rebind the module's paths before anything
+# reads them.
+_DATA = os.environ.get("NUKECORD_DATA")
+if _DATA:
+    _home = Path(_DATA)
+    _home.mkdir(parents=True, exist_ok=True)
+    deploy.CONF = _home
+    deploy.HARVEST_PATH = _home / "harvest.json"
+    deploy.CACHE_DIR = _home / "cache"
+
+TEMP = Path(os.environ.get("TEMP", os.environ.get("TMP", "."))) / "opencode"
+TEMP.mkdir(parents=True, exist_ok=True)
+
+# ---------------------------------------------------------------------------
+# log ring + broadcast
+# ---------------------------------------------------------------------------
+LOG_LIMIT = 4000
+LOG: deque[dict] = deque(maxlen=LOG_LIMIT)
+CLIENTS: set[asyncio.Queue] = set()
+_seq = 0
+
+
+def _classify(text: str) -> str:
+    low = text.lower()
+    if any(word in low for word in ("traceback", "error", "failed", "fail=", "exception")):
+        if re.search(r"fail(ed)?[=:]?\s*0\b", low):
+            return "info"
+        return "bad"
+    if any(word in low for word in ("clean", " ok", "ok ·", "done", "verified", "claimed")):
+        return "good"
+    if any(word in low for word in ("warn", "429", "rate limit", "throttl", "retry")):
+        return "warn"
+    return "info"
+
+
+def log(text: str, level: str | None = None) -> None:
+    global _seq
+    _seq += 1
+    record = {
+        "seq": _seq,
+        "ts": time.time(),
+        "level": level or _classify(text),
+        "text": text.rstrip("\r\n"),
+    }
+    LOG.append(record)
+    if SUP is not None:
+        SUP.note_line(record["text"])
+    dead = []
+    for queue in CLIENTS:
+        try:
+            queue.put_nowait(record)
+        except asyncio.QueueFull:
+            dead.append(queue)
+    for queue in dead:
+        CLIENTS.discard(queue)
+
+
+# The supervisor is created after `log` so it can emit into the same ring the
+# browser reads; `log` guards the other direction with the None check above.
+SUP: Supervisor | None = None
+
+
+def supervisor() -> Supervisor:
+    global SUP
+    if SUP is None:
+        home = Path(os.environ["NUKECORD_DATA"]) if os.environ.get("NUKECORD_DATA") else ROOT / "NukeBotConfig"
+        home.mkdir(parents=True, exist_ok=True)
+        SUP = Supervisor(home / "supervisor.json", emit=log)
+    return SUP
+
+
+# ---------------------------------------------------------------------------
+# inventory cache
+# ---------------------------------------------------------------------------
+STATE: dict = {"data": None, "at": 0.0, "busy": False}
+STATE_LOCK = asyncio.Lock()
+
+
+def config_path() -> Path:
+    override = os.environ.get("CONFIG_PATH")
+    return Path(override) if override else deploy.CONFIG_PATH
+
+
+def child_cmd(script: str) -> list[str]:
+    """How to invoke a pipeline script.
+
+    Frozen builds ship each entry point as its own exe beside the server, so a
+    packaged app needs no Python on the target. Dev runs use the interpreter
+    that is running the server.
+    """
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable).parent / (Path(script).stem + ".exe")
+        if exe.is_file():
+            return [str(exe)]
+    return [sys.executable, "-u", str(TOOLS / script)]
+
+
+def read_cfg() -> dict:
+    return deploy.read_config(config_path())
+
+
+def _guild_rows(state: dict) -> list[dict]:
+    """Flatten every manageable guild with per-bot presence, deduped by id."""
+    rows: dict[str, dict] = {}
+    for record in (state.get("accounts") or {}).values():
+        for guild in record.get("manageable") or []:
+            gid = str(guild.get("id"))
+            row = rows.setdefault(
+                gid,
+                {
+                    "id": gid,
+                    "name": guild.get("name") or gid,
+                    "icon": guild.get("icon"),
+                    "owner": bool(guild.get("owner")),
+                    "members": guild.get("approximate_member_count") or 0,
+                    "bots": {},
+                },
+            )
+            if guild.get("approximate_member_count"):
+                row["members"] = guild["approximate_member_count"]
+    for key, bot in (state.get("bots") or {}).items():
+        ids = bot.get("guild_ids") or set()
+        for gid, row in rows.items():
+            row["bots"][key] = gid in ids
+    return sorted(rows.values(), key=lambda row: (-row["members"], row["name"].lower()))
+
+
+def build_state(state: dict) -> dict:
+    panel = deploy.read_panel(config_path())
+    cfg = read_cfg()
+    roster = deploy.bot_roster(cfg)
+    bots = []
+    for bot in roster:
+        live = (state.get("bots") or {}).get(bot["key"]) or {}
+        bots.append(
+            {
+                "key": bot["key"],
+                "name": bot["name"],
+                "app_id": bot["app_id"],
+                "ok": bool(live.get("ok")),
+                "error": live.get("error") or "",
+                "guilds": len(live.get("guild_ids") or ()),
+                "avatar": deploy.avatar_url(live.get("me") or {}) if live.get("me") else None,
+            }
+        )
+    accounts = []
+    for token, record in (state.get("accounts") or {}).items():
+        accounts.append(
+            {
+                "token": token,
+                "masked": deploy.mask(token),
+                "label": record.get("label") or "account",
+                "source": record.get("source") or "",
+                "ok": bool(record.get("ok")),
+                "error": record.get("error") or "",
+                "guilds": len(record.get("guilds") or []),
+                "manageable": len(record.get("manageable") or []),
+                "avatar": deploy.avatar_url(record.get("me") or {}) if record.get("me") else None,
+                "id": (record.get("me") or {}).get("id") or "",
+            }
+        )
+    omega = cfg.get("omega") or {}
+    return {
+        "panel": panel,
+        "accounts": accounts,
+        "bots": bots,
+        "guilds": _guild_rows(state),
+        "config_path": str(config_path()),
+        "omega": {
+            "channels": omega.get("channels", 250),
+            "messages_per_channel": omega.get("messages_per_channel", 10),
+            "channel_concurrency": omega.get("channel_concurrency", 6),
+            "phases": omega.get("phases") or [],
+        },
+        "hydrated_at": STATE["at"],
+    }
+
+
+async def hydrate(force: bool = False) -> dict:
+    async with STATE_LOCK:
+        if STATE["data"] and not force:
+            return build_state(STATE["data"])
+        STATE["busy"] = True
+        log("[api] hydrating fleet…")
+        try:
+            data = await deploy.hydrate(read_cfg(), config_path())
+            STATE["data"] = data
+            STATE["at"] = time.time()
+        except Exception as exc:  # noqa: BLE001 - a dead token is not a dead server
+            log(f"[api] hydrate failed: {type(exc).__name__}: {exc}", "bad")
+            if not STATE["data"]:
+                raise
+        finally:
+            STATE["busy"] = False
+        log("[api] inventory ready")
+        return build_state(STATE["data"])
+
+
+# ---------------------------------------------------------------------------
+# child processes
+# ---------------------------------------------------------------------------
+RUN: dict = {"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": []}
+METRICS: dict = {"msg_s": 0.0, "pings": 0, "bans": 0, "rps": 48.0, "phase": "", "bot": ""}
+
+PINGS_RE = re.compile(r"(\d[\d,]*)\s+pings")
+RATE_RE = re.compile(r"([\d.]+)\s+msg/s")
+GOV_RE = re.compile(r"gov=(\d+)rps")
+PHASE_RE = re.compile(r"\[OMEGA\]\s+([a-z_]+)\s*:")
+TAG_RE = re.compile(r"^\[([^\]]+)\]\s*")
+
+
+def parse_metrics(line: str) -> None:
+    tag = TAG_RE.match(line)
+    if tag and tag.group(1) not in ("OMEGA", "AUTO", "api", "run", "nuke", "auto"):
+        METRICS["bot"] = tag.group(1)
+    phase = PHASE_RE.search(line)
+    if phase:
+        METRICS["phase"] = phase.group(1)
+    rate = RATE_RE.search(line)
+    if rate:
+        METRICS["msg_s"] = float(rate.group(1))
+    gov = GOV_RE.search(line)
+    if gov:
+        METRICS["rps"] = float(gov.group(1))
+    pings = PINGS_RE.search(line)
+    if pings:
+        METRICS["pings"] = int(pings.group(1).replace(",", ""))
+    if "'pings':" in line:
+        match = re.search(r"'pings':\s*(\d+)", line)
+        if match:
+            METRICS["pings"] = int(match.group(1))
+    if "'banned':" in line:
+        match = re.search(r"'banned':\s*(\d+)", line)
+        if match:
+            METRICS["bans"] = int(match.group(1))
+
+
+def child_alive() -> bool:
+    proc = RUN["proc"]
+    return proc is not None and proc.returncode is None
+
+
+async def kill_tree(proc) -> None:
+    if proc is None or proc.returncode is not None:
+        return
+    try:
+        killer = await asyncio.create_subprocess_exec(
+            "taskkill", "/T", "/F", "/PID", str(proc.pid),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(killer.wait(), 20)
+    except Exception:  # noqa: BLE001 - fall through to a direct kill
+        pass
+    if proc.returncode is None:
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+    try:
+        await asyncio.wait_for(proc.wait(), 5)
+    except asyncio.TimeoutError:
+        pass
+
+
+async def pump(proc, label: str) -> None:
+    """Relay a child's stdout to the log and to the metrics chip."""
+    assert proc.stdout is not None
+    while True:
+        raw = await proc.stdout.readline()
+        if not raw:
+            break
+        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        if not line.strip():
+            continue
+        parse_metrics(line)
+        log(line)
+    code = await proc.wait()
+    log(f"[{label}] exited code={code}", "good" if code == 0 else "bad")
+    if RUN["proc"] is proc:
+        RUN.update({"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": []})
+        supervisor().note_exit(code)
+    await broadcast_state()
+
+
+async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> dict:
+    if child_alive():
+        return {"ok": False, "error": "a run is already active"}
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    env["PYTHONUNBUFFERED"] = "1"
+    env["CONFIG_PATH"] = str(config_path())
+    if env_extra:
+        env.update(env_extra)
+    log(f"[run] {' '.join(Path(argv[0]).name if i == 0 else a for i, a in enumerate(argv))}")
+    proc = await asyncio.create_subprocess_exec(
+        *argv,
+        cwd=str(ROOT),
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.STDOUT,
+        creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0),
+    )
+    RUN.update({"proc": proc, "kind": kind, "started": time.time(), "argv": argv})
+    METRICS.update({"msg_s": 0.0, "pings": 0, "bans": 0, "phase": "", "bot": ""})
+    if kind == "autopilot":
+        supervisor().note_spawn(supervisor().remaining())
+    asyncio.create_task(pump(proc, kind.upper()))
+    await broadcast_state()
+    return {"ok": True, "pid": proc.pid}
+
+
+# ---------------------------------------------------------------------------
+# routes
+# ---------------------------------------------------------------------------
+async def broadcast_state() -> None:
+    snapshot = {
+        "type": "run",
+        "run": run_snapshot(),
+        "metrics": dict(METRICS),
+        "supervisor": supervisor().snapshot(live_state()),
+    }
+    for queue in list(CLIENTS):
+        try:
+            queue.put_nowait(snapshot)
+        except asyncio.QueueFull:
+            CLIENTS.discard(queue)
+
+
+async def metrics_ticker() -> None:
+    """Push the live chip numbers while a child runs.
+
+    `broadcast_state` only fires on spawn and exit; without a tick the meters
+    would sit at whatever the last transition left them at.
+    """
+    while True:
+        await asyncio.sleep(1.0)
+        if child_alive():
+            await broadcast_state()
+
+
+def run_snapshot() -> dict:
+    return {
+        "active": child_alive(),
+        "kind": RUN["kind"],
+        "started": RUN["started"],
+        "elapsed": (time.time() - RUN["started"]) if RUN["started"] else 0.0,
+    }
+
+
+def live_state() -> dict:
+    """The shape the supervisor reads: is something running, and how far in."""
+    run = run_snapshot()
+    return {
+        "running": run["active"],
+        "kind": run["kind"],
+        "started": run["started"],
+        "pings": int(METRICS.get("pings") or 0),
+    }
+
+
+async def api_health(request: web.Request) -> web.Response:
+    return web.json_response({"ok": True, "pid": os.getpid(), "version": 1})
+
+
+async def api_state(request: web.Request) -> web.Response:
+    try:
+        data = await hydrate(force=request.query.get("force") == "1")
+    except Exception as exc:  # noqa: BLE001
+        return web.json_response({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status=500)
+    return web.json_response({"ok": True, **data, "run": run_snapshot(), "metrics": METRICS,
+                              "supervisor": supervisor().snapshot(live_state())})
+
+
+async def api_panel(request: web.Request) -> web.Response:
+    body = await request.json()
+    panel = deploy.read_panel(config_path())
+    for key in deploy.PANEL_DEFAULTS:
+        if key in body:
+            panel[key] = body[key]
+    ok = deploy.write_panel(panel, config_path())
+    return web.json_response({"ok": ok, "panel": panel})
+
+
+async def api_tokens(request: web.Request) -> web.Response:
+    body = await request.json()
+    action = body.get("action")
+    panel = deploy.read_panel(config_path())
+    saved = [t for t in (panel.get("tokens") or []) if isinstance(t, dict)]
+    if action == "add":
+        token = (body.get("token") or "").strip()
+        if not token:
+            return web.json_response({"ok": False, "error": "empty token"}, status=400)
+        if any(t.get("token") == token for t in saved):
+            return web.json_response({"ok": False, "error": "token already saved"}, status=409)
+        log("[api] probing pasted token…")
+        record = await deploy.probe_account(token, "pasted")
+        if not record.get("ok"):
+            return web.json_response(
+                {"ok": False, "error": record.get("error") or "token rejected"}, status=400
+            )
+        saved.append({"token": token, "name": record.get("label") or "pasted"})
+        panel["tokens"] = saved
+        deploy.write_panel(panel, config_path())
+        await hydrate(force=True)
+        return web.json_response({"ok": True, "label": record.get("label")})
+    if action == "remove":
+        token = body.get("token") or ""
+        panel["tokens"] = [t for t in saved if t.get("token") != token]
+        deploy.write_panel(panel, config_path())
+        STATE["data"] = None
+        await hydrate(force=True)
+        return web.json_response({"ok": True})
+    return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+
+
+async def api_settings(request: web.Request) -> web.Response:
+    body = await request.json()
+    cfg = read_cfg()
+    omega = cfg.setdefault("omega", {})
+    for key in ("channels", "messages_per_channel", "channel_concurrency"):
+        if key in body:
+            try:
+                omega[key] = max(1, int(body[key]))
+            except (TypeError, ValueError):
+                pass
+    if isinstance(body.get("phases"), list):
+        omega["phases"] = [str(p) for p in body["phases"]]
+    try:
+        config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    except OSError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+    log("[api] settings saved")
+    return web.json_response({"ok": True})
+
+
+async def api_nuke(request: web.Request) -> web.Response:
+    body = await request.json()
+    selected = [str(k) for k in body.get("bots") or []]
+    if not selected:
+        return web.json_response({"ok": False, "error": "pick at least one bot"}, status=400)
+    guild = "" if body.get("all") else str(body.get("guild") or "")
+    if not guild and not body.get("all"):
+        return web.json_response({"ok": False, "error": "pick a server, or arm NUKE ALL"}, status=400)
+
+    argv = child_cmd("nuke_fleet.py") + ["--bots", ",".join(selected)]
+    if guild:
+        argv += ["--guilds", guild]
+    argv += ["--config", str(config_path())]
+    if body.get("dry_run"):
+        argv.append("--dry-run")
+    return web.json_response(await spawn(argv, "nuke"))
+
+
+async def start_autopilot(spec: dict) -> dict:
+    """Build the autopilot argv from a spec and spawn it. One code path for the
+    button and for the supervisor's own restarts."""
+    selected = [str(k) for k in spec.get("bots") or []]
+    if not selected:
+        return {"ok": False, "error": "pick at least one bot"}
+    if child_alive():
+        return {"ok": False, "error": "a run is already active"}
+    guild = "" if spec.get("all") else str(spec.get("guild") or "")
+
+    # autopilot re-reads the config every cycle and hands a copy to both the
+    # fleet and the verifier, so the bot selection has to live in the file it
+    # reads. Same reasoning as gui.py's _dp_auto_cmd.
+    wanted = set(selected)
+    cfg = json.loads(json.dumps(read_cfg()))
+    cfg["bots"] = [
+        bot for index, bot in enumerate(cfg.get("bots") or [])
+        if f"b{index + 1}" in wanted
+    ]
+    filtered = TEMP / "web_autopilot_cfg.json"
+    filtered.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+
+    omega = cfg.get("omega") or {}
+    channels = int(spec.get("channels") or omega.get("channels") or 120)
+    messages = int(spec.get("messages") or omega.get("messages_per_channel") or 6)
+    interval = float(spec.get("interval") or 120)
+    cycles = int(spec.get("cycles") or 0)
+
+    argv = child_cmd("autopilot.py") + [
+        "--config", str(filtered),
+        "--cycles", str(cycles),
+        "--interval", str(interval),
+        "--channels", str(channels),
+        "--messages", str(messages),
+        "--expect-channels", str(channels),
+    ]
+    if guild:
+        argv += ["--guilds", guild]
+    if spec.get("expect_name"):
+        argv += ["--expect-name", str(spec["expect_name"])]
+    if spec.get("expect_icon", True):
+        argv.append("--expect-icon")
+    if spec.get("expect_topics", True):
+        argv.append("--expect-topics")
+
+    env_extra = {}
+    route = supervisor().route()
+    if route:
+        # Read by functions/core.py:client_proxy() when omega builds its client.
+        env_extra["NUKECORD_PROXY"] = route
+    return await spawn(argv, "autopilot", env_extra or None)
+
+
+async def api_autopilot(request: web.Request) -> web.Response:
+    body = await request.json()
+    action = body.get("action")
+    if action == "stop":
+        supervisor().disarm("stopped by hand")
+        if not child_alive():
+            return web.json_response({"ok": True, "note": "nothing running"})
+        log("[auto] stop requested — killing the process tree", "warn")
+        await kill_tree(RUN["proc"])
+        return web.json_response({"ok": True})
+    if action != "start":
+        return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+    return web.json_response(await start_autopilot(body))
+
+
+# ---------------------------------------------------------------------------
+# supervisor — the unattended loop
+# ---------------------------------------------------------------------------
+def spec_from(body: dict) -> dict:
+    """Normalise whatever the caller sent into the one spec the supervisor runs."""
+    omega = read_cfg().get("omega") or {}
+    bots = [str(k) for k in body.get("bots") or []]
+    return {
+        "guild": "" if body.get("all") else str(body.get("guild") or ""),
+        "all": bool(body.get("all")),
+        "bots": bots,
+        "bot_count": max(1, len(bots)),
+        "channels": int(body.get("channels") or omega.get("channels") or 120),
+        "messages": int(body.get("messages") or omega.get("messages_per_channel") or 6),
+        "interval": float(body.get("interval") or 120),
+        "cycles": max(0, int(body.get("cycles") or 0)),
+        "expect_name": body.get("expect_name") or "",
+        "expect_icon": bool(body.get("expect_icon", True)),
+        "expect_topics": bool(body.get("expect_topics", True)),
+        "egress": [str(p) for p in body.get("egress") or []],
+    }
+
+
+async def api_supervisor(request: web.Request) -> web.Response:
+    body = await request.json() if request.can_read_body else {}
+    action = (body or {}).get("action") or "status"
+    sup = supervisor()
+
+    if action == "status":
+        return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
+
+    if action == "arm":
+        spec = spec_from(body.get("spec") or body)
+        if not spec["bots"]:
+            return web.json_response({"ok": False, "error": "pick at least one bot"}, status=400)
+        if not spec["guild"] and not spec["all"]:
+            return web.json_response({"ok": False, "error": "pick a server, or nuke all"}, status=400)
+        sup.arm(spec)
+        await broadcast_state()
+        if not child_alive():
+            result = await start_autopilot({**spec, "cycles": sup.remaining()})
+            if not result.get("ok"):
+                sup.disarm("spawn refused")
+                return web.json_response(result, status=400)
+        return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
+
+    if action == "disarm":
+        sup.disarm("disarmed by hand")
+        await broadcast_state()
+        return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
+
+    if action == "target":
+        sup.set_target(int(body.get("cycles") or 0))
+        await broadcast_state()
+        return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
+
+    if action == "reset":
+        sup.reset_counters()
+        await broadcast_state()
+        return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
+
+    return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+
+
+async def supervisor_loop() -> None:
+    """One hertz. Decide, spawn, and never let a dead child be the end of it."""
+    last = ""
+    while True:
+        await asyncio.sleep(1.0)
+        sup = supervisor()
+        try:
+            if sup.state.get("restart") and child_alive():
+                log("[SUP] restarting the run with the corrected budget", "warn")
+                sup.state["restart"] = False
+                sup.state["restart_pending"] = True
+                sup.save()
+                await kill_tree(RUN["proc"])
+                continue
+            action = sup.decide(time.time(), child_alive())
+            if action != last:
+                # The decision is what the shell renders: armed, waiting, done.
+                # Push it the moment it changes so the switch never lies.
+                last = action
+                await broadcast_state()
+            if action != "spawn":
+                continue
+            result = await start_autopilot({**sup.state.get("spec", {}), "cycles": sup.remaining()})
+            if not result.get("ok"):
+                log(f"[SUP] spawn refused: {result.get('error')}", "bad")
+                sup.state["next_at"] = time.time() + 15
+                sup.save()
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:  # noqa: BLE001 - the loop outlives its own bugs
+            log(f"[SUP] loop error: {type(exc).__name__}: {exc}", "bad")
+            await asyncio.sleep(5)
+
+
+# ---------------------------------------------------------------------------
+# spec — a rough idea rewritten into something executable
+# ---------------------------------------------------------------------------
+PRESET_WORDS = {
+    "safe": ("safe", 60, 3),
+    "gentle": ("safe", 60, 3),
+    "slow": ("safe", 60, 3),
+    "fast": ("fast", 120, 6),
+    "normal": ("fast", 120, 6),
+    "default": ("fast", 120, 6),
+    "extreme": ("extreme", 250, 10),
+    "hard": ("extreme", 250, 10),
+    "max": ("extreme", 250, 10),
+    "push": ("push", 400, 20),
+    "insane": ("push", 400, 20),
+    "everything": ("push", 400, 20),
+}
+
+
+def build_spec(text: str) -> dict:
+    """Rewrite a sentence into the exact shape the engine takes.
+
+    Deliberately deterministic: the same words always produce the same spec, so
+    a run is reproducible from the line that started it.
+    """
+    raw = (text or "").strip()
+    low = raw.lower()
+    state = STATE.get("data") or {}
+    panel = deploy.read_panel(config_path())
+    guilds = _guild_rows(state)
+    roster = deploy.bot_roster(read_cfg())
+
+    intent = "nuke"
+    if any(word in low for word in ("stop", "halt", "kill it", "cancel")):
+        intent = "stop"
+    elif any(word in low for word in ("auto", "loop", "forever", "repeat", "cycle", "until i")):
+        intent = "autopilot"
+
+    guild = ""
+    for row in guilds:
+        name = (row.get("name") or "").lower()
+        if name and name in low:
+            guild = row["id"]
+            break
+    if not guild:
+        for row in guilds:
+            if any(token and token in low for token in (row.get("name") or "").lower().split()):
+                guild = row["id"]
+                break
+    if not guild:
+        digits = re.findall(r"\b(\d{15,20})\b", low)
+        if digits:
+            guild = digits[0]
+    scope_all = any(word in low for word in (" all", "every server", "everything", "all servers"))
+
+    bots = [bot["key"] for bot in roster if bot["key"].lower() in low]
+    if not bots:
+        bots = [bot["key"] for bot in roster if (bot.get("name") or "").lower() in low]
+    if not bots:
+        keys = {bot["key"] for bot in roster}
+        bots = [str(k) for k in panel.get("selected") or [] if str(k) in keys]
+    if not bots:
+        bots = [bot["key"] for bot in roster]
+
+    preset_key, channels, messages = PRESET_WORDS.get("fast")
+    for word, preset in PRESET_WORDS.items():
+        if word in low:
+            preset_key, channels, messages = preset
+            break
+    channel_hit = re.search(r"(\d{1,4})\s*(?:channels|chans|ch)", low)
+    if channel_hit:
+        channels = max(1, min(500, int(channel_hit.group(1))))
+    message_hit = re.search(r"(\d{1,3})\s*(?:messages|msgs|msg)", low)
+    if message_hit:
+        messages = max(1, min(100, int(message_hit.group(1))))
+
+    cycles = 0
+    cycle_hit = re.search(r"(\d{1,4})\s*(?:cycles?|rounds?|passes|times)\b", low)
+    if cycle_hit:
+        cycles = max(1, int(cycle_hit.group(1)))
+    elif intent == "autopilot" and not any(word in low for word in ("forever", "until", "nonstop", "non-stop")):
+        cycles = 10
+
+    interval = 120.0
+    interval_hit = re.search(
+        r"every\s*(\d{1,4})\s*(seconds|second|secs|sec|minutes|minute|mins|min|s)?", low
+    )
+    if interval_hit:
+        value = float(interval_hit.group(1))
+        unit = (interval_hit.group(2) or "s").lower()
+        interval = value * 60 if unit.startswith("min") else value
+    interval = max(5.0, min(3600.0, interval))
+
+    target_name = next((row["name"] for row in guilds if row["id"] == guild), "")
+    scope = "every server the fleet is in" if scope_all or not guild else target_name or guild
+
+    spec = {
+        "intent": intent,
+        "guild": "" if (scope_all or not guild) else guild,
+        "all": bool(scope_all or not guild),
+        "bots": bots,
+        "bot_count": max(1, len(bots)),
+        "channels": channels,
+        "messages": messages,
+        "cycles": cycles,
+        "interval": interval,
+        "preset": preset_key,
+        "phases": ["rebrand", "purge", "create", "flood", "roles"],
+        "expect_name": "",
+        "expect_icon": True,
+        "expect_topics": True,
+    }
+
+    per_cycle = len(bots) * channels * messages
+    if intent == "stop":
+        summary = "stop the active run and disarm the supervisor"
+        next_move = "nothing else needed — the tree dies with the run"
+    elif intent == "autopilot":
+        goal = f"{cycles} cycle{'s' if cycles != 1 else ''}" if cycles else "until stopped"
+        summary = (
+            f"loop {goal} against {scope} with {len(bots)} bot(s) · "
+            f"{channels} channels × {messages} msg = {per_cycle:,} pings per cycle · "
+            f"{interval:.0f}s between cycles"
+        )
+        next_move = "arm the supervisor so it restarts itself if it dies"
+    else:
+        summary = (
+            f"one pass against {scope} with {len(bots)} bot(s) · "
+            f"{channels} channels × {messages} msg = {per_cycle:,} pings"
+        )
+        next_move = "send it, then read the pings line in the log"
+
+    spec["summary"] = summary
+    spec["next_move"] = next_move
+    spec["per_cycle"] = per_cycle
+    return spec
+
+
+async def api_spec(request: web.Request) -> web.Response:
+    body = await request.json()
+    text = (body.get("text") or "").strip()
+    if not text:
+        return web.json_response({"ok": False, "error": "say what you want built"}, status=400)
+    if not STATE.get("data"):
+        try:
+            await hydrate()
+        except Exception:  # noqa: BLE001 - a spec without inventory is still a spec
+            pass
+    spec = build_spec(text)
+    log(f"[spec] {text} → {spec['summary']}", "info")
+    return web.json_response({"ok": True, "spec": spec})
+
+
+async def api_stop(request: web.Request) -> web.Response:
+    supervisor().disarm("stop pressed")
+    if not child_alive():
+        return web.json_response({"ok": True, "note": "nothing running"})
+    log("[run] stop requested — killing the process tree", "warn")
+    await kill_tree(RUN["proc"])
+    return web.json_response({"ok": True})
+
+
+async def api_log(request: web.Request) -> web.Response:
+    since = int(request.query.get("since") or 0)
+    rows = [row for row in LOG if row["seq"] > since]
+    return web.json_response({"ok": True, "rows": rows, "seq": _seq})
+
+
+async def api_stream(request: web.Request) -> web.StreamResponse:
+    response = web.StreamResponse(
+        headers={
+            "Content-Type": "text/event-stream",
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        }
+    )
+    await response.prepare(request)
+    queue: asyncio.Queue = asyncio.Queue(maxsize=2000)
+    CLIENTS.add(queue)
+    try:
+        backlog = list(LOG)[-300:]
+        for row in backlog:
+            await response.write(f"data: {json.dumps(row)}\n\n".encode())
+        await response.write(b": ready\n\n")
+        while True:
+            try:
+                item = await asyncio.wait_for(queue.get(), timeout=15)
+            except asyncio.TimeoutError:
+                await response.write(b": ping\n\n")
+                continue
+            await response.write(f"data: {json.dumps(item)}\n\n".encode())
+    except (ConnectionResetError, asyncio.CancelledError):
+        pass
+    finally:
+        CLIENTS.discard(queue)
+    return response
+
+
+async def api_metrics(request: web.Request) -> web.Response:
+    return web.json_response({"ok": True, "metrics": METRICS, "run": run_snapshot()})
+
+
+def build_app() -> web.Application:
+    app = web.Application(client_max_size=8 * 1024 * 1024)
+    # Dev layout: web/ui beside web/server. Packaged layout: ui/ beside the
+    # server under the app root the shell exported.
+    ui = ROOT / "ui"
+    if not ui.is_dir():
+        ui = Path(__file__).resolve().parent.parent / "ui"
+
+    async def index(request: web.Request) -> web.FileResponse:
+        return web.FileResponse(ui / "index.html")
+
+    app.add_routes(
+        [
+            web.get("/api/health", api_health),
+            web.get("/api/state", api_state),
+            web.post("/api/panel", api_panel),
+            web.post("/api/tokens", api_tokens),
+            web.post("/api/settings", api_settings),
+            web.post("/api/nuke", api_nuke),
+            web.post("/api/autopilot", api_autopilot),
+            web.post("/api/supervisor", api_supervisor),
+            web.post("/api/spec", api_spec),
+            web.post("/api/stop", api_stop),
+            web.get("/api/log", api_log),
+            web.get("/api/stream", api_stream),
+            web.get("/api/metrics", api_metrics),
+        ]
+    )
+    if ui.is_dir():
+        # Explicit index before the static mount: show_index=True renders a
+        # directory listing at "/", not the shell.
+        app.router.add_get("/", index)
+        app.router.add_static("/", ui, show_index=False)
+    return app
+
+
+async def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--port", type=int, default=0)
+    ap.add_argument("--host", default="127.0.0.1")
+    args = ap.parse_args()
+
+    runner = web.AppRunner(build_app(), access_log=None)
+    await runner.setup()
+    site = web.TCPSite(runner, args.host, args.port)
+    await site.start()
+    port = runner.addresses[0][1]
+    print(f"NUKECORD_PORT={port}", flush=True)
+    log(f"[api] listening on http://{args.host}:{port}", "good")
+    asyncio.create_task(metrics_ticker())
+    asyncio.create_task(supervisor_loop())
+    try:
+        await asyncio.Event().wait()
+    finally:
+        await runner.cleanup()
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    except KeyboardInterrupt:
+        pass

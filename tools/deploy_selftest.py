@@ -1,0 +1,122 @@
+"""
+deploy_selftest.py — assertions over the panel backend. No window involved.
+
+Covers the things a screenshot cannot: panel persistence round-trips, the
+token inventory merge, the pasted-token probe, the missing-bot maths, and the
+argv the Nuke button hands to the fleet runner.
+
+    python tools/deploy_selftest.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+os.chdir(ROOT)
+sys.path.insert(0, str(ROOT / "tools"))
+
+import deploy  # noqa: E402
+
+PASS: list[str] = []
+FAIL: list[str] = []
+
+
+def check(name: str, condition: bool, detail: str = "") -> None:
+    if condition:
+        PASS.append(name)
+        print(f"  ok   {name}")
+    else:
+        FAIL.append(name)
+        print(f"  FAIL {name}  {detail}")
+
+
+def main() -> int:
+    cfg = deploy.read_config()
+    print(f"config : {deploy.CONFIG_PATH}")
+    print(f"bots   : {len(cfg.get('bots') or [])}")
+
+    print("\n[inventory]")
+    roster = deploy.bot_roster(cfg)
+    check("roster non-empty", bool(roster), str(len(roster)))
+    check("roster keys sequenced", [b["key"] for b in roster] == [f"b{i}" for i in range(1, len(roster) + 1)])
+    check("every roster entry has an app id", all(b["app_id"] for b in roster),
+          str([b["name"] for b in roster if not b["app_id"]]))
+    operators = deploy.operator_tokens(cfg)
+    check("operator inventory non-empty", bool(operators))
+    check("operator inventory is not bots",
+          all(o["source"] != "bots" for o in operators))
+
+    print("\n[panel persistence]")
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "config.json"
+        path.write_text(json.dumps({"token": "keep-me", "bots": [], "panel": {"selected": ["b1"]}}), encoding="utf-8")
+        panel = deploy.read_panel(path)
+        check("defaults filled", set(deploy.PANEL_DEFAULTS) <= set(panel), str(panel))
+        panel["last_guild"] = "42"
+        panel["dry_run"] = True
+        check("write_panel ok", deploy.write_panel(panel, path))
+        again = json.loads(path.read_text(encoding="utf-8"))
+        check("unrelated key survives", again.get("token") == "keep-me")
+        check("round trip", deploy.read_panel(path)["last_guild"] == "42")
+        check("bool round trip", deploy.read_panel(path)["dry_run"] is True)
+        # The autopilot switch is panel state like any other: armed has to come
+        # back armed, or the operator's brake/loop choice is lost on reload.
+        panel["auto"] = True
+        deploy.write_panel(panel, path)
+        check("auto round trip", deploy.read_panel(path)["auto"] is True)
+        # A panel token must show up in the inventory and survive a re-read.
+        again["panel"]["tokens"] = [{"token": "panel-token-xyz", "name": "pasted"}]
+        path.write_text(json.dumps(again), encoding="utf-8")
+        tokens = [o["token"] for o in deploy.operator_tokens(json.loads(path.read_text(encoding="utf-8")))]
+        check("panel token joins the inventory", "panel-token-xyz" in tokens)
+
+    print("\n[missing-bot maths]")
+    guild = "1574582874718609468"
+    state = {b["key"]: {"ok": True, "guild_ids": {guild}} for b in roster}
+    check("no missing when all in", deploy.missing_bots(roster, state, guild, [b["key"] for b in roster]) == [])
+    state["b2"]["guild_ids"] = set()
+    missing = deploy.missing_bots(roster, state, guild, [b["key"] for b in roster])
+    check("one missing detected", [m["key"] for m in missing] == ["b2"], str([m["key"] for m in missing]))
+    check("unticked ignored", deploy.missing_bots(roster, state, guild, ["b1"]) == [])
+    state["b3"]["ok"] = False
+    check("dead token skipped", [m["key"] for m in deploy.missing_bots(roster, state, guild, ["b2", "b3"])] == ["b2"])
+    check("present count", deploy.present_count(roster, state, guild) == len(roster) - 2,
+          str(deploy.present_count(roster, state, guild)))
+
+    print("\n[live probe of the operator token]")
+    operator = deploy.load_operator(cfg) if hasattr(deploy, "load_operator") else operators[0]["token"]
+    record = asyncio.run(deploy.probe_account(operator))
+    check("probe ok", bool(record.get("ok")), record.get("error", ""))
+    check("probe has an id", bool((record.get("me") or {}).get("id")), str(record.get("me")))
+    check("probe resolved a name", bool(record.get("label")), str(record.get("label")))
+    check("probe cached an avatar", bool(deploy.avatar_file(record.get("me") or {}).is_file()))
+    check("probe filtered to manageable",
+          len(record.get("manageable") or []) <= len(record.get("guilds") or []))
+    for item in (record.get("manageable") or [])[:4]:
+        print(f"    {item.get('name'):<30} members={item.get('approximate_member_count')}")
+
+    print("\n[nuke argv]")
+    script = ROOT / "tools" / "nuke_fleet.py"
+    result = subprocess.run(
+        [sys.executable, "-u", str(script), "--dry-run", "--bots", "b1,b2"],
+        capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT,
+    )
+    check("nuke_fleet dry run exits 0", result.returncode == 0, result.stderr[-200:])
+    check("nuke_fleet lists two bots", result.stdout.count("b1") >= 1 and "b2" in result.stdout)
+    print("    " + "\n    ".join(result.stdout.strip().splitlines()[:5]))
+
+    print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
+    if FAIL:
+        print("failed: " + ", ".join(FAIL))
+    return 0 if not FAIL else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

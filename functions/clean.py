@@ -1,33 +1,54 @@
-import asyncio
-import datetime
+"""
+clean.py — burn the footprint and leave.
+
+A bot that owns the guild deletes it outright; otherwise it leaves. Every
+guild is processed through the shared governor so the leave/delete bucket
+does not 429 halfway through a ten-guild account.
+"""
+
+from __future__ import annotations
+
 import discord
 
+from core import FAILED, bounded_map, call, log
 from settings import TOKEN
 
-intents = discord.Intents.default()
-intents.guilds = True
+TAG = "[CLEAN]"
+intents = discord.Intents.all()
 bot = discord.Client(intents=intents)
 
 
-async def clean_exit(guild):
-    ts = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    try:
-        print(f"[{ts}] Leaving ({guild.id})")
-        await guild.leave()
+async def clean_exit(guild: discord.Guild) -> bool:
+    me = guild.me
+    if me is not None and guild.owner_id == bot.user.id:
+        result = await call(lambda: guild.delete(), label=TAG)
+        if result is not FAILED:
+            log(TAG, f"deleted {guild.id}")
+            return True
+        log(TAG, f"delete failed on {guild.id}, leaving")
+    result = await call(lambda: guild.leave(), label=TAG)
+    if result is not FAILED:
+        log(TAG, f"left {guild.id}")
         return True
-    except Exception as e:
-        print(f"[{ts}] Failed: {e}")
-        return False
+    log(TAG, f"leave failed on {guild.id}")
+    return False
 
 
 @bot.event
-async def on_ready():
-    print(f"[CLEAN] {bot.user} — leaving {len(bot.guilds)} server(s)")
-    for guild in list(bot.guilds):
-        await clean_exit(guild)
-        await asyncio.sleep(0.5)
+async def on_ready() -> None:
+    log(TAG, f"{bot.user} — {len(bot.guilds)} guild(s)")
+    await bounded_map(
+        clean_exit,
+        list(bot.guilds),
+        concurrency=3,
+        label=f"{TAG} exit",
+        progress_every=0,
+    )
     await bot.close()
 
 
 if __name__ == "__main__":
+    if not TOKEN:
+        log(TAG, "no token configured")
+        raise SystemExit(1)
     bot.run(TOKEN)

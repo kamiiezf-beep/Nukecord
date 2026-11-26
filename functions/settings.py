@@ -178,10 +178,14 @@ def load_guild_icon(fallback_filename, user_icon_path=None):
 
 
 def get_dm_messages(default=None):
-    return get_list("dm_messages", [])
+    if default is None:
+        default = []
+    return get_list("dm_messages", default)
 
 def get_webhook_messages(default=None):
-    return get_list("webhook_messages", [])
+    if default is None:
+        default = []
+    return get_list("webhook_messages", default)
 
 def get_chaos_role_name(default=""):
     return get_str("chaos_role_name", "")
@@ -204,11 +208,31 @@ SPEED_PRESETS = {
         "semaphore": 25, "batch_delay": 0.4, "guild_spacing": 1.2,
         "delete_delay": 0.0, "ban_delay": 0.3, "rebrand_delay": 0.5,
         "chunk_size": 10, "delay_min": 2.0, "delay_max": 6.0
+    },
+    "fast": {
+        "semaphore": 40, "batch_delay": 0.15, "guild_spacing": 0.5,
+        "delete_delay": 0.0, "ban_delay": 0.1, "rebrand_delay": 0.2,
+        "chunk_size": 25, "delay_min": 0.5, "delay_max": 2.0
+    },
+    "max": {
+        "semaphore": 60, "batch_delay": 0.0, "guild_spacing": 0.0,
+        "delete_delay": 0.0, "ban_delay": 0.0, "rebrand_delay": 0.0,
+        "chunk_size": 50, "delay_min": 0.0, "delay_max": 0.5
     }
 }
 
+
 def get_speed_preset():
-    return SPEED_PRESETS["normal"]
+    """Preset named by config ``speed_preset``; unknown values fall back to fast."""
+    name = get_str("speed_preset", "fast").lower()
+    return SPEED_PRESETS.get(name, SPEED_PRESETS["fast"])
+
+
+def get_omega_config():
+    """The ``omega`` block from config, normalised to dict."""
+    cfg = load_config()
+    omega = cfg.get("omega")
+    return omega if isinstance(omega, dict) else {}
 
 
 async def ban_member(member, reason=" "):

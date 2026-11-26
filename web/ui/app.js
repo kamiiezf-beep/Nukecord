@@ -1,0 +1,813 @@
+/* Nukecord front end — plain JS, no framework, no build step. */
+
+const $ = (id) => document.getElementById(id);
+const api = (path, body) =>
+  fetch(path, body
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : { method: "GET" })
+    .then(async (res) => {
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
+      return data;
+    });
+
+const S = {
+  panel: {},
+  accounts: [],
+  bots: [],
+  guilds: [],
+  omega: {},
+  run: { active: false, kind: "", started: 0, elapsed: 0 },
+  metrics: { msg_s: 0, pings: 0, bans: 0, rps: 48, phase: "" },
+  sup: null,
+  picked: "",
+  selected: new Set(),
+  search: "",
+  cycles: [],
+  log: [],
+  logSeq: 0,
+  autoScroll: true,
+  logFilter: "",
+  connected: false,
+  presets: {},
+};
+
+/* ------------------------------------------------------------------ util */
+const fmt = (n) => (n == null ? "—" : Number(n).toLocaleString("en-US"));
+const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+function toast(text, bad = false) {
+  const el = document.createElement("div");
+  el.className = "toast" + (bad ? " bad" : "");
+  el.textContent = text;
+  $("toasts").appendChild(el);
+  setTimeout(() => {
+    el.style.transition = "opacity 200ms";
+    el.style.opacity = "0";
+    setTimeout(() => el.remove(), 220);
+  }, 2600);
+}
+
+/* ------------------------------------------------------------------ nav */
+const VIEWS = ["deploy", "fleet", "autopilot", "log", "settings"];
+function show(view) {
+  VIEWS.forEach((name) => {
+    const el = $("view-" + name);
+    const on = name === view;
+    el.classList.toggle("enter", on);
+    if (on) el.scrollTop = 0;
+  });
+  document.querySelectorAll(".nav-item").forEach((btn) =>
+    btn.classList.toggle("active", btn.dataset.view === view));
+  if (view === "autopilot") drawSpark();
+}
+document.querySelectorAll(".nav-item").forEach((btn) =>
+  btn.addEventListener("click", () => show(btn.dataset.view)));
+
+/* ------------------------------------------------------- connection dot */
+function setConn(kind, text) {
+  const dot = $("conn-dot");
+  dot.className = "dot" + (kind ? " " + kind : "");
+  $("conn-text").textContent = text;
+}
+
+/* -------------------------------------------------------------- presets */
+const PRESETS = {
+  safe:    { channels: 60,  messages: 3,  note: "gentle. survives a cold bucket, no penalties." },
+  fast:    { channels: 120, messages: 6,  note: "the working default. ~40 msg/s per bot." },
+  extreme: { channels: 250, messages: 10, note: "full budget. expect some 429s, governor absorbs them." },
+  push:    { channels: 400, messages: 20, note: "past the sane line. fastest, throttled hardest." },
+};
+
+/* --------------------------------------------------------------- render */
+function render() {
+  renderAccounts();
+  renderGuilds();
+  renderBots();
+  renderAuto();
+  renderSettings();
+  renderNav();
+  renderEngine();
+  renderPulse();
+}
+
+/* --------------------------------------------------------------- pulse */
+function applySup(sup) {
+  if (!sup) return;
+  S.sup = sup;
+  renderPulse();
+  renderAuto();
+  renderNav();
+}
+
+function renderPulse() {
+  const pulse = $("pulse");
+  const sup = S.sup;
+  const running = !!S.run.active;
+  const target = (sup && sup.cycles_target) || 0;
+  const verified = (sup && sup.cycles_ok) || 0;
+  const complete = !!sup && target > 0 && verified >= target;
+  // A finished run keeps its strip: the number that just landed is the whole
+  // point of watching. It clears when the counters are reset or a new run arms.
+  if (!sup || (!sup.enabled && !running && !complete)) {
+    pulse.hidden = true;
+    return;
+  }
+  pulse.hidden = false;
+  const progress = sup.progress || {};
+  pulse.style.setProperty("--pct", `${Math.max(0, Math.min(100, progress.pct || 0)).toFixed(1)}%`);
+  pulse.classList.toggle("wait", !!sup.enabled && (sup.retry_in || 0) > 0);
+  pulse.classList.toggle("dead", !sup.enabled && running);
+  pulse.classList.toggle("done", complete && !sup.enabled);
+  $("pulse-text").textContent = progress.line || "—";
+  $("pulse-next").innerHTML = progress.next_move
+    ? `<b>next</b> ${esc(progress.next_move)}`
+    : "";
+}
+
+function renderNav() {
+  $("nav-deploy").textContent = S.guilds.length ? String(S.guilds.length) : "";
+  $("nav-fleet").textContent = S.bots.length ? `${S.bots.filter((b) => b.ok).length}/${S.bots.length}` : "";
+  $("nav-auto").textContent = S.run.active && S.run.kind === "autopilot" ? "live" : "";
+}
+
+function renderEngine() {
+  const running = S.run.active;
+  $("rail-engine").textContent = running
+    ? `${S.run.kind} · ${Math.floor(S.run.elapsed || 0)}s`
+    : "idle";
+}
+
+function renderAccounts() {
+  const account = S.accounts.find((a) => a.token === S.panel.account) || S.accounts[0];
+  if (account) {
+    S.panel.account = account.token;
+    $("acct-name").textContent = account.label;
+    $("acct-avatar").src = account.avatar || "";
+    $("acct-avatar").style.display = account.avatar ? "" : "none";
+  } else {
+    $("acct-name").textContent = "no account";
+    $("acct-avatar").style.display = "none";
+  }
+}
+
+function renderGuilds() {
+  const grid = $("server-grid");
+  const query = S.search.toLowerCase();
+  const rows = S.guilds.filter((g) => !query || g.name.toLowerCase().includes(query));
+  if (!rows.length) {
+    grid.innerHTML = `<div class="empty">${S.guilds.length ? "No server matches that search." : "No manageable servers. Add an operator account in Settings."}</div>`;
+  } else {
+    grid.innerHTML = rows.map((guild) => {
+      const picked = guild.id === S.picked;
+      const dots = S.bots.map((bot) => {
+        const inGuild = guild.bots[bot.key];
+        return `<span class="bdot ${inGuild ? "in" : bot.ok ? "" : "dead"}" title="${esc(bot.name)}: ${inGuild ? "present" : "absent"}"></span>`;
+      }).join("");
+      const icon = guild.icon
+        ? `<img src="https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=64" alt="">`
+        : esc((guild.name[0] || "?").toUpperCase());
+      return `
+        <button class="server-card ${picked ? "picked" : ""}" data-guild="${guild.id}">
+          <div class="server-top">
+            <div class="server-icon">${icon}</div>
+            <div class="server-meta">
+              <div class="server-name">${esc(guild.name)}</div>
+              <div class="server-sub">${fmt(guild.members)} members${guild.owner ? " · owner" : ""}</div>
+            </div>
+          </div>
+          <div class="server-dots">${dots}</div>
+        </button>`;
+    }).join("");
+    grid.querySelectorAll(".server-card").forEach((card) =>
+      card.addEventListener("click", () => {
+        S.picked = card.dataset.guild;
+        persist({ last_guild: S.picked });
+        renderGuilds();
+        renderActionBar();
+      }));
+  }
+  renderActionBar();
+}
+
+function renderActionBar() {
+  const all = !!S.panel.nuke_all;
+  const guild = S.guilds.find((g) => g.id === S.picked);
+  const btn = $("btn-nuke");
+  const running = S.run.active;
+
+  if (running) {
+    btn.textContent = "Stop";
+    btn.classList.add("stop");
+    btn.disabled = false;
+    $("action-note").innerHTML = `<b>${S.run.kind}</b> running · ${Math.floor(S.run.elapsed)}s · ${fmt(S.metrics.pings)} pings`;
+    return;
+  }
+  btn.classList.remove("stop");
+  btn.textContent = all ? "Nuke all" : "Nuke";
+  btn.disabled = !(all || guild) || !S.selected.size;
+  if (all) $("action-note").innerHTML = `Every server the fleet is in · <b>${S.selected.size}</b> bot(s)`;
+  else if (guild) $("action-note").innerHTML = `<b>${esc(guild.name)}</b> · ${S.selected.size} bot(s) selected`;
+  else $("action-note").textContent = "Pick a server to begin.";
+}
+
+function renderBots() {
+  const grid = $("bot-grid");
+  if (!S.bots.length) {
+    grid.innerHTML = `<div class="empty">No bot tokens in config.json.</div>`;
+  } else {
+    grid.innerHTML = S.bots.map((bot) => {
+      const avatar = bot.avatar ? `<img src="${bot.avatar}" alt="">` : esc(bot.name[0] || "?");
+      const state = bot.ok ? `<span class="bot-state ok">live</span>` : `<span class="bot-state bad">dead</span>`;
+      return `
+        <div class="bot-card ${bot.ok ? "" : "off"}">
+          <div class="bot-avatar">${avatar}</div>
+          <div class="bot-meta">
+            <div class="bot-name">${esc(bot.name)}</div>
+            <div class="bot-sub"><span>${bot.guilds} server(s)</span><span>${esc(bot.key)}</span></div>
+          </div>
+          ${state}
+        </div>`;
+    }).join("");
+  }
+
+  $("presets").innerHTML = Object.entries(PRESETS).map(([key, preset]) => `
+    <button class="preset ${S.panel.preset === key ? "picked" : ""}" data-preset="${key}">
+      <div class="p-name">${key === "push" ? "Push it" : key[0].toUpperCase() + key.slice(1)}</div>
+      <div class="p-note">${preset.note}</div>
+    </button>`).join("");
+  $("presets").querySelectorAll(".preset").forEach((el) =>
+    el.addEventListener("click", () => {
+      const key = el.dataset.preset;
+      const preset = PRESETS[key];
+      S.panel.preset = key;
+      S.omega.channels = preset.channels;
+      S.omega.messages_per_channel = preset.messages;
+      persist({ preset: key });
+      api("/api/settings", {
+        channels: preset.channels,
+        messages_per_channel: preset.messages,
+      }).catch((err) => toast(err.message, true));
+      renderBots();
+      renderSettings();
+      toast(`${key} preset — ${preset.channels} channels, ${preset.messages} msg each`);
+    }));
+}
+
+function renderAuto() {
+  const sup = S.sup || {};
+  const running = S.run.active && S.run.kind === "autopilot";
+  const armed = !!sup.enabled;
+  $("auto-hero").classList.toggle("on", armed || running);
+  $("auto-title").textContent = armed ? (running ? "Armed · running" : "Armed · waiting") : "Disarmed";
+  $("auto-title").classList.toggle("on", armed);
+  $("btn-arm").classList.toggle("on", armed);
+  $("auto-desc").textContent = armed
+    ? "The supervisor owns this loop now: a crash is a restart, a quota wall is a wait, and the cycle count resumes from disk if the shell dies."
+    : "Arm it and the loop runs on its own: full pipeline, read-back verify, heal on mismatch, then sleep and do it again. STOP kills the whole tree.";
+
+  const history = (sup.history && sup.history.length) ? sup.history : S.cycles;
+  const verified = sup.cycles_ok != null ? sup.cycles_ok : history.filter((c) => c.ok).length;
+  const target = sup.cycles_target || 0;
+  $("a-cycles").textContent = target
+    ? `${verified}/${target}`
+    : String(sup.cycles_done || 0);
+  $("a-verified").textContent = verified;
+  const last = sup.last_cycle || {};
+  $("a-last").textContent = last.wall ? `${last.wall}s` : "—";
+  $("a-pings").textContent = last.pings != null ? fmt(last.pings) : "—";
+  $("a-retry").textContent = (sup.retry_in || 0) > 0 ? `${Math.ceil(sup.retry_in)}s` : "—";
+  const egress = sup.egress || {};
+  $("a-egress").textContent = !egress.pool || egress.route === "direct"
+    ? "direct"
+    : `${egress.route.replace(/^https?:\/\//, "")} · ${egress.rotations || 0} rot`;
+  $("a-egress").style.color = (egress.rotations || 0) > 0 ? "var(--warn)" : "";
+
+  if (document.activeElement !== $("sup-target")) {
+    $("sup-target").value = target || "";
+  }
+}
+
+function renderSettings() {
+  $("acct-list").innerHTML = S.accounts.length
+    ? S.accounts.map((acct) => `
+      <div class="row">
+        <div class="grow">
+          <div class="name">${esc(acct.label)} ${acct.ok ? "" : `<span class="bot-state bad" style="margin-left:8px">dead</span>`}</div>
+          <div class="sub">${esc(acct.masked)} · ${acct.source} · ${acct.manageable} manageable</div>
+        </div>
+        <button class="btn ghost" data-drop="${esc(acct.token)}">Remove</button>
+      </div>`).join("")
+    : `<div class="empty">No accounts yet.</div>`;
+  $("acct-list").querySelectorAll("[data-drop]").forEach((btn) =>
+    btn.addEventListener("click", async () => {
+      try {
+        await api("/api/tokens", { action: "remove", token: btn.dataset.drop });
+        toast("account removed");
+        await boot(true);
+      } catch (err) { toast(err.message, true); }
+    }));
+
+  $("cfg-channels").value = S.omega.channels ?? "";
+  $("cfg-messages").value = S.omega.messages_per_channel ?? "";
+  $("cfg-conc").value = S.omega.channel_concurrency ?? "";
+  $("cfg-path").textContent = S.config_path || "—";
+
+  const bits = [];
+  if (S.panel.last_guild) {
+    const guild = S.guilds.find((g) => g.id === S.panel.last_guild);
+    bits.push(guild ? guild.name : S.panel.last_guild);
+  }
+  if (S.panel.preset) bits.push(`${S.panel.preset} preset`);
+  bits.push(`${S.selected.size} bot(s)`);
+  $("persist-note").textContent = bits.join(" · ");
+}
+
+/* --------------------------------------------------------------- spark */
+function drawSpark() {
+  const canvas = $("spark");
+  const rect = canvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.floor(rect.width * dpr));
+  canvas.height = Math.max(1, Math.floor(rect.height * dpr));
+  const ctx = canvas.getContext("2d");
+  ctx.scale(dpr, dpr);
+  const w = rect.width, h = rect.height;
+  ctx.clearRect(0, 0, w, h);
+
+  const history = (S.sup && S.sup.history && S.sup.history.length) ? S.sup.history : S.cycles;
+  const data = history.map((c) => c.pings).slice(-24);
+  if (data.length < 2) {
+    $("spark-note").textContent = "waiting for the first cycle";
+    return;
+  }
+  const max = Math.max(...data, 1);
+  const step = w / (data.length - 1);
+  const pad = 8;
+
+  ctx.beginPath();
+  data.forEach((value, index) => {
+    const x = index * step;
+    const y = h - pad - (value / max) * (h - pad * 2);
+    index ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.strokeStyle = "#3ddc97";
+  ctx.lineWidth = 1.6;
+  ctx.lineJoin = "round";
+  ctx.stroke();
+
+  ctx.lineTo(w, h);
+  ctx.lineTo(0, h);
+  ctx.closePath();
+  const grad = ctx.createLinearGradient(0, 0, 0, h);
+  grad.addColorStop(0, "rgba(61,220,151,0.18)");
+  grad.addColorStop(1, "rgba(61,220,151,0)");
+  ctx.fillStyle = grad;
+  ctx.fill();
+
+  $("spark-note").textContent = `${data.length} cycles · peak ${fmt(max)} pings`;
+}
+window.addEventListener("resize", () => {
+  if ($("view-autopilot").classList.contains("enter")) drawSpark();
+});
+
+/* ------------------------------------------------------------------ log */
+function addLogLine(row) {
+  S.log.push(row);
+  if (S.log.length > 4000) S.log.shift();
+  const body = $("log-body");
+  if (S.logFilter && !row.text.toLowerCase().includes(S.logFilter)) return;
+
+  const atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 60;
+  const el = document.createElement("div");
+  el.className = "log-line " + (row.level || "info");
+  const time = new Date((row.ts || 0) * 1000).toLocaleTimeString("en-GB", { hour12: false });
+  el.innerHTML = `<span class="t">${time}</span><span class="m">${esc(row.text)}</span>`;
+  body.appendChild(el);
+  while (body.childElementCount > 3000) body.firstChild.remove();
+  if (S.autoScroll && atBottom) body.scrollTop = body.scrollHeight;
+  harvestCycle(row.text);
+}
+
+function harvestCycle(text) {
+  const cycle = /cycle (\d+) fleet \(([a-z-]+)\): (\d+)\/(\d+) clean · ([\d,]+) pings · ([\d.]+) msg\/s best · (\d+)s/.exec(text);
+  if (cycle) {
+    S.cycles.push({
+      n: Number(cycle[1]),
+      mode: cycle[2],
+      clean: Number(cycle[3]),
+      bots: Number(cycle[4]),
+      pings: Number(cycle[5].replace(/,/g, "")),
+      rate: Number(cycle[6]),
+      seconds: Number(cycle[7]),
+      ok: Number(cycle[3]) === Number(cycle[4]),
+    });
+    renderAuto();
+    if ($("view-autopilot").classList.contains("enter")) drawSpark();
+    return;
+  }
+  const verdict = /cycle (\d+) (ok|NOT OK)/.exec(text);
+  if (verdict && S.cycles.length) {
+    const last = S.cycles[S.cycles.length - 1];
+    if (last.n === Number(verdict[1])) last.ok = verdict[2] === "ok";
+    renderAuto();
+  }
+}
+
+function rebuildLog() {
+  $("log-body").innerHTML = "";
+  const body = $("log-body");
+  const filter = S.logFilter;
+  S.log.slice(-1200).forEach((row) => {
+    if (filter && !row.text.toLowerCase().includes(filter)) return;
+    const el = document.createElement("div");
+    el.className = "log-line " + (row.level || "info");
+    const time = new Date((row.ts || 0) * 1000).toLocaleTimeString("en-GB", { hour12: false });
+    el.innerHTML = `<span class="t">${time}</span><span class="m">${esc(row.text)}</span>`;
+    body.appendChild(el);
+  });
+  body.scrollTop = body.scrollHeight;
+}
+
+/* ------------------------------------------------------------------ sse */
+function connectStream() {
+  const source = new EventSource("/api/stream");
+  source.onopen = () => { setConn("live", "connected"); S.connected = true; };
+  source.onerror = () => { setConn("dead", "reconnecting"); S.connected = false; };
+  source.onmessage = (event) => {
+    const payload = JSON.parse(event.data);
+    if (payload.type === "run") {
+      S.run = payload.run;
+      S.metrics = payload.metrics;
+      applySup(payload.supervisor);
+      renderMeters();
+      renderActionBar();
+      renderNav();
+      renderEngine();
+      return;
+    }
+    if (payload.seq) {
+      if (payload.seq <= S.logSeq) return;
+      S.logSeq = payload.seq;
+      addLogLine(payload);
+    }
+  };
+}
+
+function renderMeters() {
+  const m = S.metrics || {};
+  const rate = m.msg_s || 0;
+  $("m-rate").innerHTML = `${rate.toFixed(1)}<span class="unit">m/s</span>`;
+  $("m-rate").className = "v" + (rate > 0 ? " live" : "");
+  $("m-bans").innerHTML = `${fmt(m.bans || 0)}<span class="unit">/s</span>`;
+  $("m-pings").textContent = fmt(m.pings || 0);
+  const rps = m.rps || 48;
+  $("m-gov").innerHTML = `${Math.round(rps)}<span class="unit">rps</span>`;
+  $("m-gov").className = "v" + (rps < 30 ? " bad" : rps < 44 ? " warn" : " live");
+  $("m-phase").textContent = m.phase || "idle";
+  $("m-phase").className = "v" + (S.run.active ? " live" : "");
+}
+
+/* ----------------------------------------------------------- persistence */
+let saveTimer = null;
+function persist(patch) {
+  Object.assign(S.panel, patch);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    api("/api/panel", patch).catch(() => {});
+  }, 220);
+}
+
+/* ------------------------------------------------------------------ boot */
+async function boot(force = false) {
+  try {
+    setConn("busy", "loading");
+    const data = await api("/api/state" + (force ? "?force=1" : ""));
+    S.panel = data.panel || {};
+    S.accounts = data.accounts || [];
+    S.bots = data.bots || [];
+    S.guilds = data.guilds || [];
+    S.omega = data.omega || {};
+    S.run = data.run || S.run;
+    S.metrics = data.metrics || S.metrics;
+    S.sup = data.supervisor || S.sup;
+    S.config_path = data.config_path;
+
+    S.picked = S.panel.last_guild && S.guilds.some((g) => g.id === S.panel.last_guild)
+      ? S.panel.last_guild : (S.guilds[0] ? S.guilds[0].id : "");
+    S.selected = new Set((S.panel.selected || []).filter((key) => S.bots.some((b) => b.key === key)));
+    if (!S.selected.size) S.selected = new Set(S.bots.filter((b) => b.ok).map((b) => b.key));
+
+    render();
+    renderMeters();
+    setConn("live", "connected");
+  } catch (err) {
+    setConn("dead", "offline");
+    toast("state failed: " + err.message, true);
+  }
+}
+
+/* ---------------------------------------------------------------- wiring */
+$("guild-search").addEventListener("input", (event) => {
+  S.search = event.target.value;
+  renderGuilds();
+});
+
+$("btn-refresh").addEventListener("click", () => boot(true));
+$("btn-fleet-refresh").addEventListener("click", () => boot(true));
+
+$("tg-all").addEventListener("click", () => {
+  const on = !S.panel.nuke_all;
+  $("tg-all").classList.toggle("on", on);
+  persist({ nuke_all: on });
+  renderActionBar();
+});
+
+$("tg-scroll").addEventListener("click", () => {
+  S.autoScroll = !S.autoScroll;
+  $("tg-scroll").classList.toggle("on", S.autoScroll);
+});
+
+$("log-search").addEventListener("input", (event) => {
+  S.logFilter = event.target.value.toLowerCase();
+  rebuildLog();
+});
+
+$("btn-clear-log").addEventListener("click", () => {
+  S.log = [];
+  $("log-body").innerHTML = "";
+});
+
+/* ---------------------------------------------------------------- modal */
+let modalGo = null;
+
+function openModal({ title, body, kv, label, go }) {
+  $("modal-title").textContent = title;
+  $("modal-body").textContent = body;
+  $("modal-kv").innerHTML = kv || "";
+  $("modal-go").textContent = label || "Send it";
+  modalGo = go || null;
+  $("modal").classList.add("show");
+}
+
+function closeModal() {
+  $("modal").classList.remove("show");
+  modalGo = null;
+}
+
+$("modal-cancel").addEventListener("click", closeModal);
+$("modal").addEventListener("click", (event) => {
+  if (event.target === $("modal")) closeModal();
+});
+$("modal-go").addEventListener("click", async () => {
+  const go = modalGo;
+  closeModal();
+  if (!go) return;
+  try { await go(); } catch (err) { toast(err.message, true); }
+});
+
+/* ------------------------------------------------------------- run paths */
+async function runNuke(spec) {
+  if (spec.channels || spec.messages) {
+    await api("/api/settings", {
+      channels: spec.channels,
+      messages_per_channel: spec.messages,
+    });
+    S.omega.channels = spec.channels;
+    S.omega.messages_per_channel = spec.messages;
+  }
+  await api("/api/nuke", {
+    guild: spec.guild,
+    all: spec.all,
+    bots: spec.bots,
+    dry_run: !!S.panel.dry_run,
+  });
+  toast("fleet launched");
+  show("log");
+}
+
+async function armSpec(spec) {
+  await api("/api/supervisor", { action: "arm", spec });
+  toast(spec.cycles ? `supervisor armed — ${spec.cycles} cycles` : "supervisor armed");
+  show("autopilot");
+}
+
+function openSpec(spec) {
+  if (spec.intent === "stop") {
+    openModal({
+      title: "Stop everything?",
+      body: spec.summary,
+      kv: `<div>scope · <b>every child process</b></div><div>supervisor · <b>disarmed</b></div>`,
+      label: "Stop",
+      go: () => stopRun(),
+    });
+    return;
+  }
+  const lines = [
+    `<div>target · <b>${esc(spec.all ? "every server the fleet is in" : spec.guild)}</b></div>`,
+    `<div>bots · <b>${spec.bots.join(", ")}</b></div>`,
+    `<div>budget · <b>${spec.channels}</b> channels × <b>${spec.messages}</b> msg = <b>${fmt(spec.per_cycle)}</b> pings per pass</div>`,
+  ];
+  if (spec.intent === "autopilot") {
+    lines.push(
+      `<div>cycles · <b>${spec.cycles || "until stopped"}</b> · every <b>${Math.round(spec.interval)}s</b></div>`
+    );
+  }
+  const loop = spec.intent === "autopilot";
+  openModal({
+    title: `Spec · ${loop ? "autopilot" : "one pass"}`,
+    body: spec.summary,
+    kv: lines.join(""),
+    label: loop ? "Arm it" : "Send it",
+    go: () => (loop ? armSpec(spec) : runNuke(spec)),
+  });
+}
+
+$("btn-nuke").addEventListener("click", () => {
+  if (S.run.active) return stopRun();
+  const all = !!S.panel.nuke_all;
+  const guild = S.guilds.find((g) => g.id === S.picked);
+  if (!all && !guild) return toast("pick a server first", true);
+  if (!S.selected.size) return toast("tick at least one bot", true);
+
+  const spec = {
+    intent: "nuke",
+    all,
+    guild: all ? "" : S.picked,
+    bots: [...S.selected],
+    channels: S.omega.channels,
+    messages: S.omega.messages_per_channel,
+    per_cycle: S.selected.size * (S.omega.channels || 0) * (S.omega.messages_per_channel || 0),
+    summary: all
+      ? `One pass over every server the fleet is in with ${S.selected.size} bot(s).`
+      : `One pass over ${guild.name} with ${S.selected.size} bot(s).`,
+  };
+  openSpec(spec);
+});
+
+async function stopRun() {
+  try {
+    await api("/api/stop", {});
+    toast("stop requested");
+  } catch (err) { toast(err.message, true); }
+}
+
+$("btn-arm").addEventListener("click", async () => {
+  const armed = !!(S.sup && S.sup.enabled);
+  try {
+    if (armed) {
+      await api("/api/supervisor", { action: "disarm" });
+      await api("/api/stop", {});
+      toast("supervisor disarmed");
+      return;
+    }
+    if (!S.selected.size) return toast("tick at least one bot on Deploy", true);
+    const spec = {
+      guild: S.panel.nuke_all ? "" : S.picked,
+      all: !!S.panel.nuke_all,
+      bots: [...S.selected],
+      channels: S.omega.channels,
+      messages: S.omega.messages_per_channel,
+      interval: 120,
+      cycles: Number($("sup-target").value) || 0,
+    };
+    if (!spec.guild && !spec.all) return toast("pick a server first", true);
+    await armSpec(spec);
+  } catch (err) { toast(err.message, true); }
+});
+
+$("btn-set-target").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/supervisor", {
+      action: "target",
+      cycles: Number($("sup-target").value) || 0,
+    });
+    applySup(res.supervisor);
+    toast(res.supervisor.cycles_target
+      ? `target set — ${res.supervisor.cycles_target} cycles`
+      : "target cleared — runs until stopped");
+  } catch (err) { toast(err.message, true); }
+});
+
+$("btn-reset-sup").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/supervisor", { action: "reset" });
+    applySup(res.supervisor);
+    toast("counters reset");
+  } catch (err) { toast(err.message, true); }
+});
+
+$("btn-add-token").addEventListener("click", async () => {
+  const token = $("new-token").value.trim();
+  if (!token) return toast("paste a token first", true);
+  const btn = $("btn-add-token");
+  btn.disabled = true;
+  btn.textContent = "Checking…";
+  try {
+    const res = await api("/api/tokens", { action: "add", token });
+    $("new-token").value = "";
+    toast(`added ${res.label}`);
+    await boot(true);
+  } catch (err) {
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = "Add account";
+  }
+});
+
+$("btn-save-cfg").addEventListener("click", async () => {
+  try {
+    await api("/api/settings", {
+      channels: Number($("cfg-channels").value),
+      messages_per_channel: Number($("cfg-messages").value),
+      channel_concurrency: Number($("cfg-conc").value),
+    });
+    S.omega.channels = Number($("cfg-channels").value);
+    S.omega.messages_per_channel = Number($("cfg-messages").value);
+    S.omega.channel_concurrency = Number($("cfg-conc").value);
+    toast("budget saved");
+    renderActionBar();
+  } catch (err) { toast(err.message, true); }
+});
+
+$("btn-forget").addEventListener("click", () => {
+  persist({ last_guild: "", selected: [], preset: "" });
+  S.picked = "";
+  S.selected = new Set();
+  render();
+  toast("remembered state cleared");
+});
+
+$("btn-copy-path").addEventListener("click", () => {
+  navigator.clipboard.writeText(S.config_path || "").then(
+    () => toast("path copied"),
+    () => toast("clipboard blocked", true));
+});
+
+$("account-chip").addEventListener("click", () => {
+  if (S.accounts.length < 2) return show("settings");
+  const current = S.accounts.findIndex((a) => a.token === S.panel.account);
+  const next = S.accounts[(current + 1) % S.accounts.length];
+  S.panel.account = next.token;
+  persist({ account: next.token });
+  renderAccounts();
+  toast(`switched to ${next.label}`);
+});
+
+/* ----------------------------------------------------------- command box */
+const COMMANDS = {
+  nuke: () => $("btn-nuke").click(),
+  auto: () => $("btn-arm").click(),
+  autopilot: () => $("btn-arm").click(),
+  stop: () => stopRun(),
+  refresh: () => boot(true),
+  log: () => show("log"),
+  deploy: () => show("deploy"),
+  fleet: () => show("fleet"),
+  settings: () => show("settings"),
+  clear: () => $("btn-clear-log").click(),
+};
+
+$("cmd").addEventListener("keydown", async (event) => {
+  if (event.key !== "Enter") return;
+  const text = event.target.value.trim();
+  if (!text) return;
+  event.target.value = "";
+  const raw = text.toLowerCase();
+  const run = COMMANDS[raw];
+  if (run) { run(); return; }
+  if (raw.startsWith("filter ")) {
+    S.logFilter = raw.slice(7);
+    $("log-search").value = S.logFilter;
+    rebuildLog();
+    show("log");
+    return;
+  }
+  // Anything that is not a known command is a rough idea. Rewrite it into a
+  // real spec first, show it, and only then execute.
+  try {
+    const res = await api("/api/spec", { text });
+    openSpec(res.spec);
+  } catch (err) { toast(err.message, true); }
+});
+
+/* ---------------------------------------------------------------- start */
+window.addEventListener("DOMContentLoaded", async () => {
+  setConn("busy", "loading");
+  await boot();
+  connectStream();
+  setInterval(() => {
+    if (S.run.active) {
+      S.run.elapsed = (Date.now() / 1000) - S.run.started;
+      renderEngine();
+      renderActionBar();
+    }
+    if (S.sup) {
+      if (S.sup.retry_in > 0) S.sup.retry_in = Math.max(0, S.sup.retry_in - 1);
+      renderPulse();
+      renderAuto();
+    }
+  }, 1000);
+});

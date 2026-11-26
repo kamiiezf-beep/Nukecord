@@ -1,0 +1,31 @@
+# --- secrets -------------------------------------------------------------
+# Live user config lives here; it holds bot tokens and must never be committed.
+NukeBotConfig/
+tools/.env
+
+# --- python --------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# --- runtime artefacts ---------------------------------------------------
+*.log
+logs/
+*.json.tmp
+sandbox_before.json
+
+# --- editors / os --------------------------------------------------------
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# --- vendored python runtime -------------------------------------------
+# 188 MB of CPython + site-packages, rebuilt locally, never committed.
+web/electron/runtime/
+web/electron/node_modules/
+web/dist-web/

@@ -1,0 +1,379 @@
+"""
+core.py — shared runtime for every Nukecord attack module.
+
+The per-module ``asyncio.gather(*[f(x) for x in ...])`` pattern that the
+original modules used breaks in two predictable ways:
+
+1. Unbounded fan-out. A guild with 250 channels, 400 threads and 90 000
+   members allocates one coroutine and one HTTP task per item. discord.py's
+   internal per-bucket queues then grow faster than they drain, memory
+   balloons, and the process either stalls or trips the global bucket.
+2. Blind retries. Retrying by awaiting the same coroutine object twice
+   raises ``RuntimeError: cannot reuse already awaited coroutine``; retrying
+   immediately after a 429 burns the next window and extends the penalty.
+
+Everything here is bounded by a hard semaphore, every retry builds a fresh
+coroutine, and 429s feed an adaptive token bucket instead of a fixed sleep.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import random
+import time
+from typing import Any, Awaitable, Callable, Iterable, Sequence, TypeVar
+
+import discord
+
+T = TypeVar("T")
+
+__all__ = [
+    "FAILED",
+    "GOVERNOR",
+    "Governor",
+    "THROUGHPUT",
+    "Throughput",
+    "all_members",
+    "bounded_map",
+    "call",
+    "channel_snapshot",
+    "log",
+    "pick",
+    "render",
+    "sendable_text_channels",
+]
+
+
+class _Failed:
+    """Sentinel returned by :func:`call` when an operation gives up."""
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return "<failed>"
+
+    def __bool__(self) -> bool:
+        return False
+
+
+FAILED = _Failed()
+
+
+def log(tag: str, message: str) -> None:
+    """Unbuffered line so the GUI console sees progress immediately."""
+    print(f"{tag} {message}", flush=True)
+
+
+def render(template: str, index: int = 0) -> str:
+    """Expand the name pool placeholders used across modules."""
+    text = str(template or "")
+    return (
+        text.replace("{rand}", str(random.randint(1000, 9999)))
+        .replace("{i}", str(index))
+        .replace("{n}", str(index + 1))
+    )
+
+
+def pick(pool: Sequence[str], fallback: str = "") -> str:
+    if pool:
+        return random.choice(list(pool))
+    return fallback
+
+
+class Governor:
+    """Adaptive token bucket shared by every task in the process.
+
+    Discord's per-bot global limit is 50 req/s. A slot pacer (one request every
+    1/rps seconds) is the wrong shape for this work: a channel burst of five
+    messages should leave *now*, not queue behind 200 ms of spacing. A token
+    bucket with a real burst reserve drains the whole reserve immediately and
+    then refills at the sustained rate, so the request stream is as dense as
+    the limit allows without ever letting the bucket run dry.
+
+    The ceiling is 48, not 50: the last two requests per second are headroom
+    for gateway traffic that shares the same bot token.
+    """
+
+    def __init__(self, rps: int = 45) -> None:
+        self._base = float(max(2, min(int(rps), 48)))
+        self._rps = self._base
+        self._tokens = self._base
+        self._capacity = max(8.0, self._base)
+        self._last = 0.0
+        self._penalty_until = 0.0
+        self._lock = asyncio.Lock()
+        self.penalties = 0
+
+    @property
+    def rps(self) -> float:
+        return self._rps
+
+    def _refill(self, now: float) -> None:
+        if self._last:
+            elapsed = now - self._last
+            if elapsed > 0:
+                self._tokens = min(self._capacity, self._tokens + elapsed * self._rps)
+        self._last = now
+
+    async def acquire(self) -> None:
+        while True:
+            async with self._lock:
+                now = asyncio.get_running_loop().time()
+                self._refill(now)
+                if now < self._penalty_until:
+                    wait = self._penalty_until - now
+                elif self._tokens >= 1.0:
+                    self._tokens -= 1.0
+                    return
+                else:
+                    wait = (1.0 - self._tokens) / self._rps
+            await asyncio.sleep(max(0.001, min(wait, 1.0)))
+
+    def penalize(self, retry_after: float) -> None:
+        loop = asyncio.get_running_loop()
+        now = loop.time()
+        # Cap the hard stop. Discord's per-channel and per-guild buckets hand out
+        # retry_after values in the hundreds of seconds (thread creation is 289),
+        # and honouring one of those literally parks the whole fleet — every
+        # other phase included — behind a single channel operation. The rate cut
+        # plus a 45-second pause is real backpressure; the phase retries later.
+        wait = max(1.0, min(float(retry_after or 1.0), 45.0))
+        # One 429 burst is one event. Compounding the cut for every request that
+        # lands in the same window is what collapses the bucket to single
+        # digits; only the first hit in a window lowers the rate.
+        first_hit = now >= self._penalty_until
+        self._penalty_until = max(self._penalty_until, now + wait)
+        if first_hit:
+            self._rps = max(6.0, self._rps * 0.8)
+            loop.call_later(wait, self._recover_step)
+        self._tokens = 0.0
+        self.penalties += 1
+
+    def _recover_step(self) -> None:
+        self._rps = min(self._base, self._rps * 1.25)
+
+    def reward(self) -> None:
+        """Called from the send path on a success streak."""
+        if self._rps < self._base:
+            self._rps = min(self._base, self._rps * 1.05)
+
+
+GOVERNOR = Governor(int(os.environ.get("NUKE_RPS", "48")))
+
+
+class Throughput:
+    """Rolling delivery meter. Cheap enough to call on every send.
+
+    Two kinds are tracked: ``req`` for anything that leaves the process, and
+    ``ping`` for a message that mentions ``@everyone``/``@here`` — the number
+    the console prints when an operator asks how fast it is actually going.
+    """
+
+    def __init__(self, window: float = 8.0) -> None:
+        self.window = float(window)
+        self.total: dict[str, int] = {"req": 0, "ping": 0, "fail": 0}
+        self._events: list[tuple[float, str]] = []
+
+    def record(self, kind: str = "req", n: int = 1) -> None:
+        if n <= 0:
+            return
+        self.total[kind] = self.total.get(kind, 0) + n
+        now = time.perf_counter()
+        self._events.append((now, kind))
+        if len(self._events) > 20000:
+            self._trim(now)
+
+    def _trim(self, now: float) -> None:
+        cutoff = now - self.window
+        self._events = [event for event in self._events if event[0] >= cutoff]
+
+    def rate(self, kind: str = "req") -> float:
+        now = time.perf_counter()
+        self._trim(now)
+        recent = [event for event in self._events if event[1] == kind and event[0] >= now - self.window]
+        if len(recent) < 2:
+            return 0.0
+        span = recent[-1][0] - recent[0][0]
+        return (len(recent) - 1) / span if span > 0.05 else 0.0
+
+    def snapshot(self) -> dict[str, float]:
+        return {
+            "req_total": float(self.total.get("req", 0)),
+            "ping_total": float(self.total.get("ping", 0)),
+            "fail_total": float(self.total.get("fail", 0)),
+            "req_rate": round(self.rate("req"), 1),
+            "ping_rate": round(self.rate("ping"), 1),
+        }
+
+
+THROUGHPUT = Throughput()
+
+# Success streak shared by every coroutine; only its low bits matter, so a plain
+# list beats a lock here.
+_SUCCESS = [0]
+
+
+def _retry_after(exc: discord.HTTPException) -> float:
+    try:
+        header = exc.response.headers.get("Retry-After") if exc.response else None
+        if header:
+            return min(max(0.5, float(header)), 300.0)
+    except Exception:
+        pass
+    return min(max(0.5, float(getattr(exc, "retry_after", 2.0) or 2.0)), 300.0)
+
+
+async def call(
+    func: Callable[[], Awaitable[T]],
+    *,
+    attempts: int = 5,
+    label: str = "",
+) -> T | _Failed:
+    """Await ``func()`` under the governor with transient-failure retries.
+
+    ``func`` must build and return a *fresh* coroutine. Forbidden/NotFound
+    are terminal and return :data:`FAILED` without noise; 5xx and network
+    errors back off exponentially; 429s are fed back into the governor.
+    """
+    last: Exception | None = None
+    for attempt in range(1, attempts + 1):
+        await GOVERNOR.acquire()
+        try:
+            result = await func()
+            THROUGHPUT.record("req")
+            _SUCCESS[0] += 1
+            if _SUCCESS[0] % 64 == 0:
+                GOVERNOR.reward()
+            return result
+        except discord.RateLimited as exc:
+            delay = float(getattr(exc, "retry_after", 1.0)) + 0.25
+            GOVERNOR.penalize(delay)
+            # No extra sleep: the governor already refuses to hand out a token
+            # until the penalty window closes, so sleeping here only doubles
+            # this coroutine's wait without protecting the bucket.
+            await asyncio.sleep(0.05)
+        except (discord.Forbidden, discord.NotFound):
+            return FAILED
+        except discord.HTTPException as exc:
+            last = exc
+            if exc.status == 429:
+                GOVERNOR.penalize(_retry_after(exc))
+                await asyncio.sleep(0.05)
+                continue
+            if 500 <= int(exc.status) < 600:
+                await asyncio.sleep(min(0.25 * (2 ** attempt), 6.0))
+                continue
+            if label:
+                log(label, f"HTTP {exc.status}: {str(exc)[:160]}")
+            THROUGHPUT.record("fail")
+            return FAILED
+        except (asyncio.TimeoutError, OSError) as exc:
+            last = exc
+            await asyncio.sleep(min(0.25 * (2 ** attempt), 6.0))
+    if label and last is not None:
+        log(label, f"gave up after {attempts} attempts: {last}")
+    THROUGHPUT.record("fail")
+    return FAILED
+
+
+async def bounded_map(
+    func: Callable[[T], Awaitable[Any]],
+    items: Iterable[T],
+    *,
+    concurrency: int = 12,
+    label: str = "task",
+    progress_every: int = 250,
+) -> tuple[int, int]:
+    """Fan out ``func`` over ``items`` with a hard concurrency ceiling.
+
+    A bounded queue feeds ``concurrency`` workers, so the process never holds
+    more than ``concurrency * 5`` pending items no matter how large the input
+    iterable is. Returns ``(ok, failed)``; exceptions are counted, never
+    re-raised, so one dead guild cannot abort the run.
+    """
+    concurrency = max(1, int(concurrency))
+    total: int | None = len(items) if hasattr(items, "__len__") else None  # type: ignore[arg-type]
+
+    queue: asyncio.Queue = asyncio.Queue(maxsize=concurrency * 4)
+    stop = object()
+    ok = fail = done = 0
+
+    async def worker() -> None:
+        nonlocal ok, fail, done
+        while True:
+            item = await queue.get()
+            try:
+                if item is stop:
+                    return
+                try:
+                    result = await func(item)
+                    if result is False or result is FAILED:
+                        fail += 1
+                    else:
+                        ok += 1
+                except Exception:
+                    fail += 1
+                done += 1
+                if progress_every and done % progress_every == 0:
+                    suffix = f"/{total}" if total else ""
+                    log(label, f"{done}{suffix} done (ok={ok} fail={fail})")
+            finally:
+                queue.task_done()
+
+    workers = [asyncio.create_task(worker()) for _ in range(concurrency)]
+    try:
+        for item in items:
+            await queue.put(item)
+    finally:
+        for _ in workers:
+            await queue.put(stop)
+        await queue.join()
+        await asyncio.gather(*workers, return_exceptions=True)
+    return ok, fail
+
+
+async def all_members(guild: discord.Guild) -> list[discord.Member]:
+    """Full member list, not the partial cache.
+
+    ``fetch_members`` chunks the gateway request and needs the members
+    intent; without it Discord closes with 4014, so fall back to cache.
+    """
+    try:
+        return [member async for member in guild.fetch_members(limit=None)]
+    except (discord.Forbidden, discord.HTTPException, discord.ClientException):
+        return list(guild.members)
+
+
+def client_proxy() -> str | None:
+    """The egress a gateway client should ride, or None for the direct route.
+
+    The supervisor rotates this per run by exporting NUKECORD_PROXY before it
+    spawns a fleet, so a throttled route can be walked around without editing
+    the engine. Unset means the same direct connection as always.
+    """
+    value = os.environ.get("NUKECORD_PROXY", "").strip()
+    return value or None
+
+
+def channel_snapshot(guild: discord.Guild) -> list[discord.abc.GuildChannel]:
+    """Every channel plus active threads, de-duplicated by id."""
+    channels: list[discord.abc.GuildChannel] = list(guild.channels)
+    seen = {channel.id for channel in channels}
+    for thread in getattr(guild, "threads", ()):
+        if thread.id not in seen:
+            channels.append(thread)
+            seen.add(thread.id)
+    return channels
+
+
+def sendable_text_channels(guild: discord.Guild) -> list[discord.TextChannel]:
+    me = guild.me
+    out: list[discord.TextChannel] = []
+    for channel in guild.channels:
+        if not isinstance(channel, discord.TextChannel):
+            continue
+        if me is not None and not channel.permissions_for(me).send_messages:
+            continue
+        out.append(channel)
+    return out
