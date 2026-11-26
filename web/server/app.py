@@ -342,6 +342,132 @@ async def api_media(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "name": name, "size": len(data), "files": media_files()})
 
 
+async def api_media_raw(request: web.Request) -> web.StreamResponse:
+    """The bytes of one pooled file, for the chip thumbnails."""
+    name = safe_media_name(request.query.get("name") or "")
+    if not name:
+        return web.json_response({"ok": False, "error": "not a media filename"}, status=400)
+    path = media_dir() / name
+    if not path.is_file():
+        return web.json_response({"ok": False, "error": "no such file"}, status=404)
+    return web.FileResponse(
+        path,
+        headers={
+            "Cache-Control": "no-store",
+            # A pooled file is served back with its whitelisted suffix, never
+            # sniffed into something else by the browser.
+            "X-Content-Type-Options": "nosniff",
+        },
+    )
+
+
+def _first_bot(cfg: dict) -> dict | None:
+    for bot in cfg.get("bots") or []:
+        if isinstance(bot, dict) and str(bot.get("token") or "").strip():
+            return bot
+    return None
+
+
+MIME_BY_EXT = {
+    ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".gif": "image/gif", ".webp": "image/webp", ".bmp": "image/bmp",
+    ".avif": "image/avif", ".mp4": "video/mp4", ".mov": "video/quicktime",
+    ".webm": "video/webm", ".mp3": "audio/mpeg", ".ogg": "audio/ogg",
+    ".wav": "audio/wav",
+}
+
+
+async def api_preview(request: web.Request) -> web.Response:
+    """Send one message — with one pooled attachment — so the pool can be seen
+    in Discord without running a nuke. Bot token, guild and channel come from
+    the config; nothing here writes to it."""
+    body = await request.json() if request.can_read_body else {}
+    body = body or {}
+    cfg = read_cfg()
+    bot = _first_bot(cfg)
+    if bot is None:
+        return web.json_response({"ok": False, "error": "no bot token in the config"}, status=400)
+
+    pool = clean_messages(cfg.get("channel_messages")) or []
+    text = str(body.get("message") or "").strip()[:CONTENT_MAX_CHARS]
+    if not text:
+        text = (pool[0] if pool else "preview from nukecord").replace("{i}", "1")
+    text = text.replace("{rand}", "preview")
+
+    refs = clean_media_refs(cfg.get("media")) or []
+    want_file = bool(body.get("attach", True)) and bool(refs)
+    ref = refs[0] if want_file else ""
+
+    import aiohttp  # imported here so the module stays light for the offline suites
+
+    api = "https://discord.com/api/v10"
+    headers = {"Authorization": f"Bot {str(bot.get('token')).strip()}"}
+    timeout = aiohttp.ClientTimeout(total=25)
+
+    try:
+        async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
+            guild_id = str(body.get("guild") or "").strip()
+            guild_name = ""
+            if not guild_id:
+                async with session.get(f"{api}/users/@me/guilds") as res:
+                    if res.status != 200:
+                        return web.json_response(
+                            {"ok": False, "error": f"guild list refused: HTTP {res.status}"}, status=502)
+                    guilds = await res.json()
+                if not guilds:
+                    return web.json_response({"ok": False, "error": "the bot is in no guild"}, status=400)
+                guild_id, guild_name = str(guilds[0]["id"]), guilds[0].get("name") or ""
+
+            async with session.get(f"{api}/guilds/{guild_id}/channels") as res:
+                if res.status != 200:
+                    return web.json_response(
+                        {"ok": False, "error": f"channel list refused: HTTP {res.status}"}, status=502)
+                channels = await res.json()
+            targets = [row for row in channels
+                       if isinstance(row, dict) and row.get("type") == 0
+                       and not str(row.get("name", "")).startswith("nuke-")]
+            targets.sort(key=lambda row: (row.get("position") or 0, row.get("name") or ""))
+            if not targets:
+                targets = [row for row in channels if isinstance(row, dict) and row.get("type") == 0]
+            if not targets:
+                return web.json_response({"ok": False, "error": "no text channel to post in"}, status=400)
+            channel = targets[0]
+
+            data = aiohttp.FormData()
+            data.add_field("content", text)
+            attached = ""
+            if ref:
+                import media as media_engine  # the same loader the nuke uses
+
+                loaded = await media_engine.load_ref(session, ref)
+                if loaded is not None:
+                    blob, name = loaded
+                    data.add_field("files[0]", blob, filename=name,
+                                   content_type=MIME_BY_EXT.get(Path(name).suffix.lower(),
+                                                                "application/octet-stream"))
+                    attached = name
+            async with session.post(f"{api}/channels/{channel['id']}/messages", data=data) as res:
+                payload = await res.json()
+                if res.status not in (200, 201):
+                    return web.json_response(
+                        {"ok": False, "error": f"message refused: HTTP {res.status} "
+                                               f"{str(payload.get('message') or '')[:120]}"},
+                        status=502)
+    except aiohttp.ClientError as exc:
+        return web.json_response({"ok": False, "error": f"network: {type(exc).__name__}: {exc}"[:200]},
+                                 status=502)
+
+    log(f"[api] preview sent to #{channel.get('name')} (attachment: {attached or 'none'})")
+    return web.json_response({
+        "ok": True,
+        "guild": guild_name or guild_id,
+        "channel": f"#{channel.get('name')}",
+        "message": str(payload.get("id") or ""),
+        "attachment": attached,
+        "text": text,
+    })
+
+
 def _guild_rows(state: dict) -> list[dict]:
     """Flatten every manageable guild with per-bot presence, deduped by id."""
     rows: dict[str, dict] = {}
@@ -1818,6 +1944,8 @@ def build_app() -> web.Application:
             web.get("/api/media", api_media),
             web.post("/api/media", api_media),
             web.delete("/api/media", api_media),
+            web.get("/api/media/raw", api_media_raw),
+            web.post("/api/preview", api_preview),
             web.post("/api/content", api_content),
             web.post("/api/nuke", api_nuke),
             web.post("/api/autopilot", api_autopilot),

@@ -727,6 +727,39 @@ check("the folder is empty again",
 status, payload = call(A.api_media, method="GET")
 check("GET lists the refs too", "refs" in payload, str(payload))
 
+print("=== the bytes behind a chip ===")
+import aiohttp.web as _web
+from aiohttp import web as _webr
+
+blob = b"\x89PNG\r\n\x1a\n" + b"\x00" * 32
+status, _ = call(A.api_media, query={"name": "chip.png"}, raw=blob)
+check("a file to serve", status == 200, str(status))
+
+
+def raw(name):
+    return asyncio.run(A.api_media_raw(Req(query={"name": name}, method="GET")))
+
+
+response = raw("chip.png")
+check("a pooled file is a file response", isinstance(response, _webr.FileResponse),
+      str(type(response)))
+from pathlib import Path as _Path
+
+served = _Path(str(getattr(response, "_path", "")))
+check("it points at the file in the media dir",
+      served.name == "chip.png" and served.parent == A.media_dir(),
+      f"{served.name} in {served.parent}")
+check("it refuses to be sniffed",
+      getattr(response, "headers", {}).get("X-Content-Type-Options") == "nosniff",
+      str(dict(getattr(response, "headers", {}))))
+check("no-store on every read",
+      getattr(response, "headers", {}).get("Cache-Control") == "no-store")
+
+check("an exe is refused", raw("evil.exe").status == 400)
+check("a traversal is refused by name",
+      raw("../config.json").status in (400, 404), str(raw("../config.json").status))
+check("a ghost is a 404", raw("ghost.png").status == 404)
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

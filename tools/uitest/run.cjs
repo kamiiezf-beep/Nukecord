@@ -372,6 +372,18 @@ async function main() {
   check("the spare is one click from the pool", (await count(".media-chip.spare [data-add]")) === 1,
     String(await count(".media-chip.spare [data-add]")));
 
+  await sleep(400);
+  check("every chip wears a thumb", (await count(".media-thumb")) === (await count(".media-chip")),
+    `${await count(".media-thumb")} vs ${await count(".media-chip")}`);
+  const thumbSrc = await d.evaluate(
+    'document.querySelector(\'.media-chip[data-ref="captured.png"] .media-thumb img\')?.getAttribute("src") || ""');
+  check("a local file loads its thumb through the server",
+    thumbSrc === "/api/media/raw?name=captured.png", thumbSrc);
+  const rawPulls = await recordedFor("/api/media/raw");
+  check("the server was asked for those bytes",
+    rawPulls.some((row) => row.body && row.body.name === "captured.png"),
+    JSON.stringify(rawPulls.map((row) => row.body)));
+
   await d.click({ selector: "#content-channel-msgs" });
   await d.type({ selector: "#content-channel-msgs" },
     "@everyone alpha {i}\n@here beta {i}\n\n", { clear: true });
@@ -418,6 +430,20 @@ async function main() {
   check("the input cleared after adding", (await value("#media-url")) === "", await value("#media-url"));
   check("the chip count grew", (await count(".media-chip")) === beforeChips + 1,
     `${await count(".media-chip")} vs ${beforeChips + 1}`);
+
+  console.log("\n=== content: one live message, no nuke ===");
+  await d.click({ selector: "#btn-content-preview" });
+  await sleep(900);
+  const previews = await recordedFor("/api/preview");
+  check("send test asks the server for one message", previews.length === 1,
+    JSON.stringify(previews.map((row) => row.body)));
+  check("the note names where it landed",
+    (await textOf("#content-note")).startsWith("sent to #general"), await textOf("#content-note"));
+  check("the button came back", (await textOf("#btn-content-preview")) === "Send test",
+    await textOf("#btn-content-preview"));
+  check("the preview ran with the current pool on disk",
+    (await recordedFor("/api/content")).filter((row) => "channel_messages" in (row.body || {})).length >= 2,
+    String((await recordedFor("/api/content")).length));
 
   const fixture = require("node:path").join(__dirname, "fixtures", "sample.png");
   const uploaded = await d.upload({ selector: "#media-file", files: [fixture] });

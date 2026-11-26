@@ -188,6 +188,23 @@ async def _read_remote(session: aiohttp.ClientSession, ref: str) -> tuple[bytes,
     return _accept(name, b"".join(chunks))
 
 
+async def load_ref(session: aiohttp.ClientSession, ref: str) -> tuple[bytes, str] | None:
+    """One ref -> bytes, whichever side of the pool it lives on.
+
+    Shared by the pool loader and the panel's single-message preview, so a file
+    that previews is by definition a file the engine can send.
+    """
+    text = str(ref or "").strip()
+    if not text:
+        return None
+    if "://" in text:
+        return await _read_remote(session, text)
+    path = _local_path(text)
+    if path is None:
+        return None
+    return await _read_local(path)
+
+
 async def load_pool() -> list[tuple[bytes, str]]:
     """Resolve every ref once per process and remember it.
 

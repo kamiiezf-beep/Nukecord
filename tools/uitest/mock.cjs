@@ -125,6 +125,20 @@ function safeMediaName(name) {
   return cleaned.slice(0, 100);
 }
 
+// A real 99-byte PNG, so /api/media/raw can answer with bytes a browser will
+// actually decode the same way it decodes an upload.
+const SAMPLE_PNG = path.join(__dirname, "fixtures", "sample.png");
+
+function sendBytes(res, status, type, body) {
+  res.writeHead(status, {
+    "Content-Type": type,
+    "Content-Length": body.length,
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  res.end(body);
+}
+
 function serveStatic(res, file) {
   const target = path.join(UI, file);
   // The only directory the server knows about; a traversal attempt is a 404.
@@ -179,6 +193,29 @@ async function route(req, res) {
 
   if (routePath === "/api/media" && req.method === "GET") {
     return sendJson(res, 200, { ok: true, files: mediaState.files, refs: mediaState.refs });
+  }
+
+  if (routePath === "/api/media/raw" && req.method === "GET") {
+    const name = safeMediaName(url.searchParams.get("name") || "");
+    record("/api/media/raw", { name });
+    if (!name) return sendJson(res, 400, { ok: false, error: "not a media filename" });
+    const known = mediaState.files.some((file) => file.name === name);
+    if (!known) return sendJson(res, 404, { ok: false, error: "no such file" });
+    return sendBytes(res, 200, "image/png", fs.readFileSync(SAMPLE_PNG));
+  }
+
+  if (routePath === "/api/preview" && req.method === "POST") {
+    const body = await readBody(req);
+    record("/api/preview", body);
+    const ref = mediaState.refs[0] || "";
+    return sendJson(res, 200, {
+      ok: true,
+      guild: "Mock Guild",
+      channel: "#general",
+      message: "1",
+      attachment: body.attach === false ? "" : ref,
+      text: (mediaState.channel_messages[0] || "preview").replace("{i}", "1"),
+    });
   }
 
   if (routePath === "/api/media" && req.method === "DELETE") {

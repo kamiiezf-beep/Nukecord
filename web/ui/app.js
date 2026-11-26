@@ -485,6 +485,36 @@ function contentRefs() {
   return (S.content && Array.isArray(S.content.media)) ? S.content.media : [];
 }
 
+const MEDIA_KINDS = {
+  image: ["png", "jpg", "jpeg", "gif", "webp", "bmp", "avif"],
+  video: ["mp4", "mov", "webm"],
+  audio: ["mp3", "ogg", "wav"],
+};
+
+function extOf(name) {
+  const clean = String(name || "").split("?")[0].split("#")[0];
+  const dot = clean.lastIndexOf(".");
+  return dot < 0 ? "" : clean.slice(dot + 1).toLowerCase();
+}
+
+function mediaKind(name) {
+  const ext = extOf(name);
+  const found = Object.keys(MEDIA_KINDS).find((kind) => MEDIA_KINDS[kind].includes(ext));
+  return found || "file";
+}
+
+function thumbFor(ref, remote) {
+  const kind = mediaKind(baseName(ref));
+  const label = (extOf(baseName(ref)) || "file").slice(0, 4).toUpperCase();
+  if (kind === "image") {
+    // A remote ref is loaded straight from its host; a local one comes back
+    // through /api/media/raw so the pool is the single source of truth.
+    const src = remote ? ref : `/api/media/raw?name=${encodeURIComponent(ref)}`;
+    return `<span class="media-thumb img" data-label="${esc(label)}"><img src="${esc(src)}" alt="" loading="lazy"></span>`;
+  }
+  return `<span class="media-thumb ${kind}">${kind === "video" ? "▶" : kind === "audio" ? "♪" : label}</span>`;
+}
+
 function renderContent() {
   const content = S.content || {};
   $("content-channel-msgs").value = (content.channel_messages || []).join("\n");
@@ -527,6 +557,7 @@ function renderMedia() {
     const meta = remote ? "url" : size ? "on disk" : "missing";
     chips.push(`
       <div class="media-chip${remote ? " remote" : ""}" data-ref="${esc(ref)}">
+        ${thumbFor(ref, remote)}
         <span class="media-name" title="${esc(ref)}">${esc(name)}</span>
         <span class="media-meta">${meta}${size ? " · " + size : ""}</span>
         ${remote ? "" : `<button class="media-x" data-file="${esc(ref)}" title="Delete from disk">⌫</button>`}
@@ -540,12 +571,23 @@ function renderMedia() {
     .forEach((file) => {
       chips.push(`
         <div class="media-chip spare">
+          ${thumbFor(file.name, false)}
           <span class="media-name" title="${esc(file.name)}">${esc(file.name)}</span>
           <span class="media-meta">${fmtBytes(file.size)}</span>
           <button class="media-x add" data-add="${esc(file.name)}" title="Add to the pool">+</button>
         </div>`);
     });
   host.innerHTML = chips.join("");
+  // A thumb that cannot load (dead URL, unsupported image) falls back to its
+  // extension label rather than an empty tile.
+  host.querySelectorAll(".media-thumb.img img").forEach((img) => {
+    img.addEventListener("error", () => {
+      const tile = img.parentElement;
+      tile.classList.remove("img");
+      tile.classList.add("file");
+      tile.textContent = tile.dataset.label || "FILE";
+    });
+  });
   const hint = $("content-media-hint");
   if (hint) hint.textContent = `${refs.length} in the pool · ${files.length} on disk`;
 }
@@ -622,6 +664,32 @@ $("btn-content-save").addEventListener("click", async () => {
   try { await saveContent(); toast("content saved"); }
   catch (err) { toast(err.message, true); }
 });
+
+// One message, one pooled file, sent through the bot's own REST token so the
+// pool can be eyeballed in Discord without spending a nuke on it.
+async function sendPreview() {
+  const button = $("btn-content-preview");
+  const note = $("content-note");
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "sending…";
+  note.textContent = "sending one message…";
+  try {
+    await saveContent();
+    const res = await api("/api/preview", { message: "", attach: true });
+    note.textContent = `sent to ${res.channel} · ${res.attachment ? res.attachment : "text only"}`;
+    toast(`preview landed in ${res.guild} ${res.channel}`);
+  } catch (err) {
+    note.textContent = "preview failed";
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+    setTimeout(() => { note.textContent = "saved to config.json"; }, 6000);
+  }
+}
+
+$("btn-content-preview").addEventListener("click", sendPreview);
 
 $("content-attach-every").addEventListener("input", renderAttachHint);
 $("content-attach-every").addEventListener("change", () => {
