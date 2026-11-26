@@ -80,6 +80,24 @@ const PRESETS = {
   push:    { channels: 400, messages: 20, note: "past the sane line. fastest, throttled hardest." },
 };
 
+/* The API pins every budget into the range the engine actually runs and echoes
+   back the numbers it stored. Adopt that echo instead of the typed value, or the
+   inputs would show 9000 while omega runs 500. Empty and non-numeric fields are
+   skipped rather than sent as 0, which the server would floor to 1. */
+async function saveOmega(fields) {
+  const body = {};
+  for (const [key, value] of Object.entries(fields)) {
+    if (value === "" || value == null) continue;
+    const n = Number(value);
+    if (!Number.isFinite(n)) continue;
+    body[key] = n;
+  }
+  if (!Object.keys(body).length) return S.omega;
+  const res = await api("/api/settings", body);
+  Object.assign(S.omega, res.omega || {});
+  return S.omega;
+}
+
 /* --------------------------------------------------------------- render */
 function render() {
   renderAccounts();
@@ -245,7 +263,7 @@ function renderBots() {
       S.omega.channels = preset.channels;
       S.omega.messages_per_channel = preset.messages;
       persist({ preset: key });
-      api("/api/settings", {
+      saveOmega({
         channels: preset.channels,
         messages_per_channel: preset.messages,
       }).catch((err) => toast(err.message, true));
@@ -570,12 +588,7 @@ $("modal-go").addEventListener("click", async () => {
 /* ------------------------------------------------------------- run paths */
 async function runNuke(spec) {
   if (spec.channels || spec.messages) {
-    await api("/api/settings", {
-      channels: spec.channels,
-      messages_per_channel: spec.messages,
-    });
-    S.omega.channels = spec.channels;
-    S.omega.messages_per_channel = spec.messages;
+    await saveOmega({ channels: spec.channels, messages_per_channel: spec.messages });
   }
   await api("/api/nuke", {
     guild: spec.guild,
@@ -719,14 +732,12 @@ $("btn-add-token").addEventListener("click", async () => {
 
 $("btn-save-cfg").addEventListener("click", async () => {
   try {
-    await api("/api/settings", {
-      channels: Number($("cfg-channels").value),
-      messages_per_channel: Number($("cfg-messages").value),
-      channel_concurrency: Number($("cfg-conc").value),
+    await saveOmega({
+      channels: $("cfg-channels").value,
+      messages_per_channel: $("cfg-messages").value,
+      channel_concurrency: $("cfg-conc").value,
     });
-    S.omega.channels = Number($("cfg-channels").value);
-    S.omega.messages_per_channel = Number($("cfg-messages").value);
-    S.omega.channel_concurrency = Number($("cfg-conc").value);
+    renderSettings();
     toast("budget saved");
     renderActionBar();
   } catch (err) { toast(err.message, true); }

@@ -225,11 +225,14 @@ def build_state(state: dict) -> dict:
         "bots": bots,
         "guilds": _guild_rows(state),
         "config_path": str(config_path()),
+        # What the engine will actually run, not what the file happens to hold.
+        # omega._int() clamps every one of these at load, so reporting the raw
+        # value here would let the panel show a budget the run never uses.
         "omega": {
-            "channels": omega.get("channels", 250),
-            "messages_per_channel": omega.get("messages_per_channel", 10),
-            "channel_concurrency": omega.get("channel_concurrency", 6),
-            "phases": omega.get("phases") or [],
+            "channels": clamp_or("channels", omega.get("channels")),
+            "messages_per_channel": clamp_or("messages_per_channel", omega.get("messages_per_channel")),
+            "channel_concurrency": clamp_or("channel_concurrency", omega.get("channel_concurrency")),
+            "phases": clean_phases(omega.get("phases")),
         },
         "hydrated_at": STATE["at"],
     }
@@ -480,27 +483,37 @@ async def api_settings(request: web.Request) -> web.Response:
     body = await request.json()
     cfg = read_cfg()
     omega = cfg.setdefault("omega", {})
-    for key in ("channels", "messages_per_channel", "channel_concurrency"):
-        if key in body:
-            try:
-                omega[key] = max(1, int(body[key]))
-            except (TypeError, ValueError):
-                pass
+    saved: dict = {}
+    for key in COUNT_SPEC:
+        if key not in body:
+            continue
+        got = clamp_count(key, body[key])
+        if got is None:
+            # A field that is not a number is a typo, not a request for the
+            # default: leave the file alone and say nothing was written.
+            continue
+        omega[key] = got
+        saved[key] = got
     if isinstance(body.get("phases"), list):
-        omega["phases"] = [str(p) for p in body["phases"]]
+        omega["phases"] = clean_phases(body["phases"])
+        saved["phases"] = omega["phases"]
     try:
         config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     except OSError as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=500)
     log("[api] settings saved")
-    return web.json_response({"ok": True})
+    # The echo is the clamp talking back: the panel adopts these numbers so the
+    # inputs and the run can never disagree about what was actually stored.
+    return web.json_response({"ok": True, "omega": saved})
 
 
 async def api_nuke(request: web.Request) -> web.Response:
     body = await request.json()
-    selected = [str(k) for k in body.get("bots") or []]
+    selected, unknown = resolve_bots(body.get("bots"))
+    if unknown:
+        log(f"[api] dropping unknown bot key(s): {', '.join(unknown)}", "warn")
     if not selected:
-        return web.json_response({"ok": False, "error": "pick at least one bot"}, status=400)
+        return web.json_response({"ok": False, "error": _no_bots_error(unknown)}, status=400)
     guild = "" if body.get("all") else str(body.get("guild") or "")
     if not guild and not body.get("all"):
         return web.json_response({"ok": False, "error": "pick a server, or arm NUKE ALL"}, status=400)
@@ -511,15 +524,20 @@ async def api_nuke(request: web.Request) -> web.Response:
     argv += ["--config", str(config_path())]
     if body.get("dry_run"):
         argv.append("--dry-run")
-    return web.json_response(await spawn(argv, "nuke"))
+    result = await spawn(argv, "nuke")
+    if unknown and result.get("ok"):
+        result["skipped"] = unknown
+    return web.json_response(result)
 
 
 async def start_autopilot(spec: dict) -> dict:
     """Build the autopilot argv from a spec and spawn it. One code path for the
     button and for the supervisor's own restarts."""
-    selected = [str(k) for k in spec.get("bots") or []]
+    selected, unknown = resolve_bots(spec.get("bots"))
+    if unknown:
+        log(f"[api] dropping unknown bot key(s): {', '.join(unknown)}", "warn")
     if not selected:
-        return {"ok": False, "error": "pick at least one bot"}
+        return {"ok": False, "error": _no_bots_error(unknown)}
     if child_alive():
         return {"ok": False, "error": "a run is already active"}
     guild = "" if spec.get("all") else str(spec.get("guild") or "")
@@ -537,10 +555,10 @@ async def start_autopilot(spec: dict) -> dict:
     filtered.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
 
     omega = cfg.get("omega") or {}
-    channels = int(spec.get("channels") or omega.get("channels") or 120)
-    messages = int(spec.get("messages") or omega.get("messages_per_channel") or 6)
-    interval = float(spec.get("interval") or 120)
-    cycles = int(spec.get("cycles") or 0)
+    channels = clamp_or("channels", spec.get("channels"), omega.get("channels"))
+    messages = clamp_or("messages_per_channel", spec.get("messages"), omega.get("messages_per_channel"))
+    interval = clamp_interval(spec.get("interval"))
+    cycles = max(0, _int_or(spec.get("cycles")))
 
     argv = child_cmd("autopilot.py") + [
         "--config", str(filtered),
@@ -588,16 +606,16 @@ async def api_autopilot(request: web.Request) -> web.Response:
 def spec_from(body: dict) -> dict:
     """Normalise whatever the caller sent into the one spec the supervisor runs."""
     omega = read_cfg().get("omega") or {}
-    bots = [str(k) for k in body.get("bots") or []]
+    bots, _unknown = resolve_bots(body.get("bots"))
     return {
         "guild": "" if body.get("all") else str(body.get("guild") or ""),
         "all": bool(body.get("all")),
         "bots": bots,
         "bot_count": max(1, len(bots)),
-        "channels": int(body.get("channels") or omega.get("channels") or 120),
-        "messages": int(body.get("messages") or omega.get("messages_per_channel") or 6),
-        "interval": float(body.get("interval") or 120),
-        "cycles": max(0, int(body.get("cycles") or 0)),
+        "channels": clamp_or("channels", body.get("channels"), omega.get("channels")),
+        "messages": clamp_or("messages_per_channel", body.get("messages"), omega.get("messages_per_channel")),
+        "interval": clamp_interval(body.get("interval")),
+        "cycles": max(0, _int_or(body.get("cycles"))),
         "expect_name": body.get("expect_name") or "",
         "expect_icon": bool(body.get("expect_icon", True)),
         "expect_topics": bool(body.get("expect_topics", True)),
@@ -614,9 +632,15 @@ async def api_supervisor(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 
     if action == "arm":
+        requested = (body.get("spec") or body).get("bots")
+        _valid, unknown = resolve_bots(requested)
+        if unknown:
+            return web.json_response(
+                {"ok": False, "error": f"unknown bot(s): {', '.join(unknown)}"}, status=400
+            )
         spec = spec_from(body.get("spec") or body)
         if not spec["bots"]:
-            return web.json_response({"ok": False, "error": "pick at least one bot"}, status=400)
+            return web.json_response({"ok": False, "error": _no_bots_error([])}, status=400)
         if not spec["guild"] and not spec["all"]:
             return web.json_response({"ok": False, "error": "pick a server, or nuke all"}, status=400)
         sup.arm(spec)
@@ -698,9 +722,108 @@ PRESET_WORDS = {
     "everything": ("push", 400, 20),
 }
 
-# Used only when the live config carries no omega.phases, so a spec always has
-# a phase list to show. The engine still reads the real list from omega.
-DEFAULT_PHASES = ["rebrand", "purge", "create", "flood", "roles"]
+# The four numbers the engine reads for itself, with the exact range it pins
+# them into (functions/omega.py `_int`). The API mirrors that table because a
+# slider has to lie to nobody: storing 900 channels while omega runs 500 would
+# make the panel and the run disagree, and only one of them is real.
+COUNT_SPEC = {
+    "channels": (250, 1, 500),
+    "messages_per_channel": (10, 1, 100),
+    "channel_concurrency": (16, 1, 40),
+}
+
+# Order matters — `ban` runs before `god` so a fresh admin grant cannot block it.
+# Mirrors functions/omega.py DEFAULT_PHASES, which stays the authority; the tuple
+# is duplicated here because importing that module pulls in discord.py at API
+# start-up, and the control plane must come up without a gateway connection.
+OMEGA_PHASES = (
+    "rebrand",
+    "invites",
+    "roles",
+    "emoji",
+    "purge",
+    "create",
+    "flood",
+    "webhooks",
+    "threads",
+    "ban",
+    "god",
+    "dm",
+)
+
+
+def clamp_count(key: str, value) -> int | None:
+    """Coerce one omega count into the range the engine runs, or None if it is
+    not a number. None is the signal to leave the stored value alone."""
+    _default, low, high = COUNT_SPEC[key]
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return max(low, min(number, high))
+
+
+def clamp_or(key: str, *values) -> int:
+    """First candidate that coerces, pinned into range; else the engine default.
+
+    Used to read a stored config: a hand-edited `"channels": "lots"` should fall
+    through to the next source rather than take the plane down.
+    """
+    for value in values:
+        got = clamp_count(key, value)
+        if got is not None:
+            return got
+    return COUNT_SPEC[key][0]
+
+
+def clamp_interval(value, default: float = 120.0) -> float:
+    """Seconds between cycles in a supervisor run. Below 5s the loop spends more
+    time spawning than working; above an hour it is not a loop any more."""
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(5.0, min(number, 3600.0))
+
+
+def _int_or(value, default: int = 0) -> int:
+    """An int from whatever a hand-typed field held, without taking the API down."""
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def clean_phases(value) -> list[str]:
+    """Keep only phases the engine has, in the engine's order.
+
+    Unknown names are dropped rather than saved: omega._phase_plan ignores them
+    at load anyway, and a config that lists phases nobody runs is a lie the
+    panel would render back as if it were configured.
+    """
+    if not isinstance(value, list):
+        return []
+    wanted = {str(item).strip().lower() for item in value if str(item).strip()}
+    return [phase for phase in OMEGA_PHASES if phase in wanted]
+
+
+def resolve_bots(selected) -> tuple[list[str], list[str]]:
+    """Split requested keys into the ones the roster has and the ones it does not.
+
+    Keys are positional (`b3` is the third token in the config), so a saved panel
+    outlives a token edit easily. Dropping the dead key here is the difference
+    between a run that does less than asked and an error that says so.
+    """
+    wanted = list(dict.fromkeys(str(key) for key in selected or []))
+    known = {bot["key"] for bot in deploy.bot_roster(read_cfg())}
+    return [key for key in wanted if key in known], [key for key in wanted if key not in known]
+
+
+def _no_bots_error(unknown: list[str]) -> str:
+    if unknown:
+        roster = [bot["key"] for bot in deploy.bot_roster(read_cfg())]
+        return f"no matching bot: {', '.join(unknown)} not in roster ({', '.join(roster) or 'empty'})"
+    return "pick at least one bot"
 
 
 def build_spec(text: str) -> dict:
@@ -754,8 +877,8 @@ def build_spec(text: str) -> dict:
     # what keeps the preview and the actual run reporting the same numbers.
     omega_cfg = read_cfg().get("omega") or {}
     preset_key = "config"
-    channels = int(omega_cfg.get("channels") or 120)
-    messages = int(omega_cfg.get("messages_per_channel") or 6)
+    channels = clamp_or("channels", omega_cfg.get("channels"))
+    messages = clamp_or("messages_per_channel", omega_cfg.get("messages_per_channel"))
     channels_source = messages_source = "config"
     for word, preset in PRESET_WORDS.items():
         if word in low:
@@ -764,11 +887,11 @@ def build_spec(text: str) -> dict:
             break
     channel_hit = re.search(r"(\d{1,4})\s*(?:channels|chans|ch)", low)
     if channel_hit:
-        channels = max(1, min(500, int(channel_hit.group(1))))
+        channels = clamp_or("channels", channel_hit.group(1))
         channels_source = "text"
     message_hit = re.search(r"(\d{1,3})\s*(?:messages|msgs|msg)", low)
     if message_hit:
-        messages = max(1, min(100, int(message_hit.group(1))))
+        messages = clamp_or("messages_per_channel", message_hit.group(1))
         messages_source = "text"
 
     cycles = 0
@@ -778,15 +901,14 @@ def build_spec(text: str) -> dict:
     elif intent == "autopilot" and not any(word in low for word in ("forever", "until", "nonstop", "non-stop")):
         cycles = 10
 
-    interval = 120.0
+    interval = clamp_interval(None)
     interval_hit = re.search(
         r"every\s*(\d{1,4})\s*(seconds|second|secs|sec|minutes|minute|mins|min|s)?", low
     )
     if interval_hit:
         value = float(interval_hit.group(1))
         unit = (interval_hit.group(2) or "s").lower()
-        interval = value * 60 if unit.startswith("min") else value
-    interval = max(5.0, min(3600.0, interval))
+        interval = clamp_interval(value * 60 if unit.startswith("min") else value)
 
     target_name = next((row["name"] for row in guilds if row["id"] == guild), "")
     scope = "every server the fleet is in" if scope_all or not guild else target_name or guild
@@ -804,7 +926,7 @@ def build_spec(text: str) -> dict:
         "cycles": cycles,
         "interval": interval,
         "preset": preset_key,
-        "phases": list(omega_cfg.get("phases") or DEFAULT_PHASES),
+        "phases": clean_phases(omega_cfg.get("phases")) or list(OMEGA_PHASES),
         "expect_name": "",
         "expect_icon": True,
         "expect_topics": True,
