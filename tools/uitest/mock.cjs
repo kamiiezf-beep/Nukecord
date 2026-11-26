@@ -73,6 +73,58 @@ function readBody(req) {
   });
 }
 
+function readRaw(req) {
+  return new Promise((resolve) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+  });
+}
+
+/* ------------------------------------------------------------------- media */
+// The real server keeps uploads on disk beside config.json; the mock keeps the
+// same shape in memory so the chips, the pool count and the delete path all
+// exercise the same UI code.
+const MEDIA_EXTS = [".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif",
+  ".mp4", ".mov", ".webm", ".mp3", ".ogg", ".wav"];
+const CONTENT_LIMITS = { messages: 50, chars: 1900, media: 25, bytes: 8 * 1024 * 1024 };
+
+function seedMedia() {
+  const state = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
+  const content = state.content || {};
+  return {
+    files: (content.files || []).map((file) => ({ ...file })),
+    refs: (content.media || []).slice(),
+    channel_messages: (content.channel_messages || []).slice(),
+    webhook_messages: (content.webhook_messages || []).slice(),
+    webhook_name: content.webhook_name || "",
+    attach_every: content.attach_every || 0,
+  };
+}
+
+let mediaState = seedMedia();
+
+function contentBlock() {
+  return {
+    channel_messages: mediaState.channel_messages.slice(),
+    webhook_messages: mediaState.webhook_messages.slice(),
+    media: mediaState.refs.slice(),
+    attach_every: mediaState.attach_every,
+    webhook_name: mediaState.webhook_name,
+    files: mediaState.files.map((file) => ({ ...file })),
+    limits: { ...CONTENT_LIMITS },
+  };
+}
+
+function safeMediaName(name) {
+  const base = String(name || "").split(/[\\/]/).pop();
+  const cleaned = base.replace(/[^A-Za-z0-9._ -]+/g, "_").replace(/^[ .]+|[ .]+$/g, "");
+  const dot = cleaned.lastIndexOf(".");
+  if (!cleaned || dot < 0) return null;
+  if (!MEDIA_EXTS.includes(cleaned.slice(dot).toLowerCase())) return null;
+  return cleaned.slice(0, 100);
+}
+
 function serveStatic(res, file) {
   const target = path.join(UI, file);
   // The only directory the server knows about; a traversal attempt is a 404.
@@ -121,7 +173,97 @@ async function route(req, res) {
   if (routePath === "/api/_reset" && req.method === "POST") {
     recorded = [];
     seq = 0;
+    mediaState = seedMedia();
     return sendJson(res, 200, { ok: true });
+  }
+
+  if (routePath === "/api/media" && req.method === "GET") {
+    return sendJson(res, 200, { ok: true, files: mediaState.files, refs: mediaState.refs });
+  }
+
+  if (routePath === "/api/media" && req.method === "DELETE") {
+    const name = safeMediaName(url.searchParams.get("name") || "");
+    record("/api/media:delete", { name });
+    if (!name) return sendJson(res, 400, { ok: false, error: "not a media filename" });
+    const had = mediaState.files.some((file) => file.name === name);
+    mediaState.files = mediaState.files.filter((file) => file.name !== name);
+    // The real route removes the row only; the pool is a separate write, just
+    // like the UI does it in two calls.
+    return sendJson(res, had ? 200 : 404, had
+      ? { ok: true, files: mediaState.files }
+      : { ok: false, error: "no such file" });
+  }
+
+  if (routePath === "/api/media" && req.method === "POST") {
+    const raw = await readRaw(req);
+    const name = safeMediaName(url.searchParams.get("name") || "");
+    record("/api/media", { name: url.searchParams.get("name") || "", bytes: raw.length });
+    if (!name) {
+      return sendJson(res, 400, {
+        ok: false,
+        error: "name must end in " + MEDIA_EXTS.slice().sort().join(", "),
+      });
+    }
+    if (!raw.length) return sendJson(res, 400, { ok: false, error: "empty file" });
+    if (raw.length > CONTENT_LIMITS.bytes) {
+      return sendJson(res, 413, { ok: false, error: "file is over 8 MiB" });
+    }
+    mediaState.files = mediaState.files.filter((file) => file.name !== name);
+    mediaState.files.push({ name, size: raw.length });
+    mediaState.files.sort((a, b) => a.name.localeCompare(b.name));
+    // The real server stores the file and the caller adds the ref; the mock
+    // mirrors that so the UI still has to do the second write.
+    return sendJson(res, 200, { ok: true, name, size: raw.length, files: mediaState.files });
+  }
+
+  if (routePath === "/api/content" && req.method === "POST") {
+    const body = await readBody(req);
+    record(routePath, body);
+    const saved = {};
+    for (const key of ["channel_messages", "webhook_messages"]) {
+      if (!(key in body)) continue;
+      if (!Array.isArray(body[key])) {
+        return sendJson(res, 400, { ok: false, error: `${key} must be a list of strings` });
+      }
+      const cleaned = body[key]
+        .filter((item) => typeof item === "string")
+        .map((item) => item.trim().slice(0, CONTENT_LIMITS.chars))
+        .filter(Boolean)
+        .slice(0, CONTENT_LIMITS.messages);
+      mediaState[key] = cleaned;
+      saved[key] = cleaned;
+    }
+    if ("media" in body) {
+      if (!Array.isArray(body.media)) {
+        return sendJson(res, 400, { ok: false, error: "media must be a list of URLs or filenames" });
+      }
+      const cleaned = [];
+      for (const item of body.media) {
+        if (typeof item !== "string") continue;
+        const ref = item.trim().slice(0, 500);
+        if (!ref || cleaned.includes(ref)) continue;
+        cleaned.push(ref);
+        if (cleaned.length >= CONTENT_LIMITS.media) break;
+      }
+      mediaState.refs = cleaned;
+      saved.media = cleaned;
+    }
+    if ("webhook_name" in body) {
+      mediaState.webhook_name = String(body.webhook_name || "").trim().slice(0, 80);
+      saved.webhook_name = mediaState.webhook_name;
+    }
+    if ("attach_every" in body) {
+      const every = Number(body.attach_every);
+      if (!Number.isFinite(every)) {
+        return sendJson(res, 400, { ok: false, error: "attach_every must be a number 0-100" });
+      }
+      mediaState.attach_every = Math.max(0, Math.min(Math.trunc(every), 100));
+      saved.attach_every = mediaState.attach_every;
+    }
+    if (!Object.keys(saved).length) {
+      return sendJson(res, 400, { ok: false, error: "nothing to save" });
+    }
+    return sendJson(res, 200, { ok: true, saved, content: contentBlock() });
   }
 
   if (req.method === "POST") {
@@ -279,8 +421,10 @@ function start(port = 0) {
       sendJson(res, 500, { ok: false, error: String(error && error.message) });
     });
   });
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    server.on("error", reject);
     server.listen(port, "127.0.0.1", () => {
+      server.off("error", reject);
       const address = server.address();
       resolve({ server, port: address.port, url: `http://127.0.0.1:${address.port}/` });
     });

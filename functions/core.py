@@ -312,8 +312,13 @@ async def bounded_map(
                         fail += 1
                     else:
                         ok += 1
-                except Exception:
+                except Exception as exc:
                     fail += 1
+                    # Silent swallowing is how a bookkeeping bug looks exactly
+                    # like a Discord refusal. Name the first few; a run that
+                    # fails 400 times still only prints three.
+                    if fail <= 3:
+                        log(label, f"task failed: {type(exc).__name__}: {str(exc)[:120]}")
                 done += 1
                 if progress_every and done % progress_every == 0:
                     suffix = f"/{total}" if total else ""

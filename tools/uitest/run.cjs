@@ -6,8 +6,10 @@
  *   node tools/uitest/run.cjs
  *
  * Needs Brave on --remote-debugging-port=9333 (tools/brave-bridge/ensure-cdp.cjs
- * guarantees that). A fresh tab is opened for the test and left on screen, so
- * whatever the operator had open is untouched.
+ * guarantees that). The test tab lives on a fixed port and is reused between
+ * runs — one Nukecord window, navigated fresh — so a long session does not
+ * leave a trail of dead localhost tabs behind it. Whatever the operator had
+ * open is untouched.
  *
  * What this proves that the Python suites cannot: app.js wires up, adopts a
  * clamped echo, sends the body the button was supposed to send, and throws no
@@ -67,16 +69,25 @@ async function showView(view) {
 }
 
 async function main() {
-  const { server, url, port } = await mock.start(0);
+  // A fixed port keeps the tab's origin stable between runs, which is what
+  // makes reuse possible: one Nukecord test tab, navigated fresh each pass,
+  // instead of a new window per run. Ephemeral only if the port is taken.
+  const wantedPort = Number(process.env.UITEST_PORT || 8877);
+  let started;
+  try {
+    started = await mock.start(wantedPort);
+  } catch {
+    started = await mock.start(0);
+  }
+  const { server, url, port } = started;
   mockUrl = url.replace(/\/+$/, "");
   console.log(`mock: ${mockUrl}`);
 
-  // A dedicated tab, so the test never navigates over the operator's work.
-  await fetch(`http://127.0.0.1:${DEBUG_PORT}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
-  await sleep(500);
-  await d.attach({ url: `127.0.0.1:${port}` });
-  await d.consoleLogs({ clear: true });
-  await d.navigate(url);
+  const pruned = await d.pruneDead();
+  if (pruned.closed) console.log(`closed ${pruned.closed} dead localhost tab(s)`);
+
+  const tab = await d.open(url, { reuse: true });
+  console.log(`tab: ${tab.id} (${tab.reused ? "reused" : "new"})`);  await d.consoleLogs({ clear: true });
   await d.wait({ selector: ".server-card", state: "visible", timeoutMs: 20000 });
   await sleep(300);
 
@@ -309,19 +320,19 @@ async function main() {
 
   console.log("\n=== keyboard: navigation, the command box, and escape ===");
   await showView("deploy");
-  await d.press("2");
-  await sleep(250);
-  check("2 goes to fleet",
-    (await d.evaluate('document.getElementById("view-fleet").classList.contains("enter")')) === true);
-  await d.press("4");
-  await sleep(250);
-  check("4 goes to the log",
-    (await d.evaluate('document.getElementById("view-log").classList.contains("enter")')) === true);
+  const KEYMAP = { 1: "deploy", 2: "content", 3: "fleet", 4: "autopilot", 5: "log", 6: "settings" };
+  for (const [key, view] of Object.entries(KEYMAP)) {
+    await d.press(key);
+    await sleep(150);
+    check(`${key} goes to ${view}`,
+      (await d.evaluate(`document.getElementById("view-${view}").classList.contains("enter")`)) === true);
+  }
+  await showView("log");
   await d.press("/");
   await sleep(150);
   check("slash puts the caret in the command box",
     (await d.evaluate("document.activeElement.id")) === "cmd");
-  await d.press("3");
+  await d.press("4");
   await sleep(200);
   check("a digit typed into the box does not navigate",
     (await d.evaluate('document.getElementById("view-log").classList.contains("enter")')) === true);
@@ -340,6 +351,108 @@ async function main() {
   await sleep(250);
   check("escape closes it",
     (await d.evaluate('document.getElementById("modal").classList.contains("show")')) === false);
+
+  console.log("\n=== content: the words, the files, the hook name ===");
+  check("content view opens", (await showView("content")) === true);
+  const channelMsgs = await value("#content-channel-msgs");
+  check("the channel pool is loaded into the box",
+    channelMsgs.split("\n").filter(Boolean).length === 2, JSON.stringify(channelMsgs));
+  check("the webhook pool is loaded into the box",
+    (await value("#content-webhook-msgs")).includes("webhook from ollie"), await value("#content-webhook-msgs"));
+  check("the box counts its lines", (await textOf("#content-channel-count")) === "2",
+    await textOf("#content-channel-count"));
+  check("the nav badge counts the media refs", (await textOf("#nav-content")) === "1",
+    await textOf("#nav-content"));
+  check("the attach knob came from the fixture", (await value("#content-attach-every")) === "3",
+    await value("#content-attach-every"));
+  check("the knob explains itself",
+    /every 3 sends/.test(await textOf("#content-attach-hint")), await textOf("#content-attach-hint"));
+  check("one pooled chip plus one spare on disk", (await count(".media-chip")) === 2,
+    String(await count(".media-chip")));
+  check("the spare is one click from the pool", (await count(".media-chip.spare [data-add]")) === 1,
+    String(await count(".media-chip.spare [data-add]")));
+
+  await d.click({ selector: "#content-channel-msgs" });
+  await d.type({ selector: "#content-channel-msgs" },
+    "@everyone alpha {i}\n@here beta {i}\n\n", { clear: true });
+  await d.click({ selector: "#content-webhook-name" });
+  await d.type({ selector: "#content-webhook-name" }, "hook-{rand}", { clear: true });
+  await d.click({ selector: "#btn-content-save" });
+  await sleep(500);
+  const contentWrites = await recordedFor("/api/content");
+  const savedPool = contentWrites[contentWrites.length - 1]?.body || {};
+  check("save sends the pool as an array, blank lines dropped",
+    JSON.stringify(savedPool.channel_messages) === JSON.stringify(["@everyone alpha {i}", "@here beta {i}"]),
+    JSON.stringify(savedPool.channel_messages));
+  check("save sends the webhook name", savedPool.webhook_name === "hook-{rand}",
+    String(savedPool.webhook_name));
+  check("the box count follows the save", (await textOf("#content-channel-count")) === "2",
+    await textOf("#content-channel-count"));
+  check("a toast confirms the save",
+    (await count(".toast")) >= 1, String(await count(".toast")));
+
+  await d.click({ selector: "#content-attach-every" });
+  await d.type({ selector: "#content-attach-every" }, "5", { clear: true });
+  await d.press("Tab");
+  await sleep(500);
+  const knobWrites = (await recordedFor("/api/content")).filter((row) => "attach_every" in (row.body || {}));
+  check("the attach knob writes on its own", knobWrites.length >= 1, String(knobWrites.length));
+  check("it wrote the typed value",
+    knobWrites[knobWrites.length - 1]?.body.attach_every === 5,
+    JSON.stringify(knobWrites[knobWrites.length - 1]?.body));
+  check("the hint follows the new knob",
+    /every 5 sends/.test(await textOf("#content-attach-hint")), await textOf("#content-attach-hint"));
+
+  console.log("\n=== content: media ===");
+  const beforeChips = await count(".media-chip");
+  await d.click({ selector: "#media-url" });
+  await d.type({ selector: "#media-url" }, "https://example.test/pic%20one.png", { clear: true });
+  await d.click({ selector: "#btn-media-url" });
+  await sleep(500);
+  const urlWrites = (await recordedFor("/api/content")).filter((row) => "media" in (row.body || {}));
+  const urlRefs = urlWrites[urlWrites.length - 1]?.body.media || [];
+  check("the url joined the pool", urlRefs.includes("https://example.test/pic%20one.png"),
+    JSON.stringify(urlRefs));
+  check("the url chip rendered", (await count(".media-chip.remote")) === 1,
+    String(await count(".media-chip.remote")));
+  check("the input cleared after adding", (await value("#media-url")) === "", await value("#media-url"));
+  check("the chip count grew", (await count(".media-chip")) === beforeChips + 1,
+    `${await count(".media-chip")} vs ${beforeChips + 1}`);
+
+  const fixture = require("node:path").join(__dirname, "fixtures", "sample.png");
+  const uploaded = await d.upload({ selector: "#media-file", files: [fixture] });
+  check("the picker took the file", uploaded.count === 1, JSON.stringify(uploaded.attached));
+  await sleep(900);
+  const mediaWrites = await recordedFor("/api/media");
+  const lastUpload = mediaWrites.filter((row) => row.body && row.body.name).pop();
+  check("the bytes went to the server",
+    lastUpload && lastUpload.body.name === "sample.png" && lastUpload.body.bytes > 0,
+    JSON.stringify(lastUpload && lastUpload.body));
+  const refsAfterUpload = (await recordedFor("/api/content"))
+    .filter((row) => "media" in (row.body || {})).pop()?.body.media || [];
+  check("the upload added itself to the pool", refsAfterUpload.includes("sample.png"),
+    JSON.stringify(refsAfterUpload));
+  check("the new file has a chip", (await count('.media-chip[data-ref="sample.png"]')) === 1,
+    String(await count('.media-chip[data-ref="sample.png"]')));
+
+  await d.click({ selector: '.media-chip[data-ref="sample.png"] [data-file]' });
+  await sleep(700);
+  const deletes = await recordedFor("/api/media:delete");
+  check("delete asks the server by name", deletes.length === 1 && deletes[0].body.name === "sample.png",
+    JSON.stringify(deletes.map((row) => row.body)));
+  check("the deleted file is gone from the pool",
+    (await count('.media-chip[data-ref="sample.png"]')) === 0,
+    String(await count('.media-chip[data-ref="sample.png"]')));
+
+  await d.click({ selector: '.media-chip.remote [data-remove]' });
+  await sleep(600);
+  check("the url chip leaves the pool when removed", (await count(".media-chip.remote")) === 0,
+    String(await count(".media-chip.remote")));
+
+  await d.type({ selector: "#cmd" }, "content", { submit: true });
+  await sleep(400);
+  check("the content command lands on the content view",
+    (await d.evaluate('document.getElementById("view-content").classList.contains("enter")')) === true);
 
   console.log("\n=== console ===");
   const logs = await d.consoleLogs({ clear: false });

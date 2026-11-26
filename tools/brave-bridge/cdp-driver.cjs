@@ -191,11 +191,21 @@ const state = {
   refs: new Map(),
 };
 
+function originOf(url) {
+  try {
+    const parsed = new URL(url);
+    return `${parsed.protocol}//${parsed.host}`;
+  } catch {
+    return "";
+  }
+}
+
 async function attach(match) {
   const targets = await listTargets();
-  if (!targets.length) throw new Error("no page targets — is Brave running with --remote-debugging-port?");
+  if (!targets.length) throw new Error("no page targets - is Brave running with --remote-debugging-port?");
   let target;
-  if (match && match.url) target = targets.find((t) => t.url.includes(match.url));
+  if (match && match.id) target = targets.find((t) => t.id === match.id);
+  else if (match && match.url) target = targets.find((t) => t.url.includes(match.url));
   else if (match && match.index != null) target = targets[match.index];
   else target = targets.find((t) => t.url.startsWith("http")) || targets[0];
   if (!target) throw new Error(`no target matching ${JSON.stringify(match)}`);
@@ -380,10 +390,91 @@ async function targets() {
   });
 }
 
-async function attachAction({ url, index } = {}) {
-  return step("attach", { url, index }, async () => {
-    const target = await attach({ url, index });
+async function attachAction({ url, index, id } = {}) {
+  return step("attach", { url, index, id }, async () => {
+    const target = await attach({ url, index, id });
     return { id: target.id, title: target.title, url: target.url };
+  });
+}
+
+/**
+ * Open a page and attach to it. By default it reuses the tab that already
+ * lives on that origin — one tab per page, navigated fresh, so a run leaves no
+ * stale window behind and the next run lands in the same place. Pass
+ * `reuse: false` when a throwaway tab is genuinely wanted.
+ */
+async function open(url, { reuse = true } = {}) {
+  return step("open", { url, reuse }, async () => {
+    const base = originOf(url);
+    const pages = await listTargets();
+    const existing = reuse && base ? pages.find((t) => originOf(t.url) === base) : null;
+    let target = existing;
+    if (!target) {
+      const response = await fetch(`${HTTP_BASE}/json/new?${encodeURIComponent(url)}`, { method: "PUT" });
+      if (!response.ok) throw new Error(`could not open a tab: HTTP ${response.status}`);
+      target = await response.json();
+    }
+    let attached = null;
+    for (let attempt = 0; attempt < 30 && !attached; attempt++) {
+      try {
+        attached = await attach({ id: target.id });
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+    }
+    if (!attached) throw new Error("the new tab never showed up in /json/list");
+    await navigate(url);
+    const title = await evaluate("document.title");
+    return { id: target.id, title, url, reused: Boolean(existing) };
+  });
+}
+
+async function closeTab(id) {
+  return step("closeTab", { id }, async () => {
+    if (!id) return { id: "", closed: false };
+    let response = await fetch(`${HTTP_BASE}/json/close/${id}`);
+    if (!response.ok) response = await fetch(`${HTTP_BASE}/json/close/${id}`, { method: "PUT" });
+    return { id, closed: response.ok };
+  });
+}
+
+const LOCAL_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
+
+async function connectionRefused(base, timeoutMs) {
+  try {
+    await fetch(base, { signal: AbortSignal.timeout(timeoutMs) });
+    return false;
+  } catch (error) {
+    // A slow or hung server is still a server. Only a refusal proves the port
+    // is gone; a timeout just means the answer has not arrived yet.
+    const codes = [];
+    let cursor = error;
+    while (cursor) {
+      if (cursor.code) codes.push(String(cursor.code));
+      cursor = cursor.cause;
+      if (cursor && Array.isArray(cursor.errors)) cursor = cursor.errors[0];
+    }
+    return codes.some((code) => code === "ECONNREFUSED" || code === "ECONNRESET");
+  }
+}
+
+/**
+ * Close localhost tabs whose port no longer answers. Rebuilds hand out a new
+ * port every time, so a long session collects windows pointing at dead
+ * servers — one live tab per origin is the point, and a dead origin is none.
+ */
+async function pruneDead({ timeoutMs = 1500 } = {}) {
+  return step("pruneDead", { timeoutMs }, async () => {
+    const pages = await listTargets();
+    const closed = [];
+    for (const page of pages) {
+      const base = originOf(page.url);
+      if (!LOCAL_ORIGIN.test(base)) continue;
+      if (!(await connectionRefused(base, timeoutMs))) continue;
+      await closeTab(page.id);
+      closed.push(page.id);
+    }
+    return { closed: closed.length, tabs: closed };
   });
 }
 
@@ -867,6 +958,10 @@ module.exports = {
   listTargets,
   attach,
   ensureSession,
+  open,
+  closeTab,
+  pruneDead,
+  originOf,
   evaluate,
   dismissDialogs,
   targets,

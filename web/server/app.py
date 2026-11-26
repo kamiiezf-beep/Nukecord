@@ -143,6 +143,205 @@ def read_cfg() -> dict:
     return deploy.read_config(config_path())
 
 
+# ---------------------------------------------------------------------------
+# content — the words, the pictures, the webhooks
+# ---------------------------------------------------------------------------
+CONTENT_MAX_MESSAGES = 50
+CONTENT_MAX_CHARS = 1900
+CONTENT_MAX_MEDIA = 25
+MEDIA_MAX_BYTES = 8 * 1024 * 1024
+MEDIA_EXTS = {
+    ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".avif",
+    ".mp4", ".mov", ".webm",
+    ".mp3", ".ogg", ".wav",
+}
+MEDIA_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
+CONTENT_MESSAGES = ("channel_messages", "webhook_messages")
+
+
+def media_dir() -> Path:
+    """Uploads live beside the config, so the engine finds them without a path."""
+    return config_path().parent / "media"
+
+
+def clean_messages(value) -> list[str] | None:
+    """A message pool, or None when the caller sent something that is not one."""
+    if not isinstance(value, list):
+        return None
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        text = item.strip()
+        if not text:
+            continue
+        out.append(text[:CONTENT_MAX_CHARS])
+        if len(out) >= CONTENT_MAX_MESSAGES:
+            break
+    return out
+
+
+def safe_media_name(name) -> str | None:
+    """A filename that cannot escape the media directory or the whitelist."""
+    base = Path(str(name or "")).name
+    cleaned = MEDIA_NAME.sub("_", base).strip(" .")
+    if not cleaned or Path(cleaned).suffix.lower() not in MEDIA_EXTS:
+        return None
+    return cleaned[:100]
+
+
+def clean_media_refs(value) -> list[str] | None:
+    """https URLs, or bare filenames that resolve inside the media directory."""
+    if not isinstance(value, list):
+        return None
+    out: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        ref = item.strip()[:500]
+        if not ref:
+            continue
+        if "://" in ref and not ref.lower().startswith(("http://", "https://")):
+            continue
+        if "://" not in ref and safe_media_name(ref) != ref:
+            # A bare ref must be exactly a file in the media dir; anything else
+            # (a Windows path, a traversal) is dropped rather than resolved.
+            continue
+        if ref not in out:
+            out.append(ref)
+        if len(out) >= CONTENT_MAX_MEDIA:
+            break
+    return out
+
+
+def media_files() -> list[dict]:
+    folder = media_dir()
+    if not folder.is_dir():
+        return []
+    rows: list[dict] = []
+    for path in sorted(folder.iterdir()):
+        if not path.is_file() or path.suffix.lower() not in MEDIA_EXTS:
+            continue
+        try:
+            size = path.stat().st_size
+        except OSError:
+            continue
+        rows.append({"name": path.name, "size": size})
+    return rows
+
+
+def content_snapshot(cfg: dict | None = None) -> dict:
+    cfg = cfg if isinstance(cfg, dict) else read_cfg()
+    omega = cfg.get("omega") if isinstance(cfg.get("omega"), dict) else {}
+    messages = {
+        key: clean_messages(cfg.get(key)) or [] for key in CONTENT_MESSAGES
+    }
+    return {
+        "channel_messages": messages["channel_messages"],
+        "webhook_messages": messages["webhook_messages"],
+        "media": clean_media_refs(cfg.get("media")) or [],
+        "attach_every": max(0, min(_int_or(omega.get("attach_every")), 100)),
+        "webhook_name": str(cfg.get("webhook_name") or "").strip()[:80],
+        "files": media_files(),
+        "limits": {
+            "messages": CONTENT_MAX_MESSAGES,
+            "chars": CONTENT_MAX_CHARS,
+            "media": CONTENT_MAX_MEDIA,
+            "bytes": MEDIA_MAX_BYTES,
+        },
+    }
+
+
+async def api_content(request: web.Request) -> web.Response:
+    body = await request.json() if request.can_read_body else {}
+    body = body or {}
+    cfg = read_cfg()
+    omega = cfg.setdefault("omega", {})
+    if not isinstance(omega, dict):
+        omega = cfg["omega"] = {}
+    saved: dict = {}
+    if "channel_messages" in body or "webhook_messages" in body:
+        for key in CONTENT_MESSAGES:
+            if key not in body:
+                continue
+            cleaned = clean_messages(body[key])
+            if cleaned is None:
+                return web.json_response(
+                    {"ok": False, "error": f"{key} must be a list of strings"}, status=400
+                )
+            cfg[key] = cleaned
+            saved[key] = cleaned
+    if "media" in body:
+        cleaned = clean_media_refs(body["media"])
+        if cleaned is None:
+            return web.json_response(
+                {"ok": False, "error": "media must be a list of URLs or filenames"}, status=400
+            )
+        cfg["media"] = cleaned
+        saved["media"] = cleaned
+    if "webhook_name" in body:
+        value = str(body.get("webhook_name") or "").strip()[:80]
+        cfg["webhook_name"] = value
+        saved["webhook_name"] = value
+    if "attach_every" in body:
+        try:
+            every = max(0, min(int(body["attach_every"]), 100))
+        except (TypeError, ValueError):
+            return web.json_response(
+                {"ok": False, "error": "attach_every must be a number 0-100"}, status=400
+            )
+        omega["attach_every"] = every
+        saved["attach_every"] = every
+    if not saved:
+        return web.json_response({"ok": False, "error": "nothing to save"}, status=400)
+    try:
+        config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    except OSError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+    log("[api] content saved")
+    return web.json_response({"ok": True, "saved": saved, "content": content_snapshot(cfg)})
+
+
+async def api_media(request: web.Request) -> web.Response:
+    if request.method == "GET":
+        refs = clean_media_refs(read_cfg().get("media")) or []
+        return web.json_response({"ok": True, "files": media_files(), "refs": refs})
+    if request.method == "DELETE":
+        name = safe_media_name(request.query.get("name") or "")
+        if not name:
+            return web.json_response({"ok": False, "error": "not a media filename"}, status=400)
+        path = media_dir() / name
+        if not path.is_file():
+            return web.json_response({"ok": False, "error": "no such file"}, status=404)
+        path.unlink()
+        log(f"[api] media removed: {name}")
+        return web.json_response({"ok": True, "files": media_files()})
+    # POST: raw bytes, name in the query string. The UI sends the file straight
+    # from the picker, so there is no multipart parser to get wrong.
+    name = safe_media_name(request.query.get("name") or "")
+    if not name:
+        return web.json_response(
+            {"ok": False, "error": "name must end in " + ", ".join(sorted(MEDIA_EXTS))}, status=400
+        )
+    data = await request.read()
+    if not data:
+        return web.json_response({"ok": False, "error": "empty file"}, status=400)
+    if len(data) > MEDIA_MAX_BYTES:
+        return web.json_response(
+            {"ok": False, "error": f"file is over {MEDIA_MAX_BYTES // (1024 * 1024)} MiB"}, status=413
+        )
+    folder = media_dir()
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        temp = folder / (name + ".part")
+        temp.write_bytes(data)
+        os.replace(temp, folder / name)
+    except OSError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+    log(f"[api] media stored: {name} ({len(data) // 1024} KiB)")
+    return web.json_response({"ok": True, "name": name, "size": len(data), "files": media_files()})
+
+
 def _guild_rows(state: dict) -> list[dict]:
     """Flatten every manageable guild with per-bot presence, deduped by id."""
     rows: dict[str, dict] = {}
@@ -234,6 +433,10 @@ def build_state(state: dict) -> dict:
             "channel_concurrency": clamp_or("channel_concurrency", omega.get("channel_concurrency")),
             "phases": clean_phases(omega.get("phases")),
         },
+        # The message pools, the media refs and how often a file rides along.
+        # Read through content_snapshot so the panel and the engine clean the
+        # same way (blank lines dropped, chars capped, refs whitelisted).
+        "content": content_snapshot(cfg),
         "hydrated_at": STATE["at"],
     }
 
@@ -1595,7 +1798,7 @@ async def api_metrics(request: web.Request) -> web.Response:
 
 
 def build_app() -> web.Application:
-    app = web.Application(client_max_size=8 * 1024 * 1024)
+    app = web.Application(client_max_size=12 * 1024 * 1024)
     # Dev layout: web/ui beside web/server. Packaged layout: ui/ beside the
     # server under the app root the shell exported.
     ui = ROOT / "ui"
@@ -1612,6 +1815,10 @@ def build_app() -> web.Application:
             web.post("/api/panel", api_panel),
             web.post("/api/tokens", api_tokens),
             web.post("/api/settings", api_settings),
+            web.get("/api/media", api_media),
+            web.post("/api/media", api_media),
+            web.delete("/api/media", api_media),
+            web.post("/api/content", api_content),
             web.post("/api/nuke", api_nuke),
             web.post("/api/autopilot", api_autopilot),
             web.post("/api/supervisor", api_supervisor),

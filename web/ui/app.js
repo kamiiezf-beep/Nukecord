@@ -33,6 +33,7 @@ const S = {
   logFilter: "",
   connected: false,
   presets: {},
+  content: { channel_messages: [], webhook_messages: [], media: [], files: [], attach_every: 0 },
 };
 
 /* ------------------------------------------------------------------ util */
@@ -53,7 +54,7 @@ function toast(text, bad = false) {
 }
 
 /* ------------------------------------------------------------------ nav */
-const VIEWS = ["deploy", "fleet", "autopilot", "log", "settings"];
+const VIEWS = ["deploy", "content", "fleet", "autopilot", "log", "settings"];
 function show(view) {
   VIEWS.forEach((name) => {
     const el = $("view-" + name);
@@ -104,6 +105,7 @@ async function saveOmega(fields) {
 /* --------------------------------------------------------------- render */
 function render() {
   renderAccounts();
+  renderContent();
   renderGuilds();
   renderBots();
   renderAuto();
@@ -456,6 +458,247 @@ function renderSettings() {
   $("persist-note").textContent = bits.join(" · ");
 }
 
+/* --------------------------------------------------------------- content */
+// The pools are stored as arrays; the boxes are one-per-line. Converting here
+// means a blank line never becomes a message that renders as nothing.
+function poolLines(text) {
+  return String(text || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+}
+
+function fmtBytes(n) {
+  const size = Number(n) || 0;
+  if (size < 1024) return `${size} B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)} KiB`;
+  return `${(size / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function baseName(ref) {
+  const clean = String(ref || "").split("?")[0].split("#")[0].replace(/\/+$/, "");
+  const parts = clean.split("/");
+  return parts[parts.length - 1] || ref;
+}
+
+function contentRefs() {
+  return (S.content && Array.isArray(S.content.media)) ? S.content.media : [];
+}
+
+function renderContent() {
+  const content = S.content || {};
+  $("content-channel-msgs").value = (content.channel_messages || []).join("\n");
+  $("content-webhook-msgs").value = (content.webhook_messages || []).join("\n");
+  $("content-webhook-name").value = content.webhook_name || "";
+  $("content-attach-every").value = content.attach_every ?? 0;
+  $("content-channel-count").textContent = (content.channel_messages || []).length;
+  $("content-webhook-count").textContent = (content.webhook_messages || []).length;
+  renderAttachHint();
+  renderMedia();
+  const badge = $("nav-content");
+  if (badge) badge.textContent = contentRefs().length ? String(contentRefs().length) : "";
+}
+
+function renderAttachHint() {
+  const every = Number($("content-attach-every").value || 0) || 0;
+  const refs = contentRefs();
+  const hint = !every
+    ? "0 = text only"
+    : !refs.length
+      ? "no media yet — stays text only"
+      : `one file every ${every} send${every === 1 ? "" : "s"}`;
+  $("content-attach-hint").textContent = hint;
+}
+
+function renderMedia() {
+  const host = $("media-list");
+  const refs = contentRefs();
+  const files = (S.content && S.content.files) || [];
+  const sizes = new Map(files.map((file) => [file.name, file.size]));
+  if (!refs.length && !files.length) {
+    host.innerHTML = `<div class="media-empty">Nothing attached yet. The engine sends text only until one lands here.</div>`;
+    return;
+  }
+  const chips = [];
+  refs.forEach((ref) => {
+    const remote = /^https?:\/\//i.test(ref);
+    const name = baseName(ref);
+    const size = remote ? "" : fmtBytes(sizes.get(ref));
+    const meta = remote ? "url" : size ? "on disk" : "missing";
+    chips.push(`
+      <div class="media-chip${remote ? " remote" : ""}" data-ref="${esc(ref)}">
+        <span class="media-name" title="${esc(ref)}">${esc(name)}</span>
+        <span class="media-meta">${meta}${size ? " · " + size : ""}</span>
+        ${remote ? "" : `<button class="media-x" data-file="${esc(ref)}" title="Delete from disk">⌫</button>`}
+        <button class="media-x" data-remove="${esc(ref)}" title="Take out of the pool">×</button>
+      </div>`);
+  });
+  // Files sitting in the media folder but not in the pool are one click from
+  // being sent, which is the whole point of dropping them there.
+  files
+    .filter((file) => !refs.includes(file.name))
+    .forEach((file) => {
+      chips.push(`
+        <div class="media-chip spare">
+          <span class="media-name" title="${esc(file.name)}">${esc(file.name)}</span>
+          <span class="media-meta">${fmtBytes(file.size)}</span>
+          <button class="media-x add" data-add="${esc(file.name)}" title="Add to the pool">+</button>
+        </div>`);
+    });
+  host.innerHTML = chips.join("");
+  const hint = $("content-media-hint");
+  if (hint) hint.textContent = `${refs.length} in the pool · ${files.length} on disk`;
+}
+
+function adoptContent(content) {
+  if (!content) return;
+  S.content = content;
+  renderContent();
+}
+
+async function saveContent() {
+  const body = {
+    channel_messages: poolLines($("content-channel-msgs").value),
+    webhook_messages: poolLines($("content-webhook-msgs").value),
+    webhook_name: $("content-webhook-name").value.trim(),
+  };
+  const raw = $("content-attach-every").value.trim();
+  if (raw !== "") body.attach_every = Number(raw);
+  const res = await api("/api/content", body);
+  adoptContent(res.content);
+  $("content-note").textContent = "saved";
+  setTimeout(() => { $("content-note").textContent = "saved to config.json"; }, 1600);
+}
+
+async function putRefs(refs) {
+  const res = await api("/api/content", { media: refs });
+  adoptContent(res.content);
+}
+
+async function uploadMedia(file) {
+  if (!file) return;
+  const query = `/api/media?name=${encodeURIComponent(file.name)}`;
+  const res = await fetch(query, {
+    method: "POST",
+    headers: { "Content-Type": "application/octet-stream" },
+    body: file,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
+  const refs = contentRefs();
+  if (!refs.includes(data.name)) refs.push(data.name);
+  await putRefs(refs);
+  toast(`${data.name} · ${fmtBytes(data.size)} queued`);
+}
+
+async function deleteMedia(name) {
+  const res = await fetch(`/api/media?name=${encodeURIComponent(name)}`, { method: "DELETE" });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `${res.status} ${res.statusText}`);
+  const refs = contentRefs().filter((ref) => ref !== name);
+  await putRefs(refs);
+  toast(`${name} removed`);
+}
+
+function addMediaUrl() {
+  const input = $("media-url");
+  const ref = input.value.trim();
+  if (!ref) return;
+  if (!/^https?:\/\//i.test(ref)) {
+    toast("needs to start with http:// or https://", true);
+    return;
+  }
+  const refs = contentRefs();
+  if (refs.includes(ref)) {
+    toast("already in the pool");
+    return;
+  }
+  putRefs(refs.concat(ref))
+    .then(() => { input.value = ""; toast("url queued — it is fetched when a run starts"); })
+    .catch((err) => toast(err.message, true));
+}
+
+$("btn-content-save").addEventListener("click", async () => {
+  try { await saveContent(); toast("content saved"); }
+  catch (err) { toast(err.message, true); }
+});
+
+$("content-attach-every").addEventListener("input", renderAttachHint);
+$("content-attach-every").addEventListener("change", () => {
+  const value = Number($("content-attach-every").value || 0);
+  api("/api/content", { attach_every: clamp(Number.isFinite(value) ? value : 0, 0, 100) })
+    .then((res) => adoptContent(res.content))
+    .catch((err) => toast(err.message, true));
+});
+
+$("btn-media-url").addEventListener("click", addMediaUrl);
+$("media-url").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    addMediaUrl();
+  }
+});
+
+$("media-drop").addEventListener("click", () => $("media-file").click());
+$("media-file").addEventListener("change", async (event) => {
+  const files = Array.from(event.target.files || []);
+  for (const file of files) {
+    try { await uploadMedia(file); }
+    catch (err) { toast(err.message, true); }
+  }
+  event.target.value = "";
+});
+
+["dragenter", "dragover"].forEach((type) =>
+  $("media-drop").addEventListener(type, (event) => {
+    event.preventDefault();
+    $("media-drop").classList.add("hot");
+  }));
+
+["dragleave", "drop"].forEach((type) =>
+  $("media-drop").addEventListener(type, (event) => {
+    event.preventDefault();
+    $("media-drop").classList.remove("hot");
+  }));
+
+$("media-drop").addEventListener("drop", async (event) => {
+  const files = Array.from((event.dataTransfer && event.dataTransfer.files) || []);
+  if (!files.length) {
+    const url = (event.dataTransfer && event.dataTransfer.getData("text/uri-list")) || "";
+    const first = url.split(/\r?\n/).find((line) => /^https?:\/\//i.test(line.trim()));
+    if (first) {
+      $("media-url").value = first.trim();
+      addMediaUrl();
+    }
+    return;
+  }
+  for (const file of files) {
+    try { await uploadMedia(file); }
+    catch (err) { toast(err.message, true); }
+  }
+});
+
+$("media-list").addEventListener("click", async (event) => {
+  const remove = event.target.closest("[data-remove]");
+  if (remove) {
+    const ref = remove.dataset.remove;
+    try { await putRefs(contentRefs().filter((item) => item !== ref)); toast("taken out of the pool"); }
+    catch (err) { toast(err.message, true); }
+    return;
+  }
+  const add = event.target.closest("[data-add]");
+  if (add) {
+    try { await putRefs(contentRefs().concat(add.dataset.add)); toast("added to the pool"); }
+    catch (err) { toast(err.message, true); }
+    return;
+  }
+  const wipe = event.target.closest("[data-file]");
+  if (wipe) {
+    try { await deleteMedia(wipe.dataset.file); }
+    catch (err) { toast(err.message, true); }
+  }
+});
+
 /* --------------------------------------------------------------- spark */
 function drawSpark() {
   const canvas = $("spark");
@@ -623,6 +866,7 @@ async function boot(force = false) {
     S.bots = data.bots || [];
     S.guilds = data.guilds || [];
     S.omega = data.omega || {};
+    S.content = data.content || S.content;
     S.run = data.run || S.run;
     S.metrics = data.metrics || S.metrics;
     S.sup = data.supervisor || S.sup;
@@ -698,7 +942,7 @@ $("btn-export-log").addEventListener("click", () => {
 /* -------------------------------------------------------- key bindings */
 // One-key navigation, the way a terminal-driven hand expects. Never fires
 // while typing: the command box and every field keep their own keys.
-const VIEW_KEYS = { 1: "deploy", 2: "fleet", 3: "autopilot", 4: "log", 5: "settings" };
+const VIEW_KEYS = { 1: "deploy", 2: "content", 3: "fleet", 4: "autopilot", 5: "log", 6: "settings" };
 
 function typingIn(event) {
   const el = event.target;
@@ -1007,6 +1251,8 @@ const COMMANDS = {
   refresh: () => boot(true),
   log: () => show("log"),
   deploy: () => show("deploy"),
+  content: () => show("content"),
+  media: () => show("content"),
   fleet: () => show("fleet"),
   settings: () => show("settings"),
   clear: () => $("btn-clear-log").click(),

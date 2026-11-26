@@ -114,6 +114,36 @@
       "dm"
     ]
   },
+  "content": {
+    "channel_messages": [
+      "@everyone @here nuked by ollie {i}",
+      "@here owned by ollie {i}"
+    ],
+    "webhook_messages": [
+      "@everyone @here webhook from ollie {i}"
+    ],
+    "media": [
+      "captured.png"
+    ],
+    "attach_every": 3,
+    "webhook_name": "omega-{rand}",
+    "files": [
+      {
+        "name": "captured.png",
+        "size": 28416
+      },
+      {
+        "name": "spare.gif",
+        "size": 152000
+      }
+    ],
+    "limits": {
+      "messages": 50,
+      "chars": 1900,
+      "media": 25,
+      "bytes": 8388608
+    }
+  },
   "hydrated_at": 1800000000.0,
   "run": {
     "active": false,
@@ -240,7 +270,7 @@
       "bots": "b1,b2",
       "pings": 1440,
       "bans": 0,
-      "line": "GETFUCKED · 46 channels · 48 roles · 45 topics · ok",
+      "line": "GETFUCKED \u00b7 46 channels \u00b7 48 roles \u00b7 45 topics \u00b7 ok",
       "facts": {
         "channels": 46,
         "text_channels": 46,

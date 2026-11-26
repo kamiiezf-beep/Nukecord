@@ -56,13 +56,21 @@ def _facts(guild) -> dict:
 
 
 async def _sample_messages(guild, bot) -> dict:
-    """Read the tail of a sample of channels and count ping-flagged messages."""
+    """Read the tail of a sample of channels and count what actually landed.
+
+    Pings are the claim a nuke makes; attachments and webhook posts are the
+    parts that only exist if the engine sent them, so the sample counts those
+    too and the panel can show the difference.
+    """
     text = [c for c in guild.channels if str(getattr(c, "type", "")) == "text"]
     text = [c for c in text if c.permissions_for(guild.me).read_message_history]
     scanned = text[:MAX_CHANNELS_SAMPLED]
     messages = 0
     pings = 0
     ours = 0
+    attachments = 0
+    with_files = 0
+    webhooks = 0
     failures = 0
     for channel in scanned:
         try:
@@ -72,19 +80,29 @@ async def _sample_messages(guild, bot) -> dict:
                     ours += 1
                 if getattr(message, "mention_everyone", False):
                     pings += 1
+                files = len(getattr(message, "attachments", ()) or ())
+                attachments += files
+                if files:
+                    with_files += 1
+                if getattr(message, "webhook_id", None):
+                    webhooks += 1
         except Exception:
             failures += 1
     return {
         "sampled_channels": len(scanned),
         "sampled_messages": messages,
         "sampled_pings": pings,
+        "sampled_attachments": attachments,
+        "sampled_messages_with_files": with_files,
+        "sampled_webhook_messages": webhooks,
         "sampled_from_this_bot": ours,
         "sample_failures": failures,
     }
 
 
-def _compare(facts: dict, args) -> list[str]:
+def _compare(facts: dict, args, messages: dict | None = None) -> list[str]:
     problems: list[str] = []
+    messages = messages or {}
     if args.expect_channels is not None and facts["channels"] < args.expect_channels:
         problems.append(
             f"channels {facts['channels']} < expected {args.expect_channels}"
@@ -102,6 +120,18 @@ def _compare(facts: dict, args) -> list[str]:
         problems.append("no channel topics")
     if args.expect_roles is not None and facts["roles"] < args.expect_roles:
         problems.append(f"roles {facts['roles']} < expected {args.expect_roles}")
+    if getattr(args, "expect_attachments", None) is not None:
+        if messages.get("sampled_attachments", 0) < args.expect_attachments:
+            problems.append(
+                f"attachments {messages.get('sampled_attachments', 0)} < "
+                f"expected {args.expect_attachments}"
+            )
+    if getattr(args, "expect_webhook_messages", None) is not None:
+        if messages.get("sampled_webhook_messages", 0) < args.expect_webhook_messages:
+            problems.append(
+                f"webhook messages {messages.get('sampled_webhook_messages', 0)} < "
+                f"expected {args.expect_webhook_messages}"
+            )
     return problems
 
 
@@ -169,7 +199,7 @@ async def run(args) -> int:
 
     problems: list[str] = []
     if result.get("facts"):
-        problems = _compare(result["facts"], args)
+        problems = _compare(result["facts"], args, result.get("messages"))
     result["problems"] = problems
     result["ok"] = not problems and "error" not in result
 
@@ -188,7 +218,10 @@ async def run(args) -> int:
         messages = result.get("messages") or {}
         print(f"sample    : {messages.get('sampled_messages')} msgs from "
               f"{messages.get('sampled_channels')} channels, "
-              f"{messages.get('sampled_pings')} ping-flagged")
+              f"{messages.get('sampled_pings')} ping-flagged, "
+              f"{messages.get('sampled_attachments')} attachments in "
+              f"{messages.get('sampled_messages_with_files')} messages, "
+              f"{messages.get('sampled_webhook_messages')} webhook posts")
         if result.get("error"):
             print(f"error     : {result['error']}")
         for problem in problems:
@@ -208,6 +241,10 @@ def main() -> int:
     ap.add_argument("--expect-icon", action="store_true")
     ap.add_argument("--expect-topics", action="store_true")
     ap.add_argument("--expect-roles", type=int, default=None)
+    ap.add_argument("--expect-attachments", type=int, default=None,
+                    help="at least this many attachments in the sampled messages")
+    ap.add_argument("--expect-webhook-messages", type=int, default=None,
+                    help="at least this many webhook posts in the sample")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--timeout", type=float, default=45.0)
     return asyncio.run(run(ap.parse_args()))

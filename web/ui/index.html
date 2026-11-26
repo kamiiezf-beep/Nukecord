@@ -22,6 +22,9 @@
   <button class="nav-item active" data-view="deploy">
     <span class="nav-glyph">▦</span> Deploy <span class="nav-badge" id="nav-deploy"></span>
   </button>
+  <button class="nav-item" data-view="content">
+    <span class="nav-glyph">▤</span> Content <span class="nav-badge" id="nav-content"></span>
+  </button>
   <button class="nav-item" data-view="fleet">
     <span class="nav-glyph">◈</span> Fleet <span class="nav-badge" id="nav-fleet"></span>
   </button>
@@ -38,7 +41,7 @@
   <div class="rail-foot">
     <div class="k">engine</div>
     <div class="v" id="rail-engine">idle</div>
-    <div class="rail-keys">1-5 views · / command · n nuke · v verify</div>
+    <div class="rail-keys">1-6 views · / cmd · n nuke · v verify</div>
   </div>
 </aside>
 
@@ -115,6 +118,68 @@
         <button class="verify-btn all" id="btn-verify-all" disabled
                 title="Read every server back, one at a time">Verify all</button>
         <button class="nuke-btn" id="btn-nuke" disabled>Nuke</button>
+      </div>
+    </section>
+
+    <!-- --------------------------------------------------------- content -->
+    <section class="view" id="view-content">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Content</div>
+          <div class="view-sub">What it says, what it sends with it, and the name the hook wears.</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="action-sub" id="content-note">saved to config.json</div>
+        <button class="btn" id="btn-content-save">Save content</button>
+      </div>
+      <div class="body-scroll">
+        <div class="content-grid">
+          <div class="section">
+            <div class="section-head">
+              <div class="section-title">Message pools</div>
+              <div class="section-hint">one per line · {i} index · {n} index+1 · {rand} noise</div>
+            </div>
+            <label class="content-field">
+              <span>channel messages <em id="content-channel-count">0</em></span>
+              <textarea class="field area" id="content-channel-msgs" rows="6" spellcheck="false"
+                        placeholder="@everyone @here nuked {i}"></textarea>
+            </label>
+            <label class="content-field">
+              <span>webhook messages <em id="content-webhook-count">0</em></span>
+              <textarea class="field area" id="content-webhook-msgs" rows="5" spellcheck="false"
+                        placeholder="@everyone @here webhook from ollie {i}"></textarea>
+            </label>
+            <div class="content-row">
+              <label class="content-field">
+                <span>webhook name</span>
+                <input class="field" id="content-webhook-name" placeholder="omega-{rand}" autocomplete="off">
+              </label>
+              <label class="content-field">
+                <span>attach every</span>
+                <input class="field" id="content-attach-every" type="number" min="0" max="100" step="1">
+                <em id="content-attach-hint">0 = text only</em>
+              </label>
+            </div>
+          </div>
+
+          <div class="section">
+            <div class="section-head">
+              <div class="section-title">Media</div>
+              <div class="section-hint" id="content-media-hint">drag a file in, or paste a URL</div>
+            </div>
+            <div class="drop" id="media-drop">
+              <div class="drop-glyph">⇪</div>
+              <div class="drop-text">Drop an image, gif or clip</div>
+              <div class="drop-sub">png · jpg · gif · webp · mp4 · webm · mp3 · up to 8 MiB</div>
+              <input type="file" id="media-file" accept="image/*,video/*,audio/*" hidden>
+            </div>
+            <div class="content-row">
+              <input class="field" id="media-url" placeholder="https://…/image.png" autocomplete="off">
+              <button class="btn ghost" id="btn-media-url">Add URL</button>
+            </div>
+            <div class="media-list" id="media-list"></div>
+          </div>
+        </div>
       </div>
     </section>
 

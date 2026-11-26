@@ -28,11 +28,10 @@ BOTS = [{"name": f"bot{index}", "token": f"token-{index}", "application_id": str
         for index in range(1, 5)]
 
 
-def write_cfg(omega: dict) -> None:
-    CFG.write_text(
-        json.dumps({"bots": BOTS, "omega": omega, "panel": {"selected": ["b1", "b2"]}}, indent=2),
-        encoding="utf-8",
-    )
+def write_cfg(omega: dict, **extra) -> None:
+    payload = {"bots": BOTS, "omega": omega, "panel": {"selected": ["b1", "b2"]}}
+    payload.update(extra)
+    CFG.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
 # Junk on purpose: every field is out of range or the wrong type.
@@ -65,21 +64,26 @@ def on_disk() -> dict:
 class Req:
     """Just enough of aiohttp's Request for these handlers."""
 
-    def __init__(self, body=None, query=None):
+    def __init__(self, body=None, query=None, method="POST", raw=None):
         self._body = body or {}
         self.query = query or {}
+        self.method = method
+        self._raw = raw if raw is not None else b""
 
     async def json(self):
         return self._body
+
+    async def read(self):
+        return self._raw
 
     @property
     def can_read_body(self):
         return bool(self._body)
 
 
-def call(handler, body=None, query=None):
+def call(handler, body=None, query=None, method="POST", raw=None):
     """Returns (status, payload). Mirrors what the browser would see."""
-    res = asyncio.run(handler(Req(body, query)))
+    res = asyncio.run(handler(Req(body, query, method, raw)))
     return res.status, json.loads(res.text)
 
 
@@ -520,7 +524,6 @@ check("it held each server to the configured budget",
       str(getattr(_stub_child, "argv", [])))
 check("it wrote a row per server", len(A.read_history()) == 2, str(len(A.read_history())))
 A.hydrate = original_hydrate
-A._verify_child = original_child
 A.VERIFY["by_guild"] = {}
 A.VERIFY["sweep"] = {}
 
@@ -550,6 +553,7 @@ A.hydrate = _stub_empty
 status, payload = call(A.api_verify_all, {})
 check("400 when there is nothing to read", status == 400, str(status))
 A.hydrate = original_hydrate
+A._verify_child = original_child
 
 print("=== a sweep's failure line names the server, not the timestamp ===")
 A.VERIFY["by_guild"] = {"5": {"ok": False, "line": "badplace · channels 3 · roles 1 · topics 0 · channels 3 < expected 250"}}
@@ -598,6 +602,130 @@ check("the lines are there", "hello from the selftest" in exported and "and a se
 check("each line is stamped", exported.splitlines()[0][:4].isdigit(), exported.splitlines()[0][:20])
 check("the level rides along", "warn" in exported)
 check("the file ends in one newline", exported.endswith("\n") and not exported.endswith("\n\n"))
+
+print("=== content: the pools, the hook name, the knob ===")
+write_cfg({"channels": 20, "attach_every": 4},
+          channel_messages=["  alpha {i}  ", "", "beta {i}", 7],
+          webhook_messages=["hook {i}"],
+          webhook_name="  omega-{rand}  ",
+          media=["captured.png", "https://example.test/a.png", "captured.png",
+                 "ftp://example.test/b.png", "../escape.png", "C:\\tmp\\c.png"])
+
+snapshot = A.content_snapshot()
+check("the channel pool is cleaned", snapshot["channel_messages"] == ["alpha {i}", "beta {i}"],
+      str(snapshot["channel_messages"]))
+check("the webhook pool is read", snapshot["webhook_messages"] == ["hook {i}"],
+      str(snapshot["webhook_messages"]))
+check("the webhook name is trimmed", snapshot["webhook_name"] == "omega-{rand}",
+      str(snapshot["webhook_name"]))
+check("attach_every comes out of the omega block", snapshot["attach_every"] == 4,
+      str(snapshot["attach_every"]))
+check("a duplicate ref is dropped",
+      snapshot["media"].count("captured.png") == 1, str(snapshot["media"]))
+check("an https ref survives", "https://example.test/a.png" in snapshot["media"],
+      str(snapshot["media"]))
+check("a non-http scheme is dropped",
+      not any(ref.startswith("ftp://") for ref in snapshot["media"]), str(snapshot["media"]))
+check("a traversal is dropped",
+      not any(".." in ref for ref in snapshot["media"]), str(snapshot["media"]))
+check("a windows path is dropped",
+      not any("\\" in ref for ref in snapshot["media"]), str(snapshot["media"]))
+check("every limit is reported",
+      set(snapshot["limits"]) == {"messages", "chars", "media", "bytes"}, str(snapshot["limits"]))
+
+check("clean_messages refuses a non-list", A.clean_messages("nope") is None)
+check("clean_messages drops blanks and non-strings",
+      A.clean_messages(["a", "", " ", None, 3, "b"]) == ["a", "b"],
+      str(A.clean_messages(["a", "", " ", None, 3, "b"])))
+check("clean_messages caps the row count",
+      len(A.clean_messages([f"m{index}" for index in range(200)])) == A.CONTENT_MAX_MESSAGES,
+      str(len(A.clean_messages([f"m{index}" for index in range(200)]))))
+check("clean_messages caps the length",
+      len(A.clean_messages(["x" * 5000])[0]) == A.CONTENT_MAX_CHARS,
+      str(len(A.clean_messages(["x" * 5000])[0])))
+check("clean_media_refs refuses a non-list", A.clean_media_refs("nope") is None)
+check("safe_media_name refuses an exe", A.safe_media_name("payload.exe") is None)
+check("safe_media_name refuses an empty name", A.safe_media_name("") is None)
+check("safe_media_name strips the directory", A.safe_media_name("C:\\tmp\\pic.png") == "pic.png",
+      str(A.safe_media_name("C:\\tmp\\pic.png")))
+check("the media dir sits beside the config", A.media_dir() == CFG.parent / "media",
+      str(A.media_dir()))
+
+status, payload = call(A.api_content, {
+    "channel_messages": ["one {i}", "  ", "two {i}"],
+    "webhook_messages": ["wh {i}"],
+    "webhook_name": "h-{rand}",
+    "attach_every": 7,
+})
+check("POST /api/content is 200", status == 200, f"{status} {payload}")
+check("the response echoes the cleaned pool",
+      payload["content"]["channel_messages"] == ["one {i}", "two {i}"],
+      str(payload["content"]["channel_messages"]))
+check("the response echoes the knob", payload["content"]["attach_every"] == 7,
+      str(payload["content"]["attach_every"]))
+disk = on_disk()
+check("the pool reached the file", disk["channel_messages"] == ["one {i}", "two {i}"],
+      str(disk.get("channel_messages")))
+check("the webhook pool reached the file", disk["webhook_messages"] == ["wh {i}"],
+      str(disk.get("webhook_messages")))
+check("the name reached the file", disk["webhook_name"] == "h-{rand}", str(disk.get("webhook_name")))
+check("the knob reached the omega block", disk["omega"]["attach_every"] == 7,
+      str(disk["omega"].get("attach_every")))
+check("the bots are still there", len(disk["bots"]) == 4, str(len(disk.get("bots") or [])))
+
+status, payload = call(A.api_content, {"channel_messages": "not a list"})
+check("a non-list pool is a 400", status == 400, str(status))
+status, payload = call(A.api_content, {"attach_every": "lots"})
+check("a non-numeric knob is a 400", status == 400, str(status))
+status, payload = call(A.api_content, {})
+check("an empty body is a 400", status == 400, str(status))
+status, payload = call(A.api_content, {"attach_every": 900})
+check("the knob is clamped, not refused", status == 200 and on_disk()["omega"]["attach_every"] == 100,
+      f"{status} {on_disk()['omega'].get('attach_every')}")
+status, payload = call(A.api_content, {"media": ["..\\x.png", "https://ok.test/a.png"]})
+check("a bad ref is dropped rather than refused",
+      status == 200 and payload["content"]["media"] == ["https://ok.test/a.png"],
+      str(payload.get("content", {}).get("media")))
+
+print("=== media: upload, list, delete ===")
+for leftover in A.media_dir().glob("*") if A.media_dir().is_dir() else []:
+    leftover.unlink()
+
+status, payload = call(A.api_media, method="GET")
+check("GET /api/media starts empty", status == 200 and payload["files"] == [], str(payload))
+
+raw_png = (b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+status, payload = call(A.api_media, query={"name": "shot.png"}, raw=raw_png)
+check("a png lands", status == 200 and payload["name"] == "shot.png", f"{status} {payload}")
+check("the bytes are on disk", (A.media_dir() / "shot.png").read_bytes() == raw_png)
+check("the listing reports it",
+      any(row["name"] == "shot.png" and row["size"] == len(raw_png) for row in payload["files"]),
+      str(payload.get("files")))
+
+status, payload = call(A.api_media, query={"name": "payload.exe"}, raw=b"MZ")
+check("an exe is refused", status == 400, str(status))
+status, payload = call(A.api_media, query={"name": "empty.png"}, raw=b"")
+check("empty bytes are refused", status == 400, str(status))
+status, payload = call(A.api_media, query={"name": "huge.png"}, raw=b"\x00" * (A.MEDIA_MAX_BYTES + 1))
+check("over the cap is a 413", status == 413, str(status))
+check("nothing was written for the refused uploads",
+      sorted(path.name for path in A.media_dir().iterdir()) == ["shot.png"],
+      str(sorted(path.name for path in A.media_dir().iterdir())))
+
+status, payload = call(A.api_media, method="DELETE", query={"name": "shot.exe"})
+check("a non-media name cannot delete", status == 400, str(status))
+status, payload = call(A.api_media, method="DELETE", query={"name": "ghost.png"})
+check("a missing file is a 404", status == 404, str(status))
+# A path is reduced to its basename, so "..\" can never leave the media dir —
+# and what it names is still a file inside it.
+status, payload = call(A.api_media, method="DELETE", query={"name": "../shot.png"})
+check("a path is reduced to the basename", status == 200, str(status))
+check("delete removes it", status == 200 and payload["files"] == [], str(payload))
+check("the folder is empty again",
+      not A.media_dir().is_dir() or not list(A.media_dir().iterdir()))
+
+status, payload = call(A.api_media, method="GET")
+check("GET lists the refs too", "refs" in payload, str(payload))
 
 print()
 print(f"failures: {fails}")

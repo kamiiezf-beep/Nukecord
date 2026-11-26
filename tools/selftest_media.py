@@ -1,0 +1,196 @@
+"""Offline check for functions/media.py — the attachment loader.
+
+    python tools/selftest_media.py
+
+No socket, no child, no token use: the refs point at a real PNG in a temp
+directory, and any https ref would be a network call this suite never makes.
+What it pins is the part the flood depends on — every ref that survives the
+whitelist becomes exactly one File, and a broken ref costs a phase nothing.
+
+`_read_remote` is the one branch not exercised here; it is the only one that
+needs the network, and a live run is where it belongs.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+import struct
+import sys
+import tempfile
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+TMP = Path(tempfile.mkdtemp(prefix="nuke-media-"))
+CFG = TMP / "config.json"
+MEDIA = TMP / "media"
+
+sys.path.insert(0, str(ROOT / "functions"))
+
+fails = 0
+
+
+def check(name, ok, detail=""):
+    global fails
+    if ok:
+        print(f"  ok   {name}")
+    else:
+        fails += 1
+        print(f"  FAIL {name}{' — ' + detail if detail else ''}")
+
+
+def png(width: int = 8, height: int = 8) -> bytes:
+    def chunk(kind: bytes, payload: bytes) -> bytes:
+        return (
+            struct.pack(">I", len(payload))
+            + kind
+            + payload
+            + struct.pack(">I", zlib.crc32(kind + payload) & 0xFFFFFFFF)
+        )
+
+    raw = b"".join(b"\x00" + b"\x3d\xdc\x97" * width for _ in range(height))
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
+        + chunk(b"IDAT", zlib.compress(raw, 9))
+        + chunk(b"IEND", b"")
+    )
+
+
+MEDIA.mkdir(parents=True)
+(MEDIA / "captured.png").write_bytes(png())
+(MEDIA / "notes.txt").write_text("not media", encoding="utf-8")
+(MEDIA / "big.gif").write_bytes(b"GIF89a" + b"\x00" * (9 * 1024 * 1024))
+
+CFG.write_text(
+    json.dumps(
+        {
+            "token": "offline",
+            "media": ["captured.png", "ghost.png", "https://example.test/a/b/cool pic.png?x=1",
+                      "captured.png"],
+            "omega": {"attach_every": 3},
+        }
+    ),
+    encoding="utf-8",
+)
+os.environ["CONFIG_PATH"] = str(CFG)
+os.environ.pop("BOT_TOKEN", None)
+os.environ.pop("NUKE_TOKEN", None)
+
+import media  # noqa: E402
+
+print("=== paths ===")
+check("config dir follows CONFIG_PATH", media.config_dir() == TMP, str(media.config_dir()))
+check("media dir sits beside the config", media.media_dir() == MEDIA, str(media.media_dir()))
+check("an https ref is never a local path", media._local_path("https://x.test/a.png") is None)
+check("a bare filename resolves into media/",
+      media._local_path("captured.png") == MEDIA / "captured.png",
+      str(media._local_path("captured.png")))
+check("a missing filename still names a path (the read refuses it)",
+      media._local_path("nope.exe") == MEDIA / "nope.exe", str(media._local_path("nope.exe")))
+check("an absolute path is taken as-is",
+      media._local_path(str(MEDIA / "captured.png")) == MEDIA / "captured.png")
+
+print("=== names ===")
+check("the query and fragment are stripped",
+      media._name_for("https://x.test/a/b.png?size=2#frag") == "b.png",
+      media._name_for("https://x.test/a/b.png?size=2#frag"))
+check("spaces survive, unsafe characters do not",
+      media._name_for("https://x.test/a/cool%20pic.png") == "cool pic.png",
+      media._name_for("https://x.test/a/cool%20pic.png"))
+check("a URL with no extension gets one",
+      media._name_for("https://x.test/render") == "render.png",
+      media._name_for("https://x.test/render"))
+check("a trailing slash does not produce an empty name",
+      media._name_for("https://x.test/dir/") == "dir.png", media._name_for("https://x.test/dir/"))
+check("the name is capped at 100 characters",
+      len(media._name_for("https://x.test/" + "a" * 400 + ".png")) == 100,
+      str(len(media._name_for("https://x.test/" + "a" * 400 + ".png"))))
+
+print("=== the whitelist and the ceilings ===")
+check("a png is accepted", media._accept("a.png", b"1234") is not None)
+check("an mp4 is accepted", media._accept("a.mp4", b"1234") is not None)
+check("an exe is refused", media._accept("a.exe", b"MZ") is None)
+check("no extension is refused", media._accept("a", b"1234") is None)
+check("empty bytes are refused", media._accept("a.png", b"") is None)
+check("one byte over the cap is refused",
+      media._accept("a.png", b"\x00" * (media.MAX_BYTES + 1)) is None)
+check("exactly at the cap is accepted",
+      media._accept("a.png", b"\x00" * media.MAX_BYTES) is not None)
+
+print("=== the refs list ===")
+refs = media.refs()
+check("the configured refs come first", refs[:3] == [
+    "captured.png", "ghost.png", "https://example.test/a/b/cool pic.png?x=1",
+], str(refs))
+check("a duplicate in the config is dropped", refs.count("captured.png") == 1, str(refs))
+check("a media file not in the config is appended", "big.gif" in refs, str(refs))
+check("a non-media file in the folder is ignored", "notes.txt" not in refs, str(refs))
+check("the list is capped at MAX_REFS", len(refs) <= media.MAX_REFS)
+
+print("=== attach_every ===")
+check("reads the omega block", media.attach_every() == 3, str(media.attach_every()))
+cfg = json.loads(CFG.read_text(encoding="utf-8"))
+for value, want in ((0, 0), (-4, 0), (250, 100), ("7", 7), ("junk", 0), (None, 0), (2.9, 2)):
+    cfg["omega"]["attach_every"] = value
+    CFG.write_text(json.dumps(cfg), encoding="utf-8")
+    got = media.attach_every()
+    check(f"attach_every {value!r} -> {want}", got == want, str(got))
+cfg.pop("omega")
+CFG.write_text(json.dumps(cfg), encoding="utf-8")
+check("no omega block means text only", media.attach_every() == 0, str(media.attach_every()))
+cfg["omega"] = {"attach_every": 1}
+CFG.write_text(json.dumps(cfg), encoding="utf-8")
+
+print("=== load_pool ===")
+# The only branch that opens a socket. It is stubbed so this suite stays
+# offline; what it proves is that the https ref is routed there and that a
+# refusal costs the pool nothing.
+remote_calls: list[str] = []
+
+
+async def fake_remote(session, ref):
+    remote_calls.append(ref)
+    return None
+
+
+media._read_remote = fake_remote
+pool = asyncio.run(media.load_pool())
+names = [name for _data, name in pool]
+check("the https ref was routed to the downloader",
+      remote_calls == ["https://example.test/a/b/cool pic.png?x=1"], str(remote_calls))
+check("only the usable local file lands", len(pool) == 1, str(names))
+check("the local png is in the pool", "captured.png" in names, str(names))
+check("the ref that is 9 MiB on disk is refused", "big.gif" not in names, str(names))
+check("the ref that does not exist is refused", "ghost.png" not in names, str(names))
+check("the https ref was not fetched offline", not any("://" in name for name in names), str(names))
+check("the png bytes are the file's bytes",
+      any(data == (MEDIA / "captured.png").read_bytes() for data, _n in pool))
+check("a second call reuses the pool object", asyncio.run(media.load_pool()) is pool)
+check("available() matches the pool", media.available() == len(pool), str(media.available()))
+
+print("=== next_file ===")
+first = media.next_file()
+second = media.next_file()
+check("a File comes back while the pool is loaded", first is not None and second is not None)
+check("each send gets a new File object", first is not second)
+check("the filename is the pool name", first.filename in names, first.filename)
+check("the cursor wraps", media.next_file() is not None)
+check("the bytes are intact", first.fp.read() == (MEDIA / "captured.png").read_bytes()
+      or second.fp.read() == (MEDIA / "captured.png").read_bytes())
+
+
+async def drain() -> None:
+    media.reset()
+    check("reset empties the pool", media.available() == 0, str(media.available()))
+    check("next_file with an empty pool is None", media.next_file() is None)
+    await media.load_pool()
+    check("the pool reloads after reset", media.available() == 1, str(media.available()))
+
+
+asyncio.run(drain())
+
+print()
+print(f"failures: {fails}")
+sys.exit(1 if fails else 0)
