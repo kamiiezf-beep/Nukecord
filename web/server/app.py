@@ -435,7 +435,7 @@ async def kill_tree(proc) -> None:
 # *has*. Until now that second half was only reachable from a shell, so the panel
 # could show a green run that never landed a channel. One shared result, read by
 # the route and by /api/state, so a reload still shows the last read-back.
-VERIFY: dict = {"busy": False, "last": {}, "at": 0.0, "guild": "", "by_guild": {}}
+VERIFY: dict = {"busy": False, "last": {}, "at": 0.0, "guild": "", "by_guild": {}, "sweep": {}}
 VERIFY_TIMEOUT = 45.0
 
 
@@ -641,6 +641,7 @@ def verify_snapshot() -> dict:
         "problems": last.get("problems") or [],
         "facts": last.get("facts") or {},
         "by_guild": dict(VERIFY["by_guild"]),
+        "sweep": dict(VERIFY["sweep"]),
     }
 
 
@@ -711,10 +712,13 @@ async def run_verify_sweep(guilds: list[str], expect_channels=None) -> list[dict
     if VERIFY["busy"]:
         return None
     VERIFY["busy"] = True
+    VERIFY["sweep"] = {"total": len(guilds), "done": 0, "guild": ""}
     await broadcast_state()
     results = []
     try:
         for guild in guilds:
+            VERIFY["sweep"]["guild"] = str(guild)
+            await broadcast_state()
             started = time.time()
             result = await run_verify(guild, expect_channels)
             record_verify_history(guild, result, started)
@@ -723,8 +727,11 @@ async def run_verify_sweep(guilds: list[str], expect_channels=None) -> list[dict
                 "ok": bool(result.get("ok")),
                 "line": verify_summary(result),
             })
+            VERIFY["sweep"]["done"] = len(results)
+            await broadcast_state()
     finally:
         VERIFY["busy"] = False
+        VERIFY["sweep"] = {}
         await broadcast_state()
     return results
 

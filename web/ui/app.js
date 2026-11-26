@@ -284,7 +284,13 @@ function renderActionBar() {
     // The sweep asks about every server the panel shows, so it needs at least
     // one and it is just as blocked by a running child as the single read.
     vall.disabled = running || !!verify.busy || !S.guilds.length;
-    vall.textContent = S.sweeping ? "Reading all…" : "Verify all";
+    // A sweep is a queue, not one call: name where it is, not just that it is
+    // busy. One guild can take 45s and "Reading all…" for a minute reads as a
+    // hang.
+    const sweep = verify.sweep || {};
+    vall.textContent = sweep.total
+      ? `Reading ${Math.min((sweep.done || 0) + 1, sweep.total)}/${sweep.total}…`
+      : S.sweeping ? "Reading all…" : "Verify all";
   }
   const note = $("verify-note");
   if (verify.line) {

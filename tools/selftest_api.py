@@ -284,6 +284,7 @@ CANNED = {
 
 async def _stub_child(argv, timeout):
     _stub_child.argv = argv
+    _stub_child.snap = A.verify_snapshot()
     return 0, json.dumps(CANNED, indent=2)
 
 
@@ -464,6 +465,15 @@ check("the line counts them", "2/2 servers read back" in payload.get("line", "")
 check("both badges came back", set(payload.get("by_guild") or {}) == {"111", "222"},
       json.dumps(sorted(payload.get("by_guild") or {})))
 check("two history rows", len(A.read_history()) == 2, str(len(A.read_history())))
+mid = getattr(_stub_child, "snap", {}) or {}
+check("the page is told the sweep size", (mid.get("sweep") or {}).get("total") == 2,
+      json.dumps(mid.get("sweep")))
+check("the page is told which server is being read",
+      (mid.get("sweep") or {}).get("guild") == "222", json.dumps(mid.get("sweep")))
+check("the second read already counts the first", (mid.get("sweep") or {}).get("done") == 1,
+      json.dumps(mid.get("sweep")))
+check("the sweep is cleared afterwards", A.verify_snapshot()["sweep"] == {},
+      json.dumps(A.verify_snapshot()["sweep"]))
 
 A.VERIFY["busy"] = True
 status, payload = call(A.api_verify_all, {"guilds": ["111"]})
