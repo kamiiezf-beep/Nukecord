@@ -49,7 +49,20 @@ function textOf(selector) {
 
 async function showView(view) {
   await d.click({ selector: `.nav-item[data-view="${view}"]` });
-  await sleep(220);
+  // The view slides 6px while it fades in. A click dispatched mid-transition
+  // lands where the element was, not where it is, and misses. Wait for the
+  // animation to settle instead of guessing a sleep length.
+  for (let i = 0; i < 40; i++) {
+    const settled = await d.evaluate(`(() => {
+      const el = document.getElementById("view-${view}");
+      if (!el || !el.classList.contains("enter")) return false;
+      const style = getComputedStyle(el);
+      return style.opacity === "1" && style.transform === "none";
+    })()`);
+    if (settled) break;
+    await sleep(25);
+  }
+  await sleep(60);
   return d.evaluate(`document.getElementById("view-${view}").classList.contains("enter")`);
 }
 
@@ -78,6 +91,8 @@ async function main() {
   check("engine rail is idle", (await textOf("#rail-engine")) === "idle", await textOf("#rail-engine"));
   check("account chip shows the operator label",
     (await textOf("#acct-name")) === "vuumm", await textOf("#acct-name"));
+  check("the rail names the keys", /n nuke/.test(await textOf(".rail-keys")),
+    await textOf(".rail-keys"));
 
   console.log("\n=== the action bar knows what is selected ===");
   const note = await textOf("#action-note");
@@ -172,6 +187,19 @@ async function main() {
   const presetPanel = panelPosts.filter((row) => row.body.preset).slice(-1)[0];
   check("the pick is persisted", presetPanel?.body.preset === "safe", JSON.stringify(presetPanel?.body || {}));
 
+  console.log("\n=== dry run: the switch is real and the spec says so ===");
+  check("deploy view opens", await showView("deploy"));
+  check("a dry run is off by default",
+    (await d.evaluate('document.getElementById("tg-dry").classList.contains("on")')) === false);
+  await d.click({ selector: "#tg-dry" });
+  await sleep(600);
+  check("the switch lights up",
+    (await d.evaluate('document.getElementById("tg-dry").classList.contains("on")')) === true);
+  const dryPanel = (await recordedFor("/api/panel")).slice(-1)[0]?.body || {};
+  check("the pick is persisted", dryPanel.dry_run === true, JSON.stringify(dryPanel));
+  check("nuke still reads Nuke",
+    (await textOf("#btn-nuke")) === "Nuke", await textOf("#btn-nuke"));
+
   console.log("\n=== deploy: the nuke button opens the spec, and Send it sends it ===");
   await showView("deploy");
   await sleep(200);
@@ -187,9 +215,9 @@ async function main() {
   await sleep(400);
   check("the modal opened", (await d.evaluate('document.getElementById("modal").classList.contains("show")')) === true);
   const modalTitle = await textOf("#modal-title");
-  check("the modal is a one-pass spec", modalTitle.includes("one pass"), modalTitle);
+  check("the modal is a dry-run spec", modalTitle.includes("dry run"), modalTitle);
   const modalBody = await textOf("#modal-body");
-  check("the spec names the server and the bot count", /KV/.test(modalBody) && /4 bot/.test(modalBody), modalBody);
+  check("the body says nothing reaches Discord", /DRY RUN/.test(modalBody), modalBody);
   const modalKv = await textOf("#modal-kv");
   check("the kv block carries the ping budget", /pings/i.test(modalKv), modalKv.replace(/\s+/g, " ").slice(0, 110));
   await d.click({ selector: "#modal-go" });
@@ -201,6 +229,7 @@ async function main() {
     JSON.stringify(nukeBody.bots));
   check("the picked server is the target", nukeBody.guild === guildId, `${nukeBody.guild} vs ${guildId}`);
   check("it is not a nuke-all", nukeBody.all === false, String(nukeBody.all));
+  check("the dry run flag was sent", nukeBody.dry_run === true, String(nukeBody.dry_run));
   check("the view switches to the log", (await d.evaluate('document.getElementById("view-log").classList.contains("enter")')) === true);
 
   console.log("\n=== the command line ===");

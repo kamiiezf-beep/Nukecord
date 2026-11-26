@@ -107,10 +107,18 @@ function render() {
   renderBots();
   renderAuto();
   renderSettings();
+  renderToggles();
   renderNav();
   renderEngine();
   renderPulse();
   renderRuns();
+}
+
+function renderToggles() {
+  // The switches were click-only: a saved nuke_all came back as an unticked
+  // box after a reload while the button still said "Nuke all".
+  $("tg-all").classList.toggle("on", !!S.panel.nuke_all);
+  $("tg-dry").classList.toggle("on", !!S.panel.dry_run);
 }
 
 /* --------------------------------------------------------- recent runs */
@@ -601,6 +609,14 @@ $("tg-all").addEventListener("click", () => {
   renderActionBar();
 });
 
+$("tg-dry").addEventListener("click", () => {
+  const on = !S.panel.dry_run;
+  $("tg-dry").classList.toggle("on", on);
+  persist({ dry_run: on });
+  renderActionBar();
+  toast(on ? "dry run on — nothing reaches Discord" : "dry run off");
+});
+
 $("tg-scroll").addEventListener("click", () => {
   S.autoScroll = !S.autoScroll;
   $("tg-scroll").classList.toggle("on", S.autoScroll);
@@ -742,7 +758,7 @@ function openSpec(spec) {
   }
   const loop = spec.intent === "autopilot";
   openModal({
-    title: `Spec · ${loop ? "autopilot" : "one pass"}`,
+    title: `Spec · ${loop ? "autopilot" : spec.dry ? "dry run" : "one pass"}`,
     body: spec.summary,
     kv: lines.join(""),
     label: loop ? "Arm it" : "Send it",
@@ -760,6 +776,7 @@ $("btn-nuke").addEventListener("click", () => {
   const spec = {
     intent: "nuke",
     all,
+    dry: !!S.panel.dry_run,
     guild: all ? "" : S.picked,
     bots: [...S.selected],
     channels: S.omega.channels,
@@ -769,6 +786,7 @@ $("btn-nuke").addEventListener("click", () => {
       ? `One pass over every server the fleet is in with ${S.selected.size} bot(s).`
       : `One pass over ${guild.name} with ${S.selected.size} bot(s).`,
   };
+  if (spec.dry) spec.summary = `DRY RUN — nothing reaches Discord. ${spec.summary}`;
   openSpec(spec);
 });
 

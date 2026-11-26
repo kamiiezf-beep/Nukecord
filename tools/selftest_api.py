@@ -388,6 +388,28 @@ check("a nuke-all has no guild",
 
 A._verify_child = original_child
 
+print("=== the last read-back survives a restart ===")
+A._verify_child = _stub_child
+asyncio.run(A.run_verify("321"))
+check("it was written beside the config", A.verify_path().is_file(), str(A.verify_path()))
+saved_verify = json.loads(A.verify_path().read_text(encoding="utf-8"))
+check("the guild is in the file", saved_verify["guild"] == "321", str(saved_verify.get("guild")))
+check("the report is in the file", saved_verify["verify"]["facts"]["channels"] == 250)
+A.VERIFY.update({"last": {}, "at": 0.0, "guild": ""})
+A.load_verify()
+check("a restart gets the guild back", A.verify_snapshot()["guild"] == "321",
+      A.verify_snapshot()["guild"])
+check("a restart gets the verdict back", A.verify_snapshot()["ok"] is True)
+A.verify_path().unlink(missing_ok=True)
+
+print("=== POST /api/verify refuses to read a half-built room ===")
+original_alive = A.child_alive
+A.child_alive = lambda: True
+status, payload = call(A.api_verify, {"guild": "555"})
+check("409 while a run is active", status == 409, str(status))
+check("the refusal says when to try again", "run is active" in payload["error"], payload["error"])
+A.child_alive = original_alive
+
 print("=== run history: open, close, newest first, capped ===")
 A.write_history([])
 row = A.open_run(["nuke_fleet.py", "--bots", "b1,b2", "--guilds", "42"], "nuke")

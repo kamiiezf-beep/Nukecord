@@ -414,6 +414,44 @@ VERIFY: dict = {"busy": False, "last": {}, "at": 0.0, "guild": ""}
 VERIFY_TIMEOUT = 45.0
 
 
+def verify_path() -> Path:
+    # Beside the config, like runs.json: a read-back is an answer about a real
+    # server, and it is still the answer after the shell restarts.
+    return config_path().parent / "verify.json"
+
+
+def load_verify() -> None:
+    target = verify_path()
+    if not target.is_file():
+        return
+    try:
+        payload = json.loads(target.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return
+    if not isinstance(payload, dict):
+        return
+    last = payload.get("verify")
+    if not isinstance(last, dict):
+        return
+    VERIFY.update({
+        "last": last,
+        "at": float(payload.get("at") or 0),
+        "guild": str(payload.get("guild") or ""),
+    })
+
+
+def save_verify() -> None:
+    payload = {"verify": VERIFY["last"], "at": VERIFY["at"], "guild": VERIFY["guild"]}
+    try:
+        verify_path().parent.mkdir(parents=True, exist_ok=True)
+        verify_path().write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    except OSError as exc:
+        log(f"[verify] could not save the read-back: {exc}", "warn")
+
+
+load_verify()
+
+
 def _json_object(text: str) -> dict:
     """First JSON object in a stdout blob, or {}.
 
@@ -511,6 +549,7 @@ async def run_verify(guild: str, expect_channels=None, flags: dict | None = None
     VERIFY["last"] = result
     VERIFY["at"] = time.time()
     VERIFY["guild"] = str(guild)
+    save_verify()
     return result
 
 
@@ -570,6 +609,12 @@ async def api_verify(request: web.Request) -> web.Response:
         )
     if VERIFY["busy"]:
         return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
+    if child_alive():
+        # A read while the fleet is writing reads a half-built room and calls
+        # it broken. The run's own exit hook does the read-back instead.
+        return web.json_response(
+            {"ok": False, "error": "a run is active — verify after it exits"}, status=409
+        )
     timeout = body.get("timeout")
     kwargs = {}
     if isinstance(timeout, (int, float)):
