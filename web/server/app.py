@@ -880,6 +880,7 @@ async def api_preview(request: web.Request) -> web.Response:
             data = aiohttp.FormData()
             data.add_field("content", text)
             attached = ""
+            attachment_note = ""
             if ref:
                 import media as media_engine  # the same loader the nuke uses
 
@@ -890,6 +891,12 @@ async def api_preview(request: web.Request) -> web.Response:
                                    content_type=MIME_BY_EXT.get(Path(name).suffix.lower(),
                                                                 "application/octet-stream"))
                     attached = name
+                else:
+                    # An empty attachment with no reason reads like the feature
+                    # is broken. Say which ref failed to load instead.
+                    attachment_note = f"{ref} could not be loaded — text only"
+            elif not refs:
+                attachment_note = "no media in the pool — text only"
             async with session.post(f"{api}/channels/{channel['id']}/messages", data=data) as res:
                 payload = await res.json()
                 if res.status not in (200, 201):
@@ -908,6 +915,7 @@ async def api_preview(request: web.Request) -> web.Response:
         "channel": f"#{channel.get('name')}",
         "message": str(payload.get("id") or ""),
         "attachment": attached,
+        "attachment_note": attachment_note,
         "text": text,
     })
 

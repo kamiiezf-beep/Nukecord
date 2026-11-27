@@ -208,6 +208,12 @@ async function attach(match) {
   else if (match && match.url) target = targets.find((t) => t.url.includes(match.url));
   else if (match && match.index != null) target = targets[match.index];
   else target = targets.find((t) => t.url.startsWith("http")) || targets[0];
+  // A page can reload itself mid-attach and come back under a new id. The tab
+  // is still the tab; only its handle changed, so match the url before giving
+  // up on a stale id.
+  if (!target && match && match.url) {
+    target = targets.find((t) => t.url.includes(match.url));
+  }
   if (!target) throw new Error(`no target matching ${JSON.stringify(match)}`);
   if (state.session) state.session.close();
   const session = await new Session(target.webSocketDebuggerUrl, target).connect();
@@ -424,7 +430,9 @@ async function open(url, { reuse = true } = {}) {
     let lastError = null;
     while (!attached && Date.now() < deadline) {
       try {
-        attached = await attach({ id: targetId });
+        // Hand attach both handles: the id it was born with, and the origin to
+        // fall back on when a reload gives it a new one.
+        attached = await attach({ id: targetId, url: base });
         break;
       } catch (error) {
         lastError = error;

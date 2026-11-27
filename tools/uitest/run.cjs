@@ -570,6 +570,23 @@ async function main() {
   check("the url chip leaves the pool when removed", (await count(".media-chip.remote")) === 0,
     String(await count(".media-chip.remote")));
 
+  // With the pool empty the preview is text only, and the note has to say why.
+  // Empty it by hand: every remaining chip carries a delete button.
+  for (const _ of [0, 1, 2]) {
+    const left = await count(".media-chip [data-file]");
+    if (!left) break;
+    await d.click({ selector: ".media-chip [data-file]" });
+    await sleep(500);
+  }
+  // The list keeps one empty "spare" node in the DOM, so count real chips.
+  check("the pool is empty for the text-only preview", (await count(".media-chip[data-ref]")) === 0,
+    await d.evaluate('[...document.querySelectorAll(".media-chip[data-ref]")].map((el) => el.dataset.ref).join(",")'));
+  await d.click({ selector: "#btn-content-preview" });
+  await sleep(400);
+  const emptyNote = await textOf("#content-note");
+  check("a preview with no media says it is text only", /text only/.test(emptyNote), emptyNote);
+  check("the note names the empty pool", /no media in the pool/.test(emptyNote), emptyNote);
+
   await d.type({ selector: "#cmd" }, "content", { submit: true });
   await sleep(400);
   check("the content command lands on the content view",

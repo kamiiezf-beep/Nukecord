@@ -255,12 +255,17 @@ async function route(req, res) {
     const body = await readBody(req);
     record("/api/preview", body);
     const ref = mediaState.refs[0] || "";
+    const attach = body.attach !== false && Boolean(ref);
     return sendJson(res, 200, {
       ok: true,
       guild: "Mock Guild",
       channel: "#general",
       message: "1",
-      attachment: body.attach === false ? "" : ref,
+      attachment: attach ? ref : "",
+      // The failure mode that cost a live pass: an empty attachment with no
+      // reason reads like the feature is broken.
+      attachment_note: attach ? "" : (ref ? `${ref} could not be loaded — text only`
+                                          : "no media in the pool — text only"),
       text: (mediaState.channel_messages[0] || "preview").replace("{i}", "1"),
     });
   }

@@ -720,17 +720,23 @@ $("btn-media-fetch").addEventListener("click", grabMediaUrl);
 
 // One message, one pooled file, sent through the bot's own REST token so the
 // pool can be eyeballed in Discord without spending a nuke on it.
+let previewStamp = 0;
+
 async function sendPreview() {
   const button = $("btn-content-preview");
   const note = $("content-note");
   const label = button.textContent;
+  // A reset from an earlier send must not wipe a newer result: six seconds is
+  // plenty of time for a second click, and the second answer is the true one.
+  const stamp = (previewStamp += 1);
   button.disabled = true;
   button.textContent = "sending…";
   note.textContent = "sending one message…";
   try {
     await saveContent();
     const res = await api("/api/preview", { message: "", attach: true });
-    note.textContent = `sent to ${res.channel} · ${res.attachment ? res.attachment : "text only"}`;
+    const shown = res.attachment || res.attachment_note || "text only";
+    note.textContent = `sent to ${res.channel} · ${shown}`;
     toast(`preview landed in ${res.guild} ${res.channel}`);
   } catch (err) {
     note.textContent = "preview failed";
@@ -738,7 +744,9 @@ async function sendPreview() {
   } finally {
     button.disabled = false;
     button.textContent = label;
-    setTimeout(() => { note.textContent = "saved to config.json"; }, 6000);
+    setTimeout(() => {
+      if (previewStamp === stamp) note.textContent = "saved to config.json";
+    }, 6000);
   }
 }
 
