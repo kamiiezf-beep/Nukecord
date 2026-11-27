@@ -341,9 +341,35 @@ async def test_snapshots() -> None:
           str(sorted(undeletable_channel_ids(guild))))
 
 
+def test_no_raw_template_reaches_send() -> None:
+    """A pool template must be rendered before it is sent.
+
+    Twice now a module shipped a `{i}` to Discord untouched: the expander exists
+    in core, but a send path used the template variable directly. Rendering is
+    cheap and the failure is visible to everyone in the channel, so the sources
+    are checked for the shapes that got it wrong rather than trusting review.
+    """
+    root = Path(__file__).resolve().parent.parent / "functions"
+    offenders = []
+    for source in sorted(root.glob("*.py")):
+        body = source.read_text(encoding="utf-8")
+        for number, line in enumerate(body.splitlines(), 1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            # `send(message` / `content=pick(` / `send(pick(` ship the raw
+            # template. `send(body` and `send(render(...))` are already expanded.
+            if re.search(r"\.send\(\s*message\b", line) and "render(" not in line:
+                offenders.append(f"{source.name}:{number} {stripped[:70]}")
+            if re.search(r"content=\s*pick\(", line):
+                offenders.append(f"{source.name}:{number} {stripped[:70]}")
+    check("no module sends a raw template", not offenders, "; ".join(offenders))
+
+
 async def main() -> int:
     print("core selftest")
     test_helpers()
+    test_no_raw_template_reaches_send()
     await test_governor()
     await test_throughput()
     await test_bounded_map()

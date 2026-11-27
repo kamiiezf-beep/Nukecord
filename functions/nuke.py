@@ -103,8 +103,10 @@ async def flood(guild: discord.Guild) -> int:
     async def blast(channel: discord.TextChannel) -> None:
         nonlocal sent
         for _ in range(MESSAGES_PER_CHANNEL):
+            # {i} is the send number, so a template pool reads as a sequence.
+            body = render(message, sent)
             result = await call(
-                lambda: channel.send(message, allowed_mentions=MENTIONS),
+                lambda: channel.send(body, allowed_mentions=MENTIONS),
                 label=TAG,
             )
             if result is not FAILED:
@@ -146,7 +148,7 @@ async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     message = get_channel_msg()
     if message:
         await call(
-            lambda: channel.send(message, allowed_mentions=MENTIONS), label=TAG
+            lambda: channel.send(render(message, 0), allowed_mentions=MENTIONS), label=TAG
         )
 
 

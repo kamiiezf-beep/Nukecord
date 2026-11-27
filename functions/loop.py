@@ -71,9 +71,10 @@ async def one_cycle(guild: discord.Guild) -> None:
     fresh = [c for c in guild.channels if isinstance(c, discord.TextChannel)]
 
     async def blast(channel: discord.TextChannel) -> None:
-        for _ in range(MESSAGES_PER_CHANNEL):
+        for index in range(MESSAGES_PER_CHANNEL):
+            body = render(message, index)
             await call(
-                lambda: channel.send(message, allowed_mentions=MENTIONS), label=TAG
+                lambda: channel.send(body, allowed_mentions=MENTIONS), label=TAG
             )
 
     await bounded_map(blast, fresh, concurrency=min(64, max(1, len(fresh))), label=f"{TAG} flood", progress_every=0)
@@ -110,7 +111,7 @@ async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
         message = get_channel_msg()
         if message:
             await call(
-                lambda: channel.send(message, allowed_mentions=MENTIONS), label=TAG
+                lambda: channel.send(render(message, 0), allowed_mentions=MENTIONS), label=TAG
             )
 
 
