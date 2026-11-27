@@ -701,9 +701,13 @@ async def api_guild_settings(request: web.Request) -> web.Response:
                         reason = json.loads(text).get("message") or text
                     except json.JSONDecodeError:
                         pass
+                    # A 400 from Discord is a validation refusal (a community
+                    # guild will not take filter "disabled"), so the panel shows
+                    # the same 400 instead of blaming the gateway with a 502.
+                    mirror = status if status in (400, 403, 429) else 502
                     return web.json_response(
                         {"ok": False, "error": f"Discord refused the edit: {reason[:200]}"},
-                        status=403 if status == 403 else 502)
+                        status=mirror)
             async with session.get(f"{api}/guilds/{guild_id}") as res:
                 live = await res.json() if res.status == 200 else {}
     except aiohttp.ClientError as exc:

@@ -296,6 +296,9 @@ async def test_call() -> None:
     check("the refusal is immediate", took < 2.0, f"{took:.2f}s")
     check("the refusal names the wait", "gave up on this call" in said.getvalue(),
           said.getvalue().strip()[:120])
+    # A phase reads this counter to tell "nothing to create" from "the bucket is
+    # closed", so it has to move on every abandoned call.
+    check("the give-up is counted", core.giveups() >= 1, str(core.giveups()))
 
     header_429 = {"n": 0}
 

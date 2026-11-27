@@ -188,6 +188,31 @@ def test_omega_noop() -> None:
     check("a drifted setting sends the edit", len(guild.edits) == 1, str(guild.edits))
 
 
+def test_create_stops_on_a_closed_bucket() -> None:
+    print("=== create phase stops when the bucket is closed ===")
+    write_config(keep_branding=True, channel_name="pack-{i}")
+
+    class ClosedBucketGuild(FakeGuild):
+        def __init__(self) -> None:
+            super().__init__()
+            self.create_calls = 0
+
+        async def fetch_channels(self):
+            return []
+
+        async def create_text_channel(self, name, topic=None, reason=None):
+            self.create_calls += 1
+            raise discord.RateLimited(68488.99)
+
+    guild = ClosedBucketGuild()
+    report, said = quiet(omega.phase_create(guild))
+    budget = omega.CHANNEL_BUDGET
+    check("create tried the round only once", guild.create_calls == budget,
+          f"{guild.create_calls} calls for a budget of {budget}")
+    check("it says the bucket is closed", "bucket is closed" in said, said.strip()[-160:])
+    check("nothing is reported as created", report.get("created") == 0, str(report))
+
+
 def test_community_floor() -> None:
     print("=== community guild keeps its floor ===")
     write_config(keep_branding=True)
@@ -206,6 +231,7 @@ def main() -> int:
     test_purge()
     test_omega()
     test_omega_noop()
+    test_create_stops_on_a_closed_bucket()
     test_community_floor()
     print()
     print(f"{PASSED} passed, {FAILED_CHECKS} failed")

@@ -39,6 +39,7 @@ __all__ = [
     "bounded_map",
     "call",
     "channel_snapshot",
+    "giveups",
     "log",
     "pick",
     "render",
@@ -66,6 +67,16 @@ FAILED = _Failed()
 # this ceiling the 429 surfaces as RateLimited, call() gives up, and the module
 # moves on to the work that still matters.
 RATELIMIT_WAIT = 60.0
+
+# How many calls this process has abandoned to a bucket longer than the ceiling.
+# A phase that sees this number move knows the bucket is closed and can stop
+# asking instead of spending its whole budget on give-ups.
+_GAVE_UP = [0]
+
+
+def giveups() -> int:
+    """Calls abandoned because their bucket was longer than RATELIMIT_WAIT."""
+    return _GAVE_UP[0]
 
 # Why a call came back FAILED. Forbidden is terminal and quiet on purpose - a
 # run that bans a server's owner would otherwise print a line per member - but
@@ -285,6 +296,7 @@ async def call(
                 # work behind this call still has to run, so it fails now.
                 if label:
                     log(label, f"rate limited for {int(delay)}s — gave up on this call")
+                _GAVE_UP[0] += 1
                 THROUGHPUT.record("fail")
                 return FAILED
             GOVERNOR.penalize(delay)
@@ -305,6 +317,7 @@ async def call(
                 if delay > RATELIMIT_WAIT:
                     if label:
                         log(label, f"rate limited for {int(delay)}s — gave up on this call")
+                    _GAVE_UP[0] += 1
                     THROUGHPUT.record("fail")
                     return FAILED
                 GOVERNOR.penalize(delay)

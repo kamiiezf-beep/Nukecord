@@ -29,6 +29,7 @@ from core import (
     call,
     channel_snapshot,
     client_proxy,
+    giveups,
     log,
     pick,
     render,
@@ -491,6 +492,7 @@ async def phase_create(guild: discord.Guild) -> dict:
             ]
         if not budget:
             break
+        before = giveups()
         ok, bad = await bounded_map(
             make,
             budget,
@@ -500,6 +502,12 @@ async def phase_create(guild: discord.Guild) -> dict:
         )
         created += ok
         failed += bad
+        if giveups() > before:
+            # A closed bucket answers every create in the round with a wait
+            # longer than the ceiling. Another round spends the same requests
+            # for the same give-ups, so the phase stops where it is.
+            log(TAG, "create: bucket is closed — stopping")
+            break
         if ok == 0:
             break
         await asyncio.sleep(0.5)
