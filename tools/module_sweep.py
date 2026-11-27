@@ -42,8 +42,10 @@ STEPS: dict[str, tuple[str, int, dict]] = {
     "dm": ("functions/dm.py", 30, {}),
     "silent": ("functions/silent.py", 40, {}),
     "purge": ("functions/purge.py", 60, {"LOCKDOWN_CYCLES": "1"}),
+    # The pipeline run: one guild, one shot, so the sweep does not sit in it.
+    "omega": ("functions/omega.py", 240, {"OMEGA_ONESHOT": "1"}),
 }
-ORDER = ["nuke", "super_nuke", "loop", "webhook", "chaos", "dm", "silent", "purge"]
+ORDER = ["nuke", "super_nuke", "loop", "webhook", "chaos", "dm", "silent", "purge", "omega"]
 
 
 def first_token() -> str:
@@ -139,6 +141,8 @@ def main() -> int:
     results = []
     for name in wanted:
         script, timeout, extra = STEPS[name]
+        # omega reads its targets from the environment, not argv.
+        extra = {**extra, "GUILD_IDS": args.guild} if name == "omega" else extra
         print(f"\n=== {name} ===")
         result = run_once(name, script, max(5, int(timeout * args.timeout_scale)), extra, config)
         after = state(args.guild, config)
