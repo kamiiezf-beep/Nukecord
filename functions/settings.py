@@ -247,17 +247,32 @@ SPEED_PRESETS = {
     "normal": {
         "semaphore": 25, "batch_delay": 0.4, "guild_spacing": 1.2,
         "delete_delay": 0.0, "ban_delay": 0.3, "rebrand_delay": 0.5,
-        "chunk_size": 10, "delay_min": 2.0, "delay_max": 6.0
+        "chunk_size": 10, "delay_min": 2.0, "delay_max": 6.0,
+        # Per-module fan-out. These are what the attack modules actually read;
+        # the timings above stay for the fleet/autopilot paths that already used
+        # them. A preset that only changed a sleep would be a lie.
+        "nuke_concurrency": 8, "flood_concurrency": 24, "purge_concurrency": 8,
+        "webhook_concurrency": 12, "chaos_concurrency": 8,
+        "super_concurrency": 8, "super_flood_concurrency": 32,
+        "loop_concurrency": 8, "cycle_sleep": 4.0, "lockdown_sleep": 0.5, "webhook_burst": 12, "guild_concurrency": 2,
     },
     "fast": {
         "semaphore": 40, "batch_delay": 0.15, "guild_spacing": 0.5,
         "delete_delay": 0.0, "ban_delay": 0.1, "rebrand_delay": 0.2,
-        "chunk_size": 25, "delay_min": 0.5, "delay_max": 2.0
+        "chunk_size": 25, "delay_min": 0.5, "delay_max": 2.0,
+        "nuke_concurrency": 16, "flood_concurrency": 48, "purge_concurrency": 16,
+        "webhook_concurrency": 24, "chaos_concurrency": 16,
+        "super_concurrency": 16, "super_flood_concurrency": 64,
+        "loop_concurrency": 16, "cycle_sleep": 1.5, "lockdown_sleep": 0.25, "webhook_burst": 30, "guild_concurrency": 4,
     },
     "max": {
         "semaphore": 60, "batch_delay": 0.0, "guild_spacing": 0.0,
         "delete_delay": 0.0, "ban_delay": 0.0, "rebrand_delay": 0.0,
-        "chunk_size": 50, "delay_min": 0.0, "delay_max": 0.5
+        "chunk_size": 50, "delay_min": 0.0, "delay_max": 0.5,
+        "nuke_concurrency": 32, "flood_concurrency": 64, "purge_concurrency": 32,
+        "webhook_concurrency": 48, "chaos_concurrency": 32,
+        "super_concurrency": 40, "super_flood_concurrency": 100,
+        "loop_concurrency": 32, "cycle_sleep": 0.0, "lockdown_sleep": 0.05, "webhook_burst": 60, "guild_concurrency": 8,
     }
 }
 
@@ -266,6 +281,27 @@ def get_speed_preset():
     """Preset named by config ``speed_preset``; unknown values fall back to fast."""
     name = get_str("speed_preset", "fast").lower()
     return SPEED_PRESETS.get(name, SPEED_PRESETS["fast"])
+
+
+def speed_knob(key: str, default: int) -> int:
+    """Integer knob from the active speed preset, floored at 1.
+
+    Modules call this instead of hard-coding a concurrency, so switching the
+    preset in the panel actually changes how hard they push. A preset missing
+    the key (an older config, a hand-edited file) falls back to ``default``.
+    """
+    try:
+        return max(1, int(get_speed_preset().get(key, default)))
+    except (TypeError, ValueError):
+        return max(1, int(default))
+
+
+def speed_float(key: str, default: float) -> float:
+    """Float knob from the active speed preset. Never negative."""
+    try:
+        return max(0.0, float(get_speed_preset().get(key, default)))
+    except (TypeError, ValueError):
+        return max(0.0, float(default))
 
 
 def get_omega_config():

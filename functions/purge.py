@@ -23,7 +23,7 @@ from core import (
     log,
     undeletable_channel_ids,
 )
-from settings import TOKEN, ban_member, get_server_name, keep_branding, load_guild_icon
+from settings import TOKEN, ban_member, get_server_name, keep_branding, load_guild_icon, speed_float, speed_knob
 
 TAG = "[PURGE]"
 SERVER_NAME = get_server_name()
@@ -78,7 +78,7 @@ async def wipe(guild: discord.Guild) -> int:
     deleted, _ = await bounded_map(
         lambda channel: call(lambda: channel.delete(reason="purge"), label=TAG),
         channels,
-        concurrency=16,
+        concurrency=speed_knob("purge_concurrency", 16),
         label=f"{TAG} wipe",
         progress_every=25,
     )
@@ -117,7 +117,7 @@ async def lockdown(guild: discord.Guild) -> None:
                 await bounded_map(
                     lambda channel: call(lambda: channel.delete(reason="lockdown"), label=TAG),
                     channels,
-                    concurrency=8,
+                    concurrency=speed_knob("purge_concurrency", 8),
                     label=f"{TAG} lockdown",
                     progress_every=0,
                 )
@@ -129,7 +129,7 @@ async def lockdown(guild: discord.Guild) -> None:
         if LOCKDOWN_CYCLES and done >= LOCKDOWN_CYCLES:
             log(TAG, f"{guild.id}: {done} lockdown tick(s), stopping")
             return
-        await asyncio.sleep(0.25)
+        await asyncio.sleep(speed_float("lockdown_sleep", 0.25))
 
 
 @bot.event

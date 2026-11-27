@@ -14,12 +14,19 @@ import asyncio
 import discord
 
 from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log, pick, render
-from settings import TOKEN, format_webhook_name, get_webhook_avatar, get_webhook_messages, get_webhook_name
+from settings import (
+    TOKEN,
+    format_webhook_name,
+    get_webhook_avatar,
+    get_webhook_messages,
+    get_webhook_name,
+    speed_knob,
+)
 
 TAG = "[WEBHOOK]"
 POOL = get_webhook_messages()
 AVATAR = get_webhook_avatar()
-BURST = 30
+BURST = speed_knob("webhook_burst", 30)
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 
 intents = discord.Intents.all()
@@ -91,7 +98,7 @@ async def flood_guild(guild: discord.Guild) -> int:
     await bounded_map(
         run,
         channels,
-        concurrency=32,
+        concurrency=speed_knob("webhook_concurrency", 32),
         label=f"{TAG} flood",
         progress_every=10,
     )

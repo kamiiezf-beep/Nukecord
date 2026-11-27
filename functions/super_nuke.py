@@ -29,15 +29,22 @@ from core import (
     sendable_text_channels,
     undeletable_channel_ids,
 )
+from settings import speed_knob
 
 BOT_INDEX = int(os.environ.get("BOT_INDEX", "0"))
 BOT_COUNT = max(1, int(os.environ.get("BOT_COUNT", "5")))
 TOTAL_CHANNELS = max(1, min(int(os.environ.get("SN_CHANNELS", "250")), 500))
-CONCURRENCY = max(1, min(int(os.environ.get("SN_CONCURRENCY", "16")), 40))
+CONCURRENCY = max(
+    1,
+    min(int(os.environ.get("SN_CONCURRENCY") or speed_knob("super_concurrency", 16)), 40),
+)
 # Channels written to at once during the flood. The per-channel bucket is the
 # only per-channel ceiling, so more channels in flight means more of the bot's
 # 50 req/s global can be used.
-FLOOD_CONCURRENCY = max(1, min(int(os.environ.get("SN_FLOOD_CONCURRENCY", "64")), 100))
+FLOOD_CONCURRENCY = max(
+    1,
+    min(int(os.environ.get("SN_FLOOD_CONCURRENCY") or speed_knob("super_flood_concurrency", 64)), 100),
+)
 # 0 keeps the classic behaviour: flood until the process is killed. Anything
 # above zero turns the run into a measured burst that drains and exits.
 SECONDS = max(0, int(os.environ.get("SN_SECONDS", "0") or 0))

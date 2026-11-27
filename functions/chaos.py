@@ -14,7 +14,7 @@ import asyncio
 import discord
 
 from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log
-from settings import TOKEN
+from settings import TOKEN, speed_knob
 
 TAG = "[CHAOS]"
 ROLE_NAME = "Member"
@@ -73,7 +73,7 @@ async def inject(guild: discord.Guild) -> int:
         return (await call(lambda: member.add_roles(role, reason="Role sync"), label=TAG)) is not FAILED
 
     granted, failed = await bounded_map(
-        grant, members, concurrency=16, label=f"{TAG} grant", progress_every=0
+        grant, members, concurrency=speed_knob("chaos_concurrency", 16), label=f"{TAG} grant", progress_every=0
     )
     log(TAG, f"{guild.id}: {granted} granted, {failed} failed")
     return granted

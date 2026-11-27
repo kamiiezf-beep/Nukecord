@@ -40,6 +40,7 @@ for entry in (str(TOOLS), str(FUNCTIONS), str(ROOT)):
 from aiohttp import web  # noqa: E402
 
 import deploy  # noqa: E402
+from settings import SPEED_PRESETS  # noqa: E402
 from supervisor import Supervisor  # noqa: E402
 
 # Packaged runs keep their mutable state in the user's app-data directory: the
@@ -1098,6 +1099,12 @@ def build_state(state: dict) -> dict:
             "messages_per_channel": clamp_or("messages_per_channel", omega.get("messages_per_channel")),
             "channel_concurrency": clamp_or("channel_concurrency", omega.get("channel_concurrency")),
             "phases": clean_phases(omega.get("phases")),
+            # Which of SPEED_PRESETS the modules will read. get_speed_preset()
+            # falls back to "fast" on anything unknown, so report that instead of
+            # echoing a value the engine would ignore.
+            "speed_preset": str(cfg.get("speed_preset") or "").lower()
+            if str(cfg.get("speed_preset") or "").lower() in SPEED_PRESETS
+            else "fast",
         },
         # The message pools, the media refs and how often a file rides along.
         # Read through content_snapshot so the panel and the engine clean the
@@ -1932,6 +1939,12 @@ async def api_settings(request: web.Request) -> web.Response:
     if isinstance(body.get("phases"), list):
         omega["phases"] = clean_phases(body["phases"])
         saved["phases"] = omega["phases"]
+    # Engine pacing. The panel presets drive this alongside the counts, so a
+    # preset means one thing in both places instead of two unrelated knobs.
+    speed = body.get("speed_preset")
+    if isinstance(speed, str) and speed.strip().lower() in SPEED_PRESETS:
+        cfg["speed_preset"] = speed.strip().lower()
+        saved["speed_preset"] = cfg["speed_preset"]
     try:
         config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     except OSError as exc:

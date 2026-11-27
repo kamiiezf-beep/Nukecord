@@ -22,6 +22,8 @@ from settings import (
     get_server_name,
     keep_branding,
     load_guild_icon,
+    speed_float,
+    speed_knob,
 )
 
 TAG = "[LOOP]"
@@ -65,7 +67,7 @@ async def one_cycle(guild: discord.Guild) -> None:
     await bounded_map(
         lambda channel: call(lambda: channel.delete(reason="loop"), label=TAG),
         channels,
-        concurrency=16,
+        concurrency=speed_knob("loop_concurrency", 16),
         label=f"{TAG} wipe",
         progress_every=0,
     )
@@ -77,7 +79,7 @@ async def one_cycle(guild: discord.Guild) -> None:
     created, _ = await bounded_map(
         make,
         range(CHANNELS_PER_CYCLE),
-        concurrency=16,
+        concurrency=speed_knob("loop_concurrency", 16),
         label=f"{TAG} create",
         progress_every=0,
     )
@@ -117,7 +119,7 @@ async def one_cycle(guild: discord.Guild) -> None:
                 if wants_file:
                     files += 1
 
-    await bounded_map(blast, fresh, concurrency=min(64, max(1, len(fresh))), label=f"{TAG} flood", progress_every=0)
+    await bounded_map(blast, fresh, concurrency=min(speed_knob("flood_concurrency", 64), max(1, len(fresh))), label=f"{TAG} flood", progress_every=0)
     # Count the sends, not created x 10: a channel the server will not let us
     # delete stays in the flood, and the old line reported a number nobody saw.
     log(TAG, f"cycle done — {created} channels, {sends} messages"
@@ -138,7 +140,7 @@ async def nuke_loop(guild: discord.Guild) -> None:
         if CYCLES and done >= CYCLES:
             log(TAG, f"{guild.id}: {done} cycle(s) done, stopping")
             return
-        await asyncio.sleep(CYCLE_SLEEP)
+        await asyncio.sleep(speed_float("cycle_sleep", CYCLE_SLEEP))
 
 
 @bot.event

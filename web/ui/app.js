@@ -78,10 +78,10 @@ function setConn(kind, text) {
 
 /* -------------------------------------------------------------- presets */
 const PRESETS = {
-  safe:    { channels: 60,  messages: 3,  note: "gentle. survives a cold bucket, no penalties." },
-  fast:    { channels: 120, messages: 6,  note: "the working default. ~40 msg/s per bot." },
-  extreme: { channels: 250, messages: 10, note: "full budget. expect some 429s, governor absorbs them." },
-  push:    { channels: 400, messages: 20, note: "past the sane line. fastest, throttled hardest." },
+  safe:    { channels: 60,  messages: 3,  speed: "normal", note: "gentle. survives a cold bucket, no penalties." },
+  fast:    { channels: 120, messages: 6,  speed: "fast",   note: "the working default. ~40 msg/s per bot." },
+  extreme: { channels: 250, messages: 10, speed: "max",    note: "full budget. expect some 429s, governor absorbs them." },
+  push:    { channels: 400, messages: 20, speed: "max",    note: "past the sane line. fastest, throttled hardest." },
 };
 
 /* The API pins every budget into the range the engine actually runs and echoes
@@ -366,10 +366,20 @@ function renderBots() {
     }).join("");
   }
 
+  // A preset is "picked" when the panel remembers it, or when the stored
+  // numbers still match it — a fresh window with an empty localStorage should
+  // still show the truth about what the engine is running.
+  const presetPicked = (key, preset) =>
+    S.panel.preset === key ||
+    (S.omega.speed_preset === preset.speed &&
+      Number(S.omega.channels) === preset.channels &&
+      Number(S.omega.messages_per_channel) === preset.messages);
+
   $("presets").innerHTML = Object.entries(PRESETS).map(([key, preset]) => `
-    <button class="preset ${S.panel.preset === key ? "picked" : ""}" data-preset="${key}">
+    <button class="preset ${presetPicked(key, preset) ? "picked" : ""}" data-preset="${key}">
       <div class="p-name">${key === "push" ? "Push it" : key[0].toUpperCase() + key.slice(1)}</div>
       <div class="p-note">${preset.note}</div>
+      <div class="p-speed">engine: ${preset.speed}</div>
     </button>`).join("");
   $("presets").querySelectorAll(".preset").forEach((el) =>
     el.addEventListener("click", () => {
@@ -379,13 +389,18 @@ function renderBots() {
       S.omega.channels = preset.channels;
       S.omega.messages_per_channel = preset.messages;
       persist({ preset: key });
+      // The preset owns both halves of the pacing: the budget it hands omega and
+      // the engine timings the modules read. Sending only the counts left the
+      // panel showing "safe" while the engine still ran at whatever speed the
+      // config last held.
       saveOmega({
         channels: preset.channels,
         messages_per_channel: preset.messages,
+        speed_preset: preset.speed,
       }).catch((err) => toast(err.message, true));
       renderBots();
       renderSettings();
-      toast(`${key} preset — ${preset.channels} channels, ${preset.messages} msg each`);
+      toast(`${key} preset — ${preset.channels} channels, ${preset.messages} msg each, engine ${preset.speed}`);
     }));
 }
 

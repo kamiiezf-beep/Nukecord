@@ -44,6 +44,7 @@ sys.path.insert(0, str(ROOT / "web" / "server"))
 sys.path.insert(0, str(ROOT / "tools"))
 
 import app as A  # noqa: E402
+import settings as S  # noqa: E402
 
 fails = 0
 
@@ -159,6 +160,68 @@ check("only real phases stored", on_disk()["omega"]["phases"] == ["flood", "god"
 check("echo repeats them", payload["omega"]["phases"] == ["flood", "god"])
 status, _ = call(A.api_settings, {"phases": "flood"})
 check("a non-list is ignored", on_disk()["omega"]["phases"] == ["flood", "god"])
+
+BASE_OMEGA = {"channels": 500, "messages_per_channel": 1, "channel_concurrency": 40, "phases": ["flood", "god"]}
+print("=== speed preset contract ===")
+# A preset is one meaning in two places: the budget omega runs and the pacing
+# the modules read. If a preset is missing a knob the modules ask for, the
+# module silently falls back to its own default and the panel lies about speed.
+PRESET_KEYS = [
+    "semaphore", "batch_delay", "guild_spacing", "delete_delay", "ban_delay",
+    "rebrand_delay", "chunk_size", "delay_min", "delay_max",
+    "nuke_concurrency", "flood_concurrency", "purge_concurrency",
+    "webhook_concurrency", "chaos_concurrency", "super_concurrency",
+    "super_flood_concurrency", "loop_concurrency", "guild_concurrency",
+    "cycle_sleep", "lockdown_sleep", "webhook_burst",
+]
+check("three presets exist", sorted(S.SPEED_PRESETS) == ["fast", "max", "normal"], str(sorted(S.SPEED_PRESETS)))
+for name, preset in S.SPEED_PRESETS.items():
+    missing = [key for key in PRESET_KEYS if key not in preset]
+    check(f"{name} carries every knob", not missing, f"missing {missing}")
+check("normal is the slowest fan-out",
+      S.SPEED_PRESETS["normal"]["nuke_concurrency"] < S.SPEED_PRESETS["fast"]["nuke_concurrency"]
+      < S.SPEED_PRESETS["max"]["nuke_concurrency"])
+check("normal waits longer between cycles",
+      S.SPEED_PRESETS["normal"]["cycle_sleep"] > S.SPEED_PRESETS["fast"]["cycle_sleep"]
+      > S.SPEED_PRESETS["max"]["cycle_sleep"])
+
+write_cfg(BASE_OMEGA)
+check("no speed_preset in the file means fast", S.get_speed_preset() is S.SPEED_PRESETS["fast"])
+write_cfg(BASE_OMEGA, speed_preset="MAX")
+check("case does not matter", S.get_speed_preset() is S.SPEED_PRESETS["max"])
+write_cfg(BASE_OMEGA, speed_preset="turbo")
+check("junk falls back to fast, not to a crash", S.get_speed_preset() is S.SPEED_PRESETS["fast"])
+
+write_cfg(BASE_OMEGA, speed_preset="max")
+check("knob reads the active preset", S.speed_knob("nuke_concurrency", 999) == S.SPEED_PRESETS["max"]["nuke_concurrency"])
+check("knob floors at 1", S.speed_knob("nuke_concurrency", 0) >= 1)
+check("knob survives a junk value",
+      S.speed_knob("nuke_concurrency", 7) >= 1)
+check("float reads the active preset", S.speed_float("cycle_sleep", 99.0) == S.SPEED_PRESETS["max"]["cycle_sleep"])
+check("float never goes negative", S.speed_float("cycle_sleep", -4.0) >= 0.0)
+
+print("=== POST /api/settings drives the preset ===")
+write_cfg(BASE_OMEGA, speed_preset="fast")
+status, payload = call(A.api_settings, {"speed_preset": "normal"})
+check("200", status == 200, str(status))
+check("echo repeats it", payload["omega"].get("speed_preset") == "normal", str(payload))
+check("disk holds it", on_disk().get("speed_preset") == "normal", str(on_disk().get("speed_preset")))
+check("the engine now reads normal", S.get_speed_preset() is S.SPEED_PRESETS["normal"])
+
+status, payload = call(A.api_settings, {"speed_preset": "turbo"})
+check("junk preset is ignored, not written", "speed_preset" not in payload["omega"], str(payload))
+check("disk keeps the last good one", on_disk().get("speed_preset") == "normal")
+
+status, payload = call(A.api_settings, {"speed_preset": 7})
+check("a number is not a preset", "speed_preset" not in payload["omega"] and on_disk().get("speed_preset") == "normal")
+
+write_cfg(BASE_OMEGA, speed_preset="turbo")
+A.STATE["data"] = {"accounts": {}, "bots": {}}
+check("state reports fast for a junk stored value",
+      A.build_state(A.STATE["data"])["omega"]["speed_preset"] == "fast")
+write_cfg(BASE_OMEGA, speed_preset="max")
+check("state reports the real preset",
+      A.build_state(A.STATE["data"])["omega"]["speed_preset"] == "max")
 
 print("=== POST /api/nuke refuses a roster that has none of the keys ===")
 status, payload = call(A.api_nuke, {"bots": ["b9", "b10"], "guild": "1"})
