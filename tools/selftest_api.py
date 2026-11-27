@@ -792,6 +792,43 @@ check("the pull refusal names the missing token",
       "no bot token" in (payload.get("error") or ""), str(payload.get("error")))
 write_cfg({"channels": 10})
 
+print("=== settings: the guild switches and their limits ===")
+ok, problem = A.clean_guild_settings({"verification_level": 2, "afk_timeout": 300})
+check("a valid settings block passes", problem == "", problem)
+check("only the fields sent come back", set(ok) == {"verification_level", "afk_timeout"}, str(ok))
+_, problem = A.clean_guild_settings({"verification_level": 9})
+check("an out-of-range level is refused", "verification_level must be 0-4" in problem, problem)
+_, problem = A.clean_guild_settings({"afk_timeout": 120})
+check("an off-list afk is refused", "afk_timeout must be one of" in problem, problem)
+_, problem = A.clean_guild_settings({"preferred_locale": "english please"})
+check("a bad locale is refused", "preferred_locale must look like" in problem, problem)
+_, problem = A.clean_guild_settings("flat")
+check("a non-object settings block is refused", "must be an object" in problem, problem)
+ok, problem = A.clean_guild_settings({"preferred_locale": "en-GB", "default_notifications": "1"})
+check("a numeric string is accepted", ok.get("default_notifications") == 1, str(ok))
+
+# The handler refuses before the network: no bot, no guild, no settings, a bad
+# value. Each one has to name the reason.
+write_cfg({"channels": 10}, panel={"selected": []})
+CFG.write_text(json.dumps({"omega": {"channels": 10}}), encoding="utf-8")
+status, payload = call(A.api_guild_settings, {}, method="GET")
+check("settings with no bot token is a 400", status == 400, f"{status} {payload}")
+check("the settings refusal names the token",
+      "no bot token" in (payload.get("error") or ""), str(payload.get("error")))
+CFG.write_text(json.dumps({"omega": {"channels": 10}, "bots": [{"token": "x", "label": "b1"}]}),
+               encoding="utf-8")
+status, payload = call(A.api_guild_settings, {}, method="GET")
+check("settings with no server picked is a 400", status == 400, f"{status} {payload}")
+check("the settings refusal says to pick a server",
+      "pick a server" in (payload.get("error") or ""), str(payload.get("error")))
+status, payload = call(A.api_guild_settings, {"guild": "42", "settings": {}})
+check("an empty settings block is a 400", status == 400, f"{status} {payload}")
+check("an empty settings block names itself",
+      "nothing to change" in (payload.get("error") or ""), str(payload.get("error")))
+status, payload = call(A.api_guild_settings, {"guild": "42", "settings": {"verification_level": 9}})
+check("a bad level is a 400 from the handler", status == 400, f"{status} {payload}")
+write_cfg({"channels": 10})
+
 print("=== preview: the placeholders a real run would expand ===")
 line = A.preview_render("nuked {i} / {n} / {rand} / {date} {time} {unix}")
 check("no placeholder survives a preview", "{" not in line, line)

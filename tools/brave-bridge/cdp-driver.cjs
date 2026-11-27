@@ -421,12 +421,13 @@ async function open(url, { reuse = true } = {}) {
     // if the tab shows up under a different id, follow it.
     const deadline = Date.now() + 15000;
     let targetId = target.id;
+    let lastError = null;
     while (!attached && Date.now() < deadline) {
       try {
         attached = await attach({ id: targetId });
         break;
-      } catch {
-        // not attachable yet
+      } catch (error) {
+        lastError = error;
       }
       const seen = (await listTargets().catch(() => [])).find(
         (page) => page.id === target.id || originOf(page.url) === base,
@@ -434,7 +435,10 @@ async function open(url, { reuse = true } = {}) {
       if (seen && seen.id !== targetId) targetId = seen.id;
       await new Promise((resolve) => setTimeout(resolve, 150));
     }
-    if (!attached) throw new Error("the new tab never showed up in /json/list");
+    if (!attached) {
+      const why = lastError ? `: ${lastError.message}` : "";
+      throw new Error(`the new tab never showed up in /json/list${why}`);
+    }
     await navigate(url);
     const title = await evaluate("document.title");
     return { id: targetId, title, url, reused: Boolean(existing) };

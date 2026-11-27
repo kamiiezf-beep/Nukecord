@@ -803,6 +803,77 @@ async function pullBrand() {
 $("btn-brand-pull").addEventListener("click", pullBrand);
 $("btn-brand-apply").addEventListener("click", applyBrand);
 
+/* --------------------------------------------------------- guild settings */
+// The five switches a guild always has. Read fills the controls from Discord,
+// apply sends what the controls show and reports the read-back, not the 200.
+function adoptGuildSettings(settings) {
+  const s = settings || {};
+  if (s.verification_level != null) $("guild-verification").value = String(s.verification_level);
+  if (s.explicit_content_filter != null) $("guild-filter").value = String(s.explicit_content_filter);
+  if (s.default_notifications != null) $("guild-notifications").value = String(s.default_notifications);
+  if (s.afk_timeout != null) $("guild-afk").value = String(s.afk_timeout);
+  if (s.preferred_locale) $("guild-locale").value = s.preferred_locale;
+}
+
+function pickedGuildSettings() {
+  return {
+    verification_level: Number($("guild-verification").value),
+    explicit_content_filter: Number($("guild-filter").value),
+    default_notifications: Number($("guild-notifications").value),
+    afk_timeout: Number($("guild-afk").value),
+    preferred_locale: $("guild-locale").value.trim(),
+  };
+}
+
+async function readGuildSettings() {
+  const button = $("btn-guild-read");
+  const status = $("guild-status");
+  const label = button.textContent;
+  if (!S.picked) { toast("pick a server first", true); return; }
+  button.disabled = true;
+  button.textContent = "reading.";
+  try {
+    const res = await api(`/api/settings/guild?guild=${encodeURIComponent(S.picked)}`);
+    adoptGuildSettings(res.settings);
+    status.textContent = `read from ${res.guild?.name || S.picked}`;
+    toast("settings read");
+  } catch (err) {
+    status.textContent = err.message;
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+async function applyGuildSettings() {
+  const button = $("btn-guild-save");
+  const status = $("guild-status");
+  const label = button.textContent;
+  if (!S.picked) { toast("pick a server first", true); return; }
+  button.disabled = true;
+  button.textContent = "applying.";
+  status.textContent = "pushing at Discord.";
+  try {
+    const res = await api("/api/settings/guild", {
+      guild: S.picked,
+      settings: pickedGuildSettings(),
+    });
+    adoptGuildSettings(res.settings);
+    status.textContent = res.line;
+    toast(res.line);
+  } catch (err) {
+    status.textContent = err.message;
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+$("btn-guild-read").addEventListener("click", readGuildSettings);
+$("btn-guild-save").addEventListener("click", applyGuildSettings);
+
 $("content-attach-every").addEventListener("input", renderAttachHint);
 $("content-attach-every").addEventListener("change", () => {
   const value = Number($("content-attach-every").value || 0);

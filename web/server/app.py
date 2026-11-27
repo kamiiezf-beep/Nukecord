@@ -588,6 +588,145 @@ async def api_brand(request: web.Request) -> web.Response:
     })
 
 
+GUILD_SWITCH_LIMITS = {
+    "verification_level": (0, 4),
+    "explicit_content_filter": (0, 2),
+    "default_notifications": (0, 1),
+}
+GUILD_AFK_CHOICES = (60, 300, 900, 1800, 3600)
+GUILD_LOCALE = re.compile(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
+
+
+def clean_guild_settings(body: dict) -> tuple[dict, str]:
+    """Validate the handful of guild switches a panel may edit.
+
+    Discord's own limits, enforced here so a bad value is a 400 with a reason
+    instead of a PATCH that comes back 400 without naming the field.
+    """
+    if not isinstance(body, dict):
+        return {}, "settings must be an object"
+    out: dict[str, object] = {}
+    for key, (low, high) in GUILD_SWITCH_LIMITS.items():
+        if key not in body:
+            continue
+        try:
+            value = int(body[key])
+        except (TypeError, ValueError):
+            return {}, f"{key} must be a number"
+        if not low <= value <= high:
+            return {}, f"{key} must be {low}-{high}"
+        out[key] = value
+    if "afk_timeout" in body:
+        try:
+            afk = int(body["afk_timeout"])
+        except (TypeError, ValueError):
+            return {}, "afk_timeout must be a number"
+        if afk not in GUILD_AFK_CHOICES:
+            return {}, "afk_timeout must be one of " + ", ".join(map(str, GUILD_AFK_CHOICES))
+        out["afk_timeout"] = afk
+    if "preferred_locale" in body:
+        locale = str(body["preferred_locale"] or "").strip()[:20]
+        if not GUILD_LOCALE.match(locale):
+            return {}, "preferred_locale must look like en-US"
+        out["preferred_locale"] = locale
+    return out, ""
+
+
+async def api_guild_settings(request: web.Request) -> web.Response:
+    """Read or set the switches every guild has: verification, filter, afk, locale.
+
+    Same rule as the brand apply — the answer is the guild read back after the
+    PATCH, not the status code. The live pass found Discord answering 200 for
+    edits it quietly ignored, and a panel that shows the value it asked for
+    instead of the value the guild holds is a panel that lies.
+    """
+    cfg = read_cfg()
+    bot = _first_bot(cfg)
+    if bot is None:
+        return web.json_response({"ok": False, "error": "no bot token in the config"}, status=400)
+
+    body: dict = {}
+    if request.method == "POST" and request.can_read_body:
+        body = await request.json() or {}
+    guild_id = brand_guild_id(body if isinstance(body, dict) else {}, cfg)
+    if request.method == "GET":
+        guild_id = str(request.query.get("guild") or "").strip() or guild_id
+    if not guild_id:
+        return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
+
+    wanted: dict[str, object] = {}
+    if request.method == "POST":
+        wanted, problem = clean_guild_settings(body.get("settings"))
+        if problem:
+            return web.json_response({"ok": False, "error": problem}, status=400)
+        if not wanted:
+            return web.json_response({"ok": False, "error": "nothing to change"}, status=400)
+
+    import aiohttp  # imported here so the module stays light for the offline suites
+
+    api = "https://discord.com/api/v10"
+    headers = {"Authorization": f"Bot {str(bot.get('token')).strip()}"}
+    timeout = aiohttp.ClientTimeout(total=30)
+    try:
+        async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
+            if wanted:
+                async with session.patch(f"{api}/guilds/{guild_id}", json=wanted) as res:
+                    status = res.status
+                    text = await res.text()
+                if status == 429:
+                    try:
+                        wait = float(json.loads(text).get("retry_after") or 0)
+                    except (ValueError, json.JSONDecodeError):
+                        wait = 0.0
+                    return web.json_response(
+                        {"ok": False, "retry_after": wait,
+                         "error": f"rate limited — try again in {wait:.0f}s"}, status=429)
+                if status >= 400:
+                    reason = text
+                    try:
+                        reason = json.loads(text).get("message") or text
+                    except json.JSONDecodeError:
+                        pass
+                    return web.json_response(
+                        {"ok": False, "error": f"Discord refused the edit: {reason[:200]}"},
+                        status=403 if status == 403 else 502)
+            async with session.get(f"{api}/guilds/{guild_id}") as res:
+                live = await res.json() if res.status == 200 else {}
+    except aiohttp.ClientError as exc:
+        return web.json_response({"ok": False, "error": f"could not reach Discord: {exc}"}, status=502)
+
+    keys = list(GUILD_SWITCH_LIMITS) + ["afk_timeout", "preferred_locale"]
+    settings = {key: live.get(key) for key in keys}
+    # A key Discord does not send back is not a refusal - it is an answer we
+    # cannot hear. Saying "dropped" there would be a guess dressed as a verdict.
+    fields = {}
+    for key, value in wanted.items():
+        if key not in live:
+            fields[key] = "not reported"
+        else:
+            fields[key] = "landed" if settings.get(key) == value else "dropped"
+    landed = [key for key, verdict in fields.items() if verdict == "landed"]
+    dropped = [key for key, verdict in fields.items() if verdict == "dropped"]
+    silent = [key for key, verdict in fields.items() if verdict == "not reported"]
+    parts = []
+    if landed:
+        parts.append(" + ".join(landed) + " landed")
+    if dropped:
+        parts.append(" + ".join(dropped) + " dropped")
+    if silent:
+        parts.append(" + ".join(silent) + " not in the read-back")
+    line = " · ".join(parts) or "read only"
+    if wanted:
+        log(f"[settings] {guild_id}: {line}")
+    return web.json_response({
+        "ok": True,
+        "line": line,
+        "fields": fields,
+        "guild": {"id": guild_id, "name": live.get("name") or ""},
+        "settings": settings,
+    })
+
+
 async def api_media(request: web.Request) -> web.Response:
     if request.method == "GET":
         refs = clean_media_refs(read_cfg().get("media")) or []
@@ -2325,6 +2464,8 @@ def build_app() -> web.Application:
             web.post("/api/content", api_content),
             web.post("/api/brand", api_brand),
             web.get("/api/brand", api_brand_pull),
+            web.get("/api/settings/guild", api_guild_settings),
+            web.post("/api/settings/guild", api_guild_settings),
             web.post("/api/nuke", api_nuke),
             web.post("/api/autopilot", api_autopilot),
             web.post("/api/supervisor", api_supervisor),

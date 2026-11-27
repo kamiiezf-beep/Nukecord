@@ -369,6 +369,55 @@
 
         <div class="section">
           <div class="section-head">
+            <div class="section-title">Server settings</div>
+            <div class="section-hint">every server has these — applied, then read back</div>
+          </div>
+          <div class="grid-form">
+            <label class="lbl">verification
+              <select class="field" id="guild-verification">
+                <option value="0">none</option>
+                <option value="1">low</option>
+                <option value="2">medium</option>
+                <option value="3">high</option>
+                <option value="4">highest</option>
+              </select>
+            </label>
+            <label class="lbl">content filter
+              <select class="field" id="guild-filter">
+                <option value="0">don't scan</option>
+                <option value="1">scan members without a role</option>
+                <option value="2">scan everyone</option>
+              </select>
+            </label>
+            <label class="lbl">default notifications
+              <select class="field" id="guild-notifications">
+                <option value="0">all messages</option>
+                <option value="1">mentions only</option>
+              </select>
+            </label>
+            <label class="lbl">afk timeout
+              <select class="field" id="guild-afk">
+                <option value="60">1 min</option>
+                <option value="300">5 min</option>
+                <option value="900">15 min</option>
+                <option value="1800">30 min</option>
+                <option value="3600">1 hour</option>
+              </select>
+            </label>
+            <label class="lbl">locale <input class="field" id="guild-locale" placeholder="en-US" maxlength="20"
+                                            autocomplete="off" spellcheck="false"></label>
+          </div>
+          <div style="margin-top:14px;display:flex;gap:10px;align-items:center">
+            <button class="btn ghost" id="btn-guild-read"
+                    title="Read the picked server's switches">Read from Discord</button>
+            <button class="btn mint" id="btn-guild-save"
+                    title="Push these switches at the picked server">Apply settings</button>
+            <div class="brand-hint" id="guild-status">read or apply</div>
+          </div>
+        </div>
+
+        <div class="section">
+          <div class="section-head">
             <div class="section-title">Remembered state</div>
             <div class="section-hint">reopening lands you where you left off</div>
           </div>

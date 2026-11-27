@@ -575,6 +575,43 @@ async function main() {
   check("the content command lands on the content view",
     (await d.evaluate('document.getElementById("view-content").classList.contains("enter")')) === true);
 
+  console.log("\n=== server settings ===");
+  await d.type({ selector: "#cmd" }, "settings", { submit: true });
+  await showView("settings");
+  await d.click({ selector: "#btn-guild-read" });
+  await sleep(700);
+  const readStatus = await textOf("#guild-status");
+  check("read names the server it read", /Mock Guild/.test(readStatus), readStatus);
+  check("read fills verification", (await value("#guild-verification")) === "2",
+    await value("#guild-verification"));
+  check("read fills the filter", (await value("#guild-filter")) === "2", await value("#guild-filter"));
+  check("read fills notifications", (await value("#guild-notifications")) === "1",
+    await value("#guild-notifications"));
+  check("read fills the afk timer", (await value("#guild-afk")) === "300", await value("#guild-afk"));
+  check("read fills the locale", (await value("#guild-locale")) === "en-US", await value("#guild-locale"));
+
+  await d.evaluate(`(() => {
+    const el = document.getElementById("guild-verification");
+    el.value = "3";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await d.click({ selector: "#btn-guild-save" });
+  await sleep(800);
+  const settingsCalls = await recordedFor("/api/settings/guild");
+  check("apply sends one settings call", settingsCalls.length === 1, String(settingsCalls.length));
+  check("apply names the picked server",
+    settingsCalls[0]?.body?.guild === pickedGuild, String(settingsCalls[0]?.body?.guild));
+  check("apply sends the level the control shows",
+    settingsCalls[0]?.body?.settings?.verification_level === 3,
+    JSON.stringify(settingsCalls[0]?.body?.settings));
+  const settingsStatus = await textOf("#guild-status");
+  check("apply reports what landed", /landed/.test(settingsStatus), settingsStatus);
+  check("apply adopts the values the server answered with",
+    (await value("#guild-afk")) === "900" && (await value("#guild-locale")) === "en-GB",
+    `${await value("#guild-afk")} / ${await value("#guild-locale")}`);
+  check("the apply button came back", (await textOf("#btn-guild-save")) === "Apply settings",
+    await textOf("#btn-guild-save"));
+
   console.log("\n=== console ===");
   const logs = await d.consoleLogs({ clear: false });
   const errors = logs.entries.filter((entry) => entry.level === "error" || entry.level === "exception");

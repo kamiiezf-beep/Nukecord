@@ -338,6 +338,38 @@ async function route(req, res) {
     });
   }
 
+  if (routePath === "/api/settings/guild") {
+    if (req.method === "GET") {
+      return sendJson(res, 200, {
+        ok: true,
+        line: "read only",
+        fields: {},
+        guild: { id: url.searchParams.get("guild") || "", name: "Mock Guild" },
+        settings: { verification_level: 2, explicit_content_filter: 2,
+          default_notifications: 1, afk_timeout: 300, preferred_locale: "en-US" },
+      });
+    }
+    const body = await readBody(req);
+    record(routePath, body);
+    if (!body || !body.guild) {
+      return sendJson(res, 400, { ok: false, error: "pick a server first" });
+    }
+    const wanted = body.settings || {};
+    if (!Object.keys(wanted).length) {
+      return sendJson(res, 400, { ok: false, error: "nothing to change" });
+    }
+    const sent = {};
+    for (const key of Object.keys(wanted)) sent[key] = "landed";
+    return sendJson(res, 200, {
+      ok: true,
+      line: `${Object.keys(sent).join(" + ")} landed`,
+      fields: sent,
+      guild: { id: body.guild, name: "Mock Guild" },
+      settings: { verification_level: 3, explicit_content_filter: 2,
+        default_notifications: 0, afk_timeout: 900, preferred_locale: "en-GB" },
+    });
+  }
+
   if (routePath === "/api/content" && req.method === "POST") {
     const body = await readBody(req);
     record(routePath, body);
