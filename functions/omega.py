@@ -36,7 +36,14 @@ from core import (
     undeletable_channel_ids,
 )
 import media
-from settings import TOKEN, ban_member, load_config, load_guild_asset, load_guild_icon
+from settings import (
+    TOKEN,
+    ban_member,
+    keep_branding,
+    load_config,
+    load_guild_asset,
+    load_guild_icon,
+)
 
 TAG = "[OMEGA]"
 REASON = "omega"
@@ -183,29 +190,36 @@ async def phase_rebrand(guild: discord.Guild) -> dict:
     if not _singleton():
         return {"rebranded": "skipped"}
     started = time.perf_counter()
-    icon = load_guild_icon("nuke_bot.png")
-    banner = load_guild_asset("server_banner_path")
-    splash = load_guild_asset("server_splash_path")
+    # A run that renames the guild is a guild PATCH, and the operator who set
+    # the branding from the panel does not want it rewritten under them. The
+    # settings below still go out: those are the "lock the server down" half.
+    held = keep_branding()
+    if held:
+        log(TAG, "branding kept — keep_branding is on")
+    icon = None if held else load_guild_icon("nuke_bot.png")
+    banner = None if held else load_guild_asset("server_banner_path")
+    splash = None if held else load_guild_asset("server_splash_path")
     # A COMMUNITY guild refuses verification below "medium" and a content
     # filter below "all members" (400 GUILD_VERIFICATION_LEVEL_INSUFFICIENT),
     # which fails the whole edit and drops the description with it. Pick the
     # floor the guild's own features demand.
     community = "COMMUNITY" in (guild.features or [])
     kwargs: dict = {
-        "name": SERVER_NAME,
         "verification_level": (discord.VerificationLevel.medium if community
                                else discord.VerificationLevel.none),
         "explicit_content_filter": (discord.ContentFilter.all_members if community
                                     else discord.ContentFilter.disabled),
         "default_notifications": discord.NotificationLevel.all_messages,
     }
+    if not held:
+        kwargs["name"] = SERVER_NAME
     if icon:
         kwargs["icon"] = icon
     # Discord accepts a description on a guild watchers can see even without
     # COMMUNITY: it is a plain guild field and the PATCH keeps it. Send it when
     # configured and let the read-back say whether it held, instead of deciding
     # for the guild before asking.
-    if SERVER_DESCRIPTION:
+    if SERVER_DESCRIPTION and not held:
         kwargs["description"] = SERVER_DESCRIPTION
     # Banner and splash are premium-tier gates. Send them when configured; a
     # guild below the tier has the field dropped by the API, which the read-back
@@ -215,8 +229,20 @@ async def phase_rebrand(guild: discord.Guild) -> dict:
     if splash:
         kwargs["splash"] = splash
     result = await call(lambda: guild.edit(**kwargs), label=TAG)
-    if result is FAILED:
+    if result is FAILED and not held:
         result = await call(lambda: guild.edit(name=SERVER_NAME), label=TAG)
+    if held:
+        return {
+            "rebranded": "kept",
+            "icon": "kept",
+            "description": "kept",
+            "banner": "kept",
+            "splash": "kept",
+            "fields": ("branding kept, settings sent" if result is not FAILED
+                       else "branding kept, settings failed"),
+            "gated": [],
+            "ms": round((time.perf_counter() - started) * 1000),
+        }
     landed = getattr(result, "description", "") or ""
     held_banner = getattr(result, "banner", None)
     held_splash = getattr(result, "splash", None)
