@@ -216,6 +216,15 @@ async def run(args) -> int:
         for field, payload in payloads:
             before = await client.get(args.guild)
             status, body = await client.patch(args.guild, payload)
+            if status == 429:
+                # Guild PATCH is bucketed per-field: the icon is the tight one.
+                # Wait out a short bucket instead of calling a two-minute gate a
+                # refusal.
+                wait = float(body.get("retry_after") or 0)
+                if 0 < wait <= 45:
+                    print(f"  {field}: rate limited, waiting {wait:.0f}s")
+                    await asyncio.sleep(wait + 1)
+                    status, body = await client.patch(args.guild, payload)
             if status not in (200, 201) and field == "features":
                 # Discord answers COMMUNITY with one precondition at a time:
                 # first the verification level, then the content filter. Raise

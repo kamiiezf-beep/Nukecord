@@ -300,6 +300,33 @@ async function route(req, res) {
     return sendJson(res, 200, { ok: true, name, size: raw.length, files: mediaState.files });
   }
 
+  if (routePath === "/api/brand" && req.method === "POST") {
+    const body = await readBody(req);
+    record("/api/brand", body);
+    if (!body || !body.guild) {
+      return sendJson(res, 400, { ok: false, error: "pick a server first" });
+    }
+    const brand = mediaState.brand;
+    const sent = {};
+    if (brand.server_name) sent.name = "landed";
+    if (brand.server_description) sent.description = "landed";
+    if (brand.server_icon_path) sent.icon = "landed";
+    if (brand.server_banner_path) sent.banner = "dropped";
+    if (brand.server_splash_path) sent.splash = "dropped";
+    const landed = Object.keys(sent).filter((key) => sent[key] === "landed");
+    const dropped = Object.keys(sent).filter((key) => sent[key] === "dropped");
+    const parts = [];
+    if (landed.length) parts.push(`${landed.join(" + ")} landed`);
+    if (dropped.length) parts.push(`${dropped.join(" + ")} needs boosts`);
+    return sendJson(res, 200, {
+      ok: true,
+      line: parts.join(" \u00b7 ") || "nothing applied",
+      fields: sent,
+      guild: { id: body.guild, name: brand.server_name, icon: "mock-hash",
+        description: brand.server_description, banner: null, splash: null, premium_tier: 0 },
+    });
+  }
+
   if (routePath === "/api/content" && req.method === "POST") {
     const body = await readBody(req);
     record(routePath, body);

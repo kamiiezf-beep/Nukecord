@@ -744,6 +744,33 @@ async function sendPreview() {
 
 $("btn-content-preview").addEventListener("click", sendPreview);
 
+// Save first, then push the same values at the picked server. Discord answers
+// 200 for fields it silently drops (a banner on a guild with no boosts), so the
+// report comes from the server's read-back, not from the status code.
+async function applyBrand() {
+  const button = $("btn-brand-apply");
+  const status = $("brand-status");
+  const label = button.textContent;
+  if (!S.picked) { toast("pick a server first", true); return; }
+  button.disabled = true;
+  button.textContent = "applying…";
+  status.textContent = "saving, then pushing at Discord…";
+  try {
+    await saveContent();
+    const res = await api("/api/brand", { guild: S.picked });
+    status.textContent = res.line;
+    toast(res.line);
+  } catch (err) {
+    status.textContent = err.message;
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+$("btn-brand-apply").addEventListener("click", applyBrand);
+
 $("content-attach-every").addEventListener("input", renderAttachHint);
 $("content-attach-every").addEventListener("change", () => {
   const value = Number($("content-attach-every").value || 0);

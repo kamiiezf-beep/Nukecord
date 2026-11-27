@@ -414,6 +414,19 @@ async function main() {
     && brandWrite?.body?.brand?.server_banner_path === "C:/fixtures/banner.jpg",
     JSON.stringify(brandWrite?.body?.brand));
 
+  await d.click({ selector: "#btn-brand-apply" });
+  await sleep(900);
+  const brandCalls = await recordedFor("/api/brand");
+  check("apply asks the server to push the brand", brandCalls.length === 1,
+    JSON.stringify(brandCalls.map((row) => row.body)));
+  check("apply names the picked server",
+    brandCalls[0]?.body?.guild === pickedGuild, String(brandCalls[0]?.body?.guild));
+  const brandStatus = await textOf("#brand-status");
+  check("apply reports what stuck", /landed/.test(brandStatus), brandStatus);
+  check("apply names the gated fields", /needs boosts/.test(brandStatus), brandStatus);
+  check("the apply button came back", (await textOf("#btn-brand-apply")) === "Apply now",
+    await textOf("#btn-brand-apply"));
+
   await sleep(400);
   check("every chip wears a thumb", (await count(".media-thumb")) === (await count(".media-chip")),
     `${await count(".media-thumb")} vs ${await count(".media-chip")}`);

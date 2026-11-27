@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import re
@@ -165,6 +166,15 @@ BRAND_TEXT = ("server_name", "server_description")
 BRAND_TEXT_LIMIT = {"server_name": 100, "server_description": 300}
 BRAND_PATHS = ("server_icon_path", "server_banner_path", "server_splash_path")
 BRAND_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
+# Discord refuses a guild image over 8 MiB, and base64 inflates the payload by a
+# third, so the gate is on the file itself, not the encoded string.
+BRAND_ASSET_LIMIT = 8 << 20
+# field name Discord expects -> config key the panel saves the path into
+BRAND_ASSETS = {
+    "icon": "server_icon_path",
+    "banner": "server_banner_path",
+    "splash": "server_splash_path",
+}
 
 
 def media_dir() -> Path:
@@ -341,6 +351,133 @@ async def api_content(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": str(exc)}, status=500)
     log("[api] content saved")
     return web.json_response({"ok": True, "saved": saved, "content": content_snapshot(cfg)})
+
+
+async def api_brand(request: web.Request) -> web.Response:
+    """Push the Brand section at a live guild and report, per field, what stuck.
+
+    Discord PATCH accepts name, description and the three images in one body,
+    but it drops what the guild cannot hold instead of refusing: a banner on a
+    tier-0 guild comes back 200 with no banner. So the answer is a read-back,
+    not a status code — every field is compared against what the API returns.
+    """
+    body = await request.json() if request.can_read_body else {}
+    body = body or {}
+    cfg = read_cfg()
+    bot = _first_bot(cfg)
+    if bot is None:
+        return web.json_response({"ok": False, "error": "no bot token in the config"}, status=400)
+
+    guild_id = str(body.get("guild") or "").strip()
+    if not guild_id:
+        guild_id = str(deploy.read_panel(config_path()).get("last_guild") or "").strip()
+    if not guild_id:
+        return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
+
+    payload: dict[str, str] = {}
+    skipped: dict[str, str] = {}
+    for key in BRAND_TEXT:
+        value = str(cfg.get(key) or "").strip()[: BRAND_TEXT_LIMIT[key]]
+        if value:
+            payload["name" if key == "server_name" else "description"] = value
+    for field, key in BRAND_ASSETS.items():
+        raw = str(cfg.get(key) or "").strip()
+        if not raw:
+            continue
+        target = Path(raw).expanduser()
+        if not target.is_absolute():
+            target = (ROOT / raw).resolve()
+        if not target.is_file():
+            skipped[field] = "file not found"
+            continue
+        if target.suffix.lower() not in BRAND_IMAGE_EXT:
+            return web.json_response(
+                {"ok": False, "error": f"{key} must be a png, jpg, gif or webp"}, status=400)
+        try:
+            if target.stat().st_size > BRAND_ASSET_LIMIT:
+                skipped[field] = "larger than 8 MiB"
+                continue
+            blob = target.read_bytes()
+        except OSError as exc:
+            skipped[field] = f"unreadable: {exc.strerror or exc}"
+            continue
+        mime = MIME_BY_EXT.get(target.suffix.lower(), "image/png")
+        payload[field] = f"data:{mime};base64,{base64.b64encode(blob).decode()}"
+
+    if not payload:
+        return web.json_response(
+            {"ok": False, "error": "nothing to apply — save a name, an about text or an image first"},
+            status=400)
+
+    import aiohttp  # imported here so the module stays light for the offline suites
+
+    api = "https://discord.com/api/v10"
+    headers = {"Authorization": f"Bot {str(bot.get('token')).strip()}"}
+    timeout = aiohttp.ClientTimeout(total=45)
+    try:
+        async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
+            async with session.patch(f"{api}/guilds/{guild_id}", json=payload) as res:
+                status = res.status
+                text = await res.text()
+            if status == 429:
+                try:
+                    wait = float(json.loads(text).get("retry_after") or 0)
+                except (ValueError, json.JSONDecodeError):
+                    wait = 0.0
+                return web.json_response(
+                    {"ok": False, "retry_after": wait,
+                     "error": f"rate limited — the image bucket is tight, try again in {wait:.0f}s"},
+                    status=429)
+            if status >= 400:
+                reason = text
+                try:
+                    reason = json.loads(text).get("message") or text
+                except json.JSONDecodeError:
+                    pass
+                return web.json_response(
+                    {"ok": False, "error": f"Discord refused the edit: {reason[:200]}"},
+                    status=403 if status == 403 else 502)
+            async with session.get(f"{api}/guilds/{guild_id}") as res:
+                now = await res.json() if res.status == 200 else {}
+    except aiohttp.ClientError as exc:
+        return web.json_response({"ok": False, "error": f"could not reach Discord: {exc}"}, status=502)
+
+    fields: dict[str, str] = {}
+    for field in payload:
+        if field == "name":
+            fields[field] = "landed" if now.get("name") == payload["name"] else "dropped"
+        elif field == "description":
+            fields[field] = "landed" if (now.get("description") or "") == payload["description"] else "dropped"
+        else:
+            fields[field] = "landed" if now.get(field) else "dropped"
+    for field, why in skipped.items():
+        fields[field] = f"skipped ({why})"
+
+    landed = [name for name, verdict in fields.items() if verdict == "landed"]
+    dropped = [name for name, verdict in fields.items() if verdict.startswith("dropped")]
+    parts = []
+    if landed:
+        parts.append(" + ".join(landed) + " landed")
+    if dropped:
+        gated = [name for name in dropped if name in ("banner", "splash")]
+        plain = [name for name in dropped if name not in ("banner", "splash")]
+        if plain:
+            parts.append(" + ".join(plain) + " dropped")
+        if gated:
+            parts.append(" + ".join(gated) + " needs boosts")
+    for field, why in skipped.items():
+        parts.append(f"{field} {why}")
+    line = " · ".join(parts) or "nothing applied"
+    log(f"[brand] {guild_id}: {line}")
+    return web.json_response({
+        "ok": True,
+        "line": line,
+        "fields": fields,
+        "guild": {"id": guild_id, "name": now.get("name"), "icon": now.get("icon"),
+                  "description": now.get("description") or "",
+                  "banner": now.get("banner"), "splash": now.get("splash"),
+                  "premium_tier": now.get("premium_tier")},
+    })
 
 
 async def api_media(request: web.Request) -> web.Response:
@@ -2059,6 +2196,7 @@ def build_app() -> web.Application:
             web.post("/api/media/fetch", api_media_fetch),
             web.post("/api/preview", api_preview),
             web.post("/api/content", api_content),
+            web.post("/api/brand", api_brand),
             web.post("/api/nuke", api_nuke),
             web.post("/api/autopilot", api_autopilot),
             web.post("/api/supervisor", api_supervisor),

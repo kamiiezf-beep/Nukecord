@@ -724,6 +724,43 @@ check("snapshot lists the brand paths",
           "server_banner_path", "server_splash_path"},
       str(sorted(A.content_snapshot().get("brand", {}))))
 
+print("=== brand: the apply action refuses what it cannot send ===")
+# No guild on the body and none remembered: nothing to aim the PATCH at.
+write_cfg({"channels": 10}, panel={"selected": []})
+status, payload = call(A.api_brand, {})
+check("no server picked is a 400", status == 400, f"{status} {payload}")
+check("the refusal says to pick a server", "pick a server" in (payload.get("error") or ""),
+      str(payload.get("error")))
+
+# A guild but an empty brand block: the request would carry no fields at all.
+status, payload = call(A.api_brand, {"guild": "1574582874718609468"})
+check("an empty brand block is a 400", status == 400, f"{status} {payload}")
+check("the refusal says there is nothing to apply",
+      "nothing to apply" in (payload.get("error") or ""), str(payload.get("error")))
+
+# A path that is not an image is refused before any network call happens.
+write_cfg({"channels": 10}, server_icon_path="C:/Windows/System32/cmd.exe",
+          panel={"selected": []})
+status, payload = call(A.api_brand, {"guild": "1574582874718609468"})
+check("a non-image path is a 400", status == 400, f"{status} {payload}")
+check("the refusal names the image formats",
+      "png, jpg, gif or webp" in (payload.get("error") or ""), str(payload.get("error")))
+
+# A well-named path that is not on disk is skipped, not sent, and with nothing
+# else to send the whole call is refused instead of producing a bare PATCH.
+write_cfg({"channels": 10}, server_icon_path="C:/nope/icon.png", panel={"selected": []})
+status, payload = call(A.api_brand, {"guild": "1574582874718609468"})
+check("a missing file leaves nothing to apply", status == 400, f"{status} {payload}")
+
+# A config with no bot in it cannot push anything, and says so before it looks
+# at the body.
+CFG.write_text(json.dumps({"omega": {"channels": 10}, "server_name": "x"}), encoding="utf-8")
+status, payload = call(A.api_brand, {"guild": "1574582874718609468"})
+check("no bot token is a 400", status == 400, f"{status} {payload}")
+check("the refusal names the missing token",
+      "no bot token" in (payload.get("error") or ""), str(payload.get("error")))
+write_cfg({"channels": 10})
+
 print("=== media: upload, list, delete ===")
 for leftover in A.media_dir().glob("*") if A.media_dir().is_dir() else []:
     leftover.unlink()
