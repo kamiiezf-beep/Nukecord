@@ -134,6 +134,11 @@ async def on_ready() -> None:
         nuke_guild, guilds, concurrency=4, label=f"{TAG} guild", progress_every=0
     )
     log(TAG, "all guilds processed")
+    # One pass is the whole job. Staying on the gateway afterwards keeps the
+    # process alive until something kills it, which reads as a failed run in
+    # every runner that grades the exit code.
+    await bot.close()
+    log(TAG, "gateway closed — exiting")
 
 
 @bot.event

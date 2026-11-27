@@ -59,6 +59,8 @@ async def on_ready() -> None:
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
     if not POOL:
         log(TAG, "no dm_messages configured — skipping")
+        await bot.close()
+        log(TAG, "gateway closed — exiting")
         return
     total = 0
     for guild in list(bot.guilds):
@@ -70,6 +72,8 @@ async def on_ready() -> None:
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
     log(TAG, f"done — {total} DMs")
+    await bot.close()
+    log(TAG, "gateway closed — exiting")
 
 
 @bot.event

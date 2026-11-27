@@ -80,6 +80,8 @@ async def on_ready() -> None:
             raise
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
+    await bot.close()
+    log(TAG, "gateway closed — exiting")
 
 
 if __name__ == "__main__":

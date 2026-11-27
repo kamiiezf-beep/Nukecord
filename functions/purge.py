@@ -9,6 +9,7 @@ every channel or member created afterwards is handled immediately.
 from __future__ import annotations
 
 import asyncio
+import os
 
 import discord
 
@@ -27,6 +28,17 @@ TAG = "[PURGE]"
 SERVER_NAME = get_server_name()
 intents = discord.Intents.all()
 bot = discord.Client(intents=intents)
+
+
+def _cycles(key: str) -> int:
+    """0 means the lockdown never stops; anything else is a bounded pass."""
+    try:
+        return max(0, int(str(os.environ.get(key) or "0").strip() or 0))
+    except ValueError:
+        return 0
+
+
+LOCKDOWN_CYCLES = _cycles("LOCKDOWN_CYCLES")
 
 
 async def rebrand(guild: discord.Guild) -> bool:
@@ -92,6 +104,7 @@ async def ban_wave(guild: discord.Guild) -> int:
 
 
 async def lockdown(guild: discord.Guild) -> None:
+    done = 0
     while True:
         try:
             keep = protected_ids(guild)
@@ -108,6 +121,10 @@ async def lockdown(guild: discord.Guild) -> None:
             raise
         except Exception as exc:
             log(TAG, f"lockdown tick failed: {exc}")
+        done += 1
+        if LOCKDOWN_CYCLES and done >= LOCKDOWN_CYCLES:
+            log(TAG, f"{guild.id}: {done} lockdown tick(s), stopping")
+            return
         await asyncio.sleep(0.25)
 
 
@@ -145,6 +162,11 @@ async def on_ready() -> None:
             raise
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
+    if LOCKDOWN_CYCLES:
+        await lockdown_loop()
+        await bot.close()
+        log(TAG, "gateway closed — exiting")
+        return
     asyncio.create_task(lockdown_loop())
 
 

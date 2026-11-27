@@ -98,6 +98,7 @@ function seedMedia() {
     channel_messages: (content.channel_messages || []).slice(),
     webhook_messages: (content.webhook_messages || []).slice(),
     webhook_name: content.webhook_name || "",
+    webhook_avatar: content.webhook_avatar || "",
     attach_every: content.attach_every || 0,
     brand: {
       server_name: (content.brand && content.brand.server_name) || "",
@@ -118,6 +119,7 @@ function contentBlock() {
     media: mediaState.refs.slice(),
     attach_every: mediaState.attach_every,
     webhook_name: mediaState.webhook_name,
+    webhook_avatar: mediaState.webhook_avatar || "",
     brand: { ...mediaState.brand },
     files: mediaState.files.map((file) => ({ ...file })),
     limits: { ...CONTENT_LIMITS },
@@ -410,6 +412,17 @@ async function route(req, res) {
     if ("webhook_name" in body) {
       mediaState.webhook_name = String(body.webhook_name || "").trim().slice(0, 80);
       saved.webhook_name = mediaState.webhook_name;
+    }
+    if ("webhook_avatar" in body) {
+      const avatar = String(body.webhook_avatar || "").trim().slice(0, 400);
+      if (avatar && !/^https?:\/\//.test(avatar)) {
+        return sendJson(res, 400, {
+          ok: false,
+          error: "webhook_avatar must be an http(s) URL — Discord does not take a path",
+        });
+      }
+      mediaState.webhook_avatar = avatar;
+      saved.webhook_avatar = avatar;
     }
     if ("attach_every" in body) {
       const every = Number(body.attach_every);

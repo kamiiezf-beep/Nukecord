@@ -193,6 +193,19 @@ def get_chaos_role_name(default=""):
 def get_webhook_name(default="nuke-{rand}"):
     return get_str("webhook_name", default)
 
+
+def get_webhook_avatar(default=""):
+    """The webhook avatar, as an https URL.
+
+    Discord takes a URL for a webhook avatar, never a local file, so a path here
+    would be silently ignored by the API. The caller logs the skip instead of
+    sending something Discord will drop.
+    """
+    value = get_str("webhook_avatar", default).strip()
+    if not value.startswith(("https://", "http://")):
+        return ""
+    return value[:400]
+
 def load_guild_asset(config_key):
     """Read a guild image from the path named by a config key.
 

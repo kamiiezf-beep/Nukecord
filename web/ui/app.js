@@ -520,6 +520,7 @@ function renderContent() {
   $("content-channel-msgs").value = (content.channel_messages || []).join("\n");
   $("content-webhook-msgs").value = (content.webhook_messages || []).join("\n");
   $("content-webhook-name").value = content.webhook_name || "";
+  $("content-webhook-avatar").value = content.webhook_avatar || "";
   $("content-attach-every").value = content.attach_every ?? 0;
   $("content-channel-count").textContent = (content.channel_messages || []).length;
   $("content-webhook-count").textContent = (content.webhook_messages || []).length;
@@ -609,6 +610,7 @@ async function saveContent() {
     channel_messages: poolLines($("content-channel-msgs").value),
     webhook_messages: poolLines($("content-webhook-msgs").value),
     webhook_name: $("content-webhook-name").value.trim(),
+    webhook_avatar: $("content-webhook-avatar").value.trim(),
     brand: {
       server_name: $("brand-name").value.trim(),
       server_description: $("brand-description").value.trim(),

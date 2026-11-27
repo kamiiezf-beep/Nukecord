@@ -698,6 +698,20 @@ check("a bad ref is dropped rather than refused",
       status == 200 and payload["content"]["media"] == ["https://ok.test/a.png"],
       str(payload.get("content", {}).get("media")))
 
+# Discord takes a webhook avatar as a URL only, so a path must be refused here
+# with a reason instead of being saved and silently ignored at send time.
+status, payload = call(A.api_content, {"webhook_avatar": "C:/tmp/avatar.png"})
+check("a webhook avatar that is a path is a 400", status == 400, f"{status} {payload}")
+check("the avatar refusal says what to send instead",
+      "http(s) URL" in (payload.get("error") or ""), str(payload.get("error")))
+status, payload = call(A.api_content, {"webhook_avatar": "https://cdn.test/avatar.png"})
+check("an https webhook avatar is saved", status == 200
+      and on_disk().get("webhook_avatar") == "https://cdn.test/avatar.png",
+      f"{status} {on_disk().get('webhook_avatar')}")
+status, payload = call(A.api_content, {"webhook_avatar": ""})
+check("an empty avatar clears it", status == 200 and on_disk().get("webhook_avatar") == "",
+      f"{status} {on_disk().get('webhook_avatar')}")
+
 print("=== brand: name, about, and the three image paths ===")
 status, payload = call(A.api_content, {"brand": {
     "server_name": "  brand-pass  ",

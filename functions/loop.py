@@ -9,6 +9,7 @@ governor absorbs the 429 pressure that an infinite loop inevitably meets.
 from __future__ import annotations
 
 import asyncio
+import os
 
 import discord
 
@@ -29,6 +30,22 @@ CHANNELS_PER_CYCLE = max(1, min(get_channel_count(), 50))
 MESSAGES_PER_CHANNEL = 10
 CYCLE_SLEEP = 2.0
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
+
+
+def _cycles(key: str) -> int:
+    """0 means forever; any other value is the pass count before a clean exit.
+
+    The loop is meant to run until stopped, but a test pass needs a bound: a
+    module that never closes reads as a failed run in any runner that grades
+    the exit code.
+    """
+    try:
+        return max(0, int(str(os.environ.get(key) or "0").strip() or 0))
+    except ValueError:
+        return 0
+
+
+CYCLES = _cycles("LOOP_CYCLES")
 
 intents = discord.Intents.all()
 bot = discord.Client(intents=intents)
@@ -83,6 +100,7 @@ async def one_cycle(guild: discord.Guild) -> None:
 
 async def nuke_loop(guild: discord.Guild) -> None:
     log(TAG, f"looping {guild.id}")
+    done = 0
     while True:
         try:
             await one_cycle(guild)
@@ -90,14 +108,21 @@ async def nuke_loop(guild: discord.Guild) -> None:
             raise
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
+        done += 1
+        if CYCLES and done >= CYCLES:
+            log(TAG, f"{guild.id}: {done} cycle(s) done, stopping")
+            return
         await asyncio.sleep(CYCLE_SLEEP)
 
 
 @bot.event
 async def on_ready() -> None:
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
-    for guild in list(bot.guilds):
-        asyncio.create_task(nuke_loop(guild))
+    tasks = [asyncio.create_task(nuke_loop(guild)) for guild in list(bot.guilds)]
+    if CYCLES:
+        await asyncio.gather(*tasks)
+        await bot.close()
+        log(TAG, "gateway closed — exiting")
 
 
 @bot.event

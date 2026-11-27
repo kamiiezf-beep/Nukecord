@@ -465,6 +465,8 @@ async function main() {
     "@everyone alpha {i}\n@here beta {i}\n\n", { clear: true });
   await d.click({ selector: "#content-webhook-name" });
   await d.type({ selector: "#content-webhook-name" }, "hook-{rand}", { clear: true });
+  await d.click({ selector: "#content-webhook-avatar" });
+  await d.type({ selector: "#content-webhook-avatar" }, "https://cdn.test/hook.png", { clear: true });
   await d.click({ selector: "#btn-content-save" });
   await sleep(500);
   const contentWrites = await recordedFor("/api/content");
@@ -474,6 +476,8 @@ async function main() {
     JSON.stringify(savedPool.channel_messages));
   check("save sends the webhook name", savedPool.webhook_name === "hook-{rand}",
     String(savedPool.webhook_name));
+  check("save sends the webhook avatar", savedPool.webhook_avatar === "https://cdn.test/hook.png",
+    String(savedPool.webhook_avatar));
   check("the box count follows the save", (await textOf("#content-channel-count")) === "2",
     await textOf("#content-channel-count"));
   check("a toast confirms the save",

@@ -10,7 +10,10 @@ each, and prove each one did something by reading the guild back.
 Each child gets CONFIG_PATH pinned to the sweep config and BOT_TOKEN from the
 first bot in the real config, so no module needs a launcher. Children that
 never close their own gateway (nuke, loop, purge, silent, chaos, webhook, dm)
-are killed at their timeout; super_nuke closes itself when SN_SECONDS is set.
+are killed at their timeout; super_nuke closes itself when SN_SECONDS is set,
+and the other one-shot modules close the gateway when their pass is done. loop
+and purge are endless by design, so the sweep bounds them with LOOP_CYCLES=1
+and LOCKDOWN_CYCLES=1 and they exit 0 too.
 """
 from __future__ import annotations
 
@@ -33,12 +36,12 @@ STEPS: dict[str, tuple[str, int, dict]] = {
     "nuke": ("functions/nuke.py", 75, {}),
     "super_nuke": ("functions/super_nuke.py", 60,
                    {"SN_SECONDS": "10", "BOT_COUNT": "1", "BOT_INDEX": "0"}),
-    "loop": ("functions/loop.py", 45, {}),
+    "loop": ("functions/loop.py", 45, {"LOOP_CYCLES": "1"}),
     "webhook": ("functions/webhook.py", 45, {}),
     "chaos": ("functions/chaos.py", 30, {}),
     "dm": ("functions/dm.py", 30, {}),
     "silent": ("functions/silent.py", 40, {}),
-    "purge": ("functions/purge.py", 60, {}),
+    "purge": ("functions/purge.py", 60, {"LOCKDOWN_CYCLES": "1"}),
 }
 ORDER = ["nuke", "super_nuke", "loop", "webhook", "chaos", "dm", "silent", "purge"]
 

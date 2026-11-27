@@ -14,10 +14,11 @@ import asyncio
 import discord
 
 from core import FAILED, bounded_map, call, log, pick, render
-from settings import TOKEN, format_webhook_name, get_webhook_messages
+from settings import TOKEN, format_webhook_name, get_webhook_avatar, get_webhook_messages, get_webhook_name
 
 TAG = "[WEBHOOK]"
 POOL = get_webhook_messages()
+AVATAR = get_webhook_avatar()
 BURST = 30
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 
@@ -34,11 +35,13 @@ async def flood_channel(channel: discord.TextChannel) -> int:
 
     sent = 0
     for index in range(BURST):
+        extra = {"avatar_url": AVATAR} if AVATAR else {}
         result = await call(
-            lambda slot=index: hook.send(
+            lambda slot=index, more=extra: hook.send(
                 content=render(pick(POOL), slot),
                 username=format_webhook_name()[:80],
                 allowed_mentions=MENTIONS,
+                **more,
             ),
             label=TAG,
         )
@@ -62,21 +65,34 @@ async def flood_guild(guild: discord.Guild) -> int:
     if not channels or not POOL:
         return 0
     log(TAG, f"{guild.id}: {len(channels)} channels")
-    sent, _ = await bounded_map(
-        flood_channel,
+    # bounded_map counts channels, not messages: one channel that sent all 30
+    # reads as 1. Sum the sends itself so the closing line is the message count.
+    sent_total = 0
+
+    async def run(channel: discord.TextChannel) -> bool:
+        nonlocal sent_total
+        count = await flood_channel(channel)
+        sent_total += count
+        return count > 0
+
+    await bounded_map(
+        run,
         channels,
         concurrency=32,
         label=f"{TAG} flood",
         progress_every=10,
     )
-    return sent
+    return sent_total
 
 
 @bot.event
 async def on_ready() -> None:
     log(TAG, f"{bot.user} ready | templates={len(POOL)}")
+    log(TAG, f"avatar {'set' if AVATAR else 'off'} | names from {get_webhook_name()!r}")
     if not POOL:
         log(TAG, "no webhook_messages configured — skipping")
+        await bot.close()
+        log(TAG, "gateway closed — exiting")
         return
     total = 0
     for guild in list(bot.guilds):
@@ -88,6 +104,8 @@ async def on_ready() -> None:
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
     log(TAG, f"done — {total} webhook messages")
+    await bot.close()
+    log(TAG, "gateway closed — exiting")
 
 
 @bot.event

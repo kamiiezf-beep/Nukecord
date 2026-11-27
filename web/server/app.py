@@ -261,6 +261,7 @@ def content_snapshot(cfg: dict | None = None) -> dict:
         "media": clean_media_refs(cfg.get("media")) or [],
         "attach_every": max(0, min(_int_or(omega.get("attach_every")), 100)),
         "webhook_name": str(cfg.get("webhook_name") or "").strip()[:80],
+        "webhook_avatar": str(cfg.get("webhook_avatar") or "").strip()[:400],
         "brand": {
             **{
                 key: str(cfg.get(key) or "").strip()[:BRAND_TEXT_LIMIT[key]]
@@ -312,6 +313,14 @@ async def api_content(request: web.Request) -> web.Response:
         value = str(body.get("webhook_name") or "").strip()[:80]
         cfg["webhook_name"] = value
         saved["webhook_name"] = value
+    if "webhook_avatar" in body:
+        value = str(body.get("webhook_avatar") or "").strip()[:400]
+        if value and not value.startswith(("https://", "http://")):
+            return web.json_response(
+                {"ok": False, "error": "webhook_avatar must be an http(s) URL — Discord does not take a path"},
+                status=400)
+        cfg["webhook_avatar"] = value
+        saved["webhook_avatar"] = value
     if "attach_every" in body:
         try:
             every = max(0, min(int(body["attach_every"]), 100))
