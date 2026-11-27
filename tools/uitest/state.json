@@ -142,6 +142,13 @@
       "chars": 1900,
       "media": 25,
       "bytes": 8388608
+    },
+    "brand": {
+      "server_name": "fixture-guild",
+      "server_description": "fixture about text",
+      "server_icon_path": "C:/fixtures/icon.png",
+      "server_banner_path": "C:/fixtures/banner.jpg",
+      "server_splash_path": ""
     }
   },
   "hydrated_at": 1800000000.0,

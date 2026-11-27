@@ -99,6 +99,13 @@ function seedMedia() {
     webhook_messages: (content.webhook_messages || []).slice(),
     webhook_name: content.webhook_name || "",
     attach_every: content.attach_every || 0,
+    brand: {
+      server_name: (content.brand && content.brand.server_name) || "",
+      server_description: (content.brand && content.brand.server_description) || "",
+      server_icon_path: (content.brand && content.brand.server_icon_path) || "",
+      server_banner_path: (content.brand && content.brand.server_banner_path) || "",
+      server_splash_path: (content.brand && content.brand.server_splash_path) || "",
+    },
   };
 }
 
@@ -111,9 +118,16 @@ function contentBlock() {
     media: mediaState.refs.slice(),
     attach_every: mediaState.attach_every,
     webhook_name: mediaState.webhook_name,
+    brand: { ...mediaState.brand },
     files: mediaState.files.map((file) => ({ ...file })),
     limits: { ...CONTENT_LIMITS },
   };
+}
+
+function extOfPath(value) {
+  const clean = String(value || "").split("?")[0].split("#")[0];
+  const dot = clean.lastIndexOf(".");
+  return dot < 0 ? "" : clean.slice(dot).toLowerCase();
 }
 
 function safeMediaName(name) {
@@ -329,6 +343,25 @@ async function route(req, res) {
       }
       mediaState.attach_every = Math.max(0, Math.min(Math.trunc(every), 100));
       saved.attach_every = mediaState.attach_every;
+    }
+    if ("brand" in body) {
+      if (!body.brand || typeof body.brand !== "object" || Array.isArray(body.brand)) {
+        return sendJson(res, 400, { ok: false, error: "brand must be an object" });
+      }
+      for (const [key, limit] of [["server_name", 100], ["server_description", 300]]) {
+        if (!(key in body.brand)) continue;
+        mediaState.brand[key] = String(body.brand[key] || "").trim().slice(0, limit);
+        saved[key] = mediaState.brand[key];
+      }
+      for (const key of ["server_icon_path", "server_banner_path", "server_splash_path"]) {
+        if (!(key in body.brand)) continue;
+        const value = String(body.brand[key] || "").trim().slice(0, 400);
+        if (value && !MEDIA_EXTS.slice(0, 7).includes(extOfPath(value))) {
+          return sendJson(res, 400, { ok: false, error: `${key} must be a png, jpg, gif or webp` });
+        }
+        mediaState.brand[key] = value;
+        saved[key] = value;
+      }
     }
     if (!Object.keys(saved).length) {
       return sendJson(res, 400, { ok: false, error: "nothing to save" });

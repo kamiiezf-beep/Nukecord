@@ -687,6 +687,43 @@ check("a bad ref is dropped rather than refused",
       status == 200 and payload["content"]["media"] == ["https://ok.test/a.png"],
       str(payload.get("content", {}).get("media")))
 
+print("=== brand: name, about, and the three image paths ===")
+status, payload = call(A.api_content, {"brand": {
+    "server_name": "  brand-pass  ",
+    "server_description": "about the guild",
+    "server_icon_path": "C:/icons/icon.png",
+    "server_banner_path": "C:/icons/banner.jpg",
+    "server_splash_path": "",
+}})
+brand = payload.get("content", {}).get("brand", {}) if isinstance(payload, dict) else {}
+check("POST /api/content brand is 200", status == 200, f"{status} {payload}")
+check("the name is trimmed and echoed", brand.get("server_name") == "brand-pass", str(brand))
+check("the about text is echoed", brand.get("server_description") == "about the guild", str(brand))
+check("the icon path is echoed", brand.get("server_icon_path") == "C:/icons/icon.png", str(brand))
+check("the banner path is echoed", brand.get("server_banner_path") == "C:/icons/banner.jpg", str(brand))
+check("an empty splash stays empty", brand.get("server_splash_path") == "", str(brand))
+disk = on_disk()
+check("the brand name reached the file", disk.get("server_name") == "brand-pass",
+      str(disk.get("server_name")))
+check("the about text reached the file", disk.get("server_description") == "about the guild",
+      str(disk.get("server_description")))
+check("the banner path reached the file", disk.get("server_banner_path") == "C:/icons/banner.jpg",
+      str(disk.get("server_banner_path")))
+status, payload = call(A.api_content, {"brand": {"server_icon_path": "C:/Windows/cmd.exe"}})
+check("a non-image icon path is a 400", status == 400, f"{status} {payload}")
+check("the refused path did not reach the file",
+      on_disk().get("server_icon_path") == "C:/icons/icon.png", str(on_disk().get("server_icon_path")))
+status, payload = call(A.api_content, {"brand": "flat"})
+check("a non-object brand is a 400", status == 400, f"{status} {payload}")
+status, payload = call(A.api_content, {"brand": {"server_name": "x" * 400}})
+check("the name is clamped to 100", len(payload.get("content", {}).get("brand", {}).get("server_name", "")) == 100,
+      str(len(payload.get("content", {}).get("brand", {}).get("server_name", ""))))
+check("snapshot lists the brand paths",
+      set(A.content_snapshot().get("brand", {})) == {
+          "server_name", "server_description", "server_icon_path",
+          "server_banner_path", "server_splash_path"},
+      str(sorted(A.content_snapshot().get("brand", {}))))
+
 print("=== media: upload, list, delete ===")
 for leftover in A.media_dir().glob("*") if A.media_dir().is_dir() else []:
     leftover.unlink()

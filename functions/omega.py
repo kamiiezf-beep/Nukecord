@@ -34,7 +34,7 @@ from core import (
     sendable_text_channels,
 )
 import media
-from settings import TOKEN, ban_member, load_config, load_guild_icon
+from settings import TOKEN, ban_member, load_config, load_guild_asset, load_guild_icon
 
 TAG = "[OMEGA]"
 REASON = "omega"
@@ -182,31 +182,67 @@ async def phase_rebrand(guild: discord.Guild) -> dict:
         return {"rebranded": "skipped"}
     started = time.perf_counter()
     icon = load_guild_icon("nuke_bot.png")
+    banner = load_guild_asset("server_banner_path")
+    splash = load_guild_asset("server_splash_path")
+    # A COMMUNITY guild refuses verification below "medium" and a content
+    # filter below "all members" (400 GUILD_VERIFICATION_LEVEL_INSUFFICIENT),
+    # which fails the whole edit and drops the description with it. Pick the
+    # floor the guild's own features demand.
+    community = "COMMUNITY" in (guild.features or [])
     kwargs: dict = {
         "name": SERVER_NAME,
-        "verification_level": discord.VerificationLevel.none,
-        "explicit_content_filter": discord.ContentFilter.disabled,
+        "verification_level": (discord.VerificationLevel.medium if community
+                               else discord.VerificationLevel.none),
+        "explicit_content_filter": (discord.ContentFilter.all_members if community
+                                    else discord.ContentFilter.disabled),
         "default_notifications": discord.NotificationLevel.all_messages,
     }
     if icon:
         kwargs["icon"] = icon
-    # A guild without the COMMUNITY feature cannot hold an "about" text: the
-    # edit is accepted and the field dropped, so sending it just makes every
-    # read-back disagree with the config. Skip it and say so.
-    wants_description = bool(SERVER_DESCRIPTION) and "COMMUNITY" in guild.features
-    if wants_description:
+    # Discord accepts a description on a guild watchers can see even without
+    # COMMUNITY: it is a plain guild field and the PATCH keeps it. Send it when
+    # configured and let the read-back say whether it held, instead of deciding
+    # for the guild before asking.
+    if SERVER_DESCRIPTION:
         kwargs["description"] = SERVER_DESCRIPTION
+    # Banner and splash are premium-tier gates. Send them when configured; a
+    # guild below the tier has the field dropped by the API, which the read-back
+    # reports as "gated" rather than as a failed edit.
+    if banner:
+        kwargs["banner"] = banner
+    if splash:
+        kwargs["splash"] = splash
     result = await call(lambda: guild.edit(**kwargs), label=TAG)
     if result is FAILED:
         result = await call(lambda: guild.edit(name=SERVER_NAME), label=TAG)
     landed = getattr(result, "description", "") or ""
+    held_banner = getattr(result, "banner", None)
+    held_splash = getattr(result, "splash", None)
+    asked = 0
+    kept = 0
+    gates = []
+    if SERVER_DESCRIPTION:
+        asked += 1
+        if landed == SERVER_DESCRIPTION:
+            kept += 1
+        else:
+            gates.append("description")
+    for label, sent, held in (("banner", banner, held_banner), ("splash", splash, held_splash)):
+        if not sent:
+            continue
+        asked += 1
+        if held:
+            kept += 1
+        else:
+            gates.append(label)
     return {
         "rebranded": result is not FAILED,
         "icon": bool(icon),
-        "description": (
-            "skipped" if SERVER_DESCRIPTION and not wants_description
-            else bool(landed)
-        ),
+        "description": landed if SERVER_DESCRIPTION else "unset",
+        "banner": "sent" if banner and held_banner else ("gated" if banner else "unset"),
+        "splash": "sent" if splash and held_splash else ("gated" if splash else "unset"),
+        "fields": f"{kept}/{asked} extra field(s) held" if asked else "name/icon only",
+        "gated": gates,
         "ms": round((time.perf_counter() - started) * 1000),
     }
 

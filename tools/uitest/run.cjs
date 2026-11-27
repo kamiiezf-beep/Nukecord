@@ -99,6 +99,11 @@ async function main() {
 
   const pruned = await d.pruneDead();
   if (pruned.closed) console.log(`closed ${pruned.closed} dead localhost tab(s)`);
+  // A tab can survive a crashed run with a live CDP session and eat every
+  // Input.* event while Runtime.evaluate keeps answering. Start from a clean
+  // renderer so a click that reports success actually reached the page.
+  const stale = await d.closeOrigin(url.replace(/\/+$/, ""));
+  if (stale.closed) console.log(`closed ${stale.closed} stale test tab(s)`);
 
   const tab = await d.open(url, { reuse: true });
   console.log(`tab: ${tab.id} (${tab.reused ? "reused" : "new"})`);  await d.consoleLogs({ clear: true });
@@ -385,6 +390,29 @@ async function main() {
     String(await count(".media-chip")));
   check("the spare is one click from the pool", (await count(".media-chip.spare [data-add]")) === 1,
     String(await count(".media-chip.spare [data-add]")));
+
+  const brandName = await value("#brand-name");
+  check("the brand name came from the config", brandName === "fixture-guild", brandName);
+  const brandDesc = await value("#brand-description");
+  check("the about text came from the config", brandDesc === "fixture about text", brandDesc);
+  check("the icon path came from the config",
+    (await value("#brand-icon")) === "C:/fixtures/icon.png", await value("#brand-icon"));
+  check("the banner path came from the config",
+    (await value("#brand-banner")) === "C:/fixtures/banner.jpg", await value("#brand-banner"));
+  check("an empty splash stays empty", (await value("#brand-splash")) === "", await value("#brand-splash"));
+  await d.click({ selector: "#brand-name" });
+  await d.type({ selector: "#brand-name" }, "branded", { clear: true });
+  await d.click({ selector: "#btn-content-save" });
+  await sleep(500);
+  const brandWrite = (await recordedFor("/api/content"))
+    .filter((row) => row.body && row.body.brand).pop();
+  check("save sends the brand block", Boolean(brandWrite), JSON.stringify(brandWrite?.body?.brand));
+  check("the brand name rides the save", brandWrite?.body?.brand?.server_name === "branded",
+    String(brandWrite?.body?.brand?.server_name));
+  check("the image paths ride the save",
+    brandWrite?.body?.brand?.server_icon_path === "C:/fixtures/icon.png"
+    && brandWrite?.body?.brand?.server_banner_path === "C:/fixtures/banner.jpg",
+    JSON.stringify(brandWrite?.body?.brand));
 
   await sleep(400);
   check("every chip wears a thumb", (await count(".media-thumb")) === (await count(".media-chip")),

@@ -523,6 +523,12 @@ function renderContent() {
   $("content-attach-every").value = content.attach_every ?? 0;
   $("content-channel-count").textContent = (content.channel_messages || []).length;
   $("content-webhook-count").textContent = (content.webhook_messages || []).length;
+  const brand = content.brand || {};
+  $("brand-name").value = brand.server_name || "";
+  $("brand-description").value = brand.server_description || "";
+  $("brand-icon").value = brand.server_icon_path || "";
+  $("brand-banner").value = brand.server_banner_path || "";
+  $("brand-splash").value = brand.server_splash_path || "";
   renderAttachHint();
   renderMedia();
   const badge = $("nav-content");
@@ -603,13 +609,26 @@ async function saveContent() {
     channel_messages: poolLines($("content-channel-msgs").value),
     webhook_messages: poolLines($("content-webhook-msgs").value),
     webhook_name: $("content-webhook-name").value.trim(),
+    brand: {
+      server_name: $("brand-name").value.trim(),
+      server_description: $("brand-description").value.trim(),
+      server_icon_path: $("brand-icon").value.trim(),
+      server_banner_path: $("brand-banner").value.trim(),
+      server_splash_path: $("brand-splash").value.trim(),
+    },
   };
   const raw = $("content-attach-every").value.trim();
   if (raw !== "") body.attach_every = Number(raw);
   const res = await api("/api/content", body);
   adoptContent(res.content);
   $("content-note").textContent = "saved";
-  setTimeout(() => { $("content-note").textContent = "saved to config.json"; }, 1600);
+  // Only take the label back if nothing newer has written it: a preview or a
+  // media grab can own the note by the time this fires.
+  setTimeout(() => {
+    if ($("content-note").textContent === "saved") {
+      $("content-note").textContent = "saved to config.json";
+    }
+  }, 1600);
 }
 
 async function putRefs(refs) {

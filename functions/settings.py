@@ -193,6 +193,23 @@ def get_chaos_role_name(default=""):
 def get_webhook_name(default="nuke-{rand}"):
     return get_str("webhook_name", default)
 
+def load_guild_asset(config_key):
+    """Read a guild image from the path named by a config key.
+
+    The icon has its own fallback chain; banner and splash do not, because a
+    guild that cannot hold one (boost tier) should simply skip it rather than
+    send a bundled stand-in. Returns None when the key is empty or unreadable.
+    """
+    path = str(load_config().get(config_key) or "").strip()
+    if not path or not os.path.exists(path):
+        return None
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
 def get_server_icon_path_from_env():
     """Retrieves the server icon path from environment variable."""
     return os.environ.get("SERVER_ICON_PATH", "")

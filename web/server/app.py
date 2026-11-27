@@ -157,6 +157,14 @@ MEDIA_EXTS = {
 }
 MEDIA_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
 CONTENT_MESSAGES = ("channel_messages", "webhook_messages")
+# Brand fields the panel writes straight into config.json: the guild name and
+# the "about" text, plus the three image paths omega reads on a rebrand. Each
+# has the limit the Discord field itself has, so the panel cannot save a value
+# the API would truncate.
+BRAND_TEXT = ("server_name", "server_description")
+BRAND_TEXT_LIMIT = {"server_name": 100, "server_description": 300}
+BRAND_PATHS = ("server_icon_path", "server_banner_path", "server_splash_path")
+BRAND_IMAGE_EXT = {".png", ".jpg", ".jpeg", ".gif", ".webp"}
 
 
 def media_dir() -> Path:
@@ -242,6 +250,16 @@ def content_snapshot(cfg: dict | None = None) -> dict:
         "media": clean_media_refs(cfg.get("media")) or [],
         "attach_every": max(0, min(_int_or(omega.get("attach_every")), 100)),
         "webhook_name": str(cfg.get("webhook_name") or "").strip()[:80],
+        "brand": {
+            **{
+                key: str(cfg.get(key) or "").strip()[:BRAND_TEXT_LIMIT[key]]
+                for key in BRAND_TEXT
+            },
+            **{
+                key: str(cfg.get(key) or "").strip()[:400]
+                for key in BRAND_PATHS
+            },
+        },
         "files": media_files(),
         "limits": {
             "messages": CONTENT_MAX_MESSAGES,
@@ -292,6 +310,29 @@ async def api_content(request: web.Request) -> web.Response:
             )
         omega["attach_every"] = every
         saved["attach_every"] = every
+    if "brand" in body:
+        brand = body.get("brand")
+        if not isinstance(brand, dict):
+            return web.json_response({"ok": False, "error": "brand must be an object"}, status=400)
+        for key in BRAND_TEXT:
+            if key not in brand:
+                continue
+            value = str(brand.get(key) or "").strip()[:BRAND_TEXT_LIMIT[key]]
+            cfg[key] = value
+            saved[key] = value
+        for key in BRAND_PATHS:
+            if key not in brand:
+                continue
+            value = str(brand.get(key) or "").strip()[:400]
+            if value:
+                suffix = Path(value).suffix.lower()
+                if suffix not in BRAND_IMAGE_EXT:
+                    return web.json_response(
+                        {"ok": False, "error": f"{key} must be a png, jpg, gif or webp"},
+                        status=400,
+                    )
+            cfg[key] = value
+            saved[key] = value
     if not saved:
         return web.json_response({"ok": False, "error": "nothing to save"}, status=400)
     try:

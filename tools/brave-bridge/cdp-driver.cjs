@@ -438,6 +438,32 @@ async function closeTab(id) {
   });
 }
 
+/**
+ * Close every tab on an origin, so the next open() starts a genuinely fresh
+ * renderer. A tab left over from a crashed run can keep its CDP session and
+ * silently swallow Input.* events while Runtime.evaluate still answers: the
+ * page looks alive and every real click lands nowhere.
+ */
+async function closeOrigin(origin) {
+  return step("closeOrigin", { origin }, async () => {
+    if (!origin) return { origin, closed: 0 };
+    const pages = await listTargets();
+    const doomed = pages.filter((page) => originOf(page.url) === origin).map((page) => page.id);
+    for (const id of doomed) {
+      try {
+        await fetch(`${HTTP_BASE}/json/close/${id}`);
+      } catch {
+        // the tab is gone or the browser is; nothing to close
+      }
+    }
+    if (doomed.length) {
+      state.session = null;
+      state.tabId = null;
+    }
+    return { origin, closed: doomed.length };
+  });
+}
+
 const LOCAL_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?$/;
 
 async function connectionRefused(base, timeoutMs) {
@@ -959,8 +985,8 @@ module.exports = {
   attach,
   ensureSession,
   open,
-  closeTab,
-  pruneDead,
+  closeTab,  pruneDead,
+  closeOrigin,
   originOf,
   evaluate,
   dismissDialogs,
