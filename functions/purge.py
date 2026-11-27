@@ -12,7 +12,15 @@ import asyncio
 
 import discord
 
-from core import FAILED, all_members, bounded_map, call, channel_snapshot, log
+from core import (
+    FAILED,
+    all_members,
+    bounded_map,
+    call,
+    channel_snapshot,
+    log,
+    undeletable_channel_ids,
+)
 from settings import TOKEN, ban_member, get_server_name, load_guild_icon
 
 TAG = "[PURGE]"
@@ -40,8 +48,17 @@ async def rebrand(guild: discord.Guild) -> bool:
     return False
 
 
+def protected_ids(guild: discord.Guild) -> set[int]:
+    """The shared list, named locally so the call sites read short."""
+    return undeletable_channel_ids(guild)
+
+
 async def wipe(guild: discord.Guild) -> int:
-    channels = channel_snapshot(guild)
+    keep = protected_ids(guild)
+    channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]
+    held = len(channel_snapshot(guild)) - len(channels)
+    if held:
+        log(TAG, f"{held} channel(s) required by the server, left alone")
     deleted, _ = await bounded_map(
         lambda channel: call(lambda: channel.delete(reason="purge"), label=TAG),
         channels,
@@ -77,7 +94,8 @@ async def ban_wave(guild: discord.Guild) -> int:
 async def lockdown(guild: discord.Guild) -> None:
     while True:
         try:
-            channels = channel_snapshot(guild)
+            keep = protected_ids(guild)
+            channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]
             if channels:
                 await bounded_map(
                     lambda channel: call(lambda: channel.delete(reason="lockdown"), label=TAG),
@@ -101,6 +119,9 @@ async def on_guild_join(guild: discord.Guild) -> None:
 @bot.event
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     await asyncio.sleep(0.1)
+    guild = channel.guild
+    if guild is not None and channel.id in protected_ids(guild):
+        return
     await call(lambda: channel.delete(reason="lockdown"), label=TAG)
 
 

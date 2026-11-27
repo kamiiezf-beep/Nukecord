@@ -21,6 +21,7 @@ from core import (
     log,
     render,
     sendable_text_channels,
+    undeletable_channel_ids,
 )
 from settings import (
     TOKEN,
@@ -59,7 +60,11 @@ async def rebrand(guild: discord.Guild) -> None:
 
 
 async def wipe(guild: discord.Guild) -> int:
-    channels = channel_snapshot(guild)
+    keep = undeletable_channel_ids(guild)
+    total = channel_snapshot(guild)
+    channels = [channel for channel in total if channel.id not in keep]
+    if len(channels) != len(total):
+        log(TAG, f"{len(total) - len(channels)} channel(s) required by the server, left alone")
     deleted, _ = await bounded_map(
         lambda channel: call(lambda: channel.delete(reason="nuke"), label=TAG),
         channels,

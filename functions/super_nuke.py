@@ -26,6 +26,7 @@ from core import (
     pick,
     render,
     sendable_text_channels,
+    undeletable_channel_ids,
 )
 
 BOT_INDEX = int(os.environ.get("BOT_INDEX", "0"))
@@ -64,6 +65,8 @@ async def clear_deck(guild: discord.Guild, snapshot: list | None = None) -> None
     # deletes the channels it just made.
     channels = (snapshot if snapshot is not None else channel_snapshot(guild))
     channels = channels[BOT_INDEX::BOT_COUNT]
+    keep = undeletable_channel_ids(guild)
+    channels = [channel for channel in channels if channel.id not in keep]
     deleted, _ = await bounded_map(
         lambda channel: call(lambda: channel.delete(reason="super-nuke"), label=TAG),
         channels,

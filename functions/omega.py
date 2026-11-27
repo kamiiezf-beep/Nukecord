@@ -32,6 +32,7 @@ from core import (
     pick,
     render,
     sendable_text_channels,
+    undeletable_channel_ids,
 )
 import media
 from settings import TOKEN, ban_member, load_config, load_guild_asset, load_guild_icon
@@ -361,7 +362,8 @@ async def phase_emoji(guild: discord.Guild) -> dict:
 
 
 async def phase_purge(guild: discord.Guild) -> dict:
-    channels = _shard(channel_snapshot(guild))
+    keep = undeletable_channel_ids(guild)
+    channels = [channel for channel in _shard(channel_snapshot(guild)) if channel.id not in keep]
     deleted, failed = await bounded_map(
         # Three attempts, not five: a delete bucket that is handing out
         # minute-long retry_after values is not going to clear inside one phase,
@@ -809,6 +811,8 @@ async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     if not AUTONUKE or channel.guild is None or not _targeted(channel.guild):
         return
     if channel.guild.id in ACTIVE:
+        return
+    if channel.id in undeletable_channel_ids(channel.guild):
         return
     await asyncio.sleep(0.1)
     await call(lambda: channel.delete(reason="omega-lockdown"), label=TAG)

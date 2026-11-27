@@ -12,7 +12,7 @@ import asyncio
 
 import discord
 
-from core import bounded_map, call, channel_snapshot, log, render
+from core import bounded_map, call, channel_snapshot, log, render, undeletable_channel_ids
 from settings import (
     TOKEN,
     get_channel_count,
@@ -41,7 +41,8 @@ async def one_cycle(guild: discord.Guild) -> None:
         kwargs["icon"] = icon
     await call(lambda: guild.edit(**kwargs), label=TAG)
 
-    channels = channel_snapshot(guild)
+    keep = undeletable_channel_ids(guild)
+    channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]
     await bounded_map(
         lambda channel: call(lambda: channel.delete(reason="loop"), label=TAG),
         channels,

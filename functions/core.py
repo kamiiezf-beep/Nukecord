@@ -380,6 +380,23 @@ def channel_snapshot(guild: discord.Guild) -> list[discord.abc.GuildChannel]:
     return channels
 
 
+def undeletable_channel_ids(guild: discord.Guild) -> set[int]:
+    """Channels Discord refuses to delete on a community-enabled guild.
+
+    The rules channel and the public-updates channel answer 50074 instead of
+    going away, so any wipe that includes them burns a request and a retry for
+    nothing. Naming them up front lets a caller skip them and say how many it
+    left behind.
+    """
+    keep: set[int] = set()
+    for attribute in ("rules_channel", "public_updates_channel", "system_channel",
+                      "afk_channel"):
+        channel = getattr(guild, attribute, None)
+        if channel is not None:
+            keep.add(channel.id)
+    return keep
+
+
 def sendable_text_channels(guild: discord.Guild) -> list[discord.TextChannel]:
     me = guild.me
     out: list[discord.TextChannel] = []

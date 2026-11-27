@@ -34,6 +34,7 @@ from core import (  # noqa: E402
     pick,
     render,
     sendable_text_channels,
+    undeletable_channel_ids,
 )
 
 PASSED = 0
@@ -324,6 +325,20 @@ async def test_snapshots() -> None:
     check("sendable keeps writable text", 10 in sendable_ids, str(sendable_ids))
     check("sendable drops read-only", 13 not in sendable_ids, str(sendable_ids))
     check("sendable drops voice", 11 not in sendable_ids, str(sendable_ids))
+
+    # A community guild cannot delete its rules or public-updates channel, and
+    # says so with a 400 that no retry clears. Those ids have to be known before
+    # a wipe starts, not discovered by failing.
+    guild.rules_channel = FakeText(20, "text")
+    guild.public_updates_channel = FakeText(21, "text")
+    guild.system_channel = None
+    guild.afk_channel = None
+    keep = undeletable_channel_ids(guild)
+    check("required channels are named", keep == {20, 21}, str(sorted(keep)))
+    guild.rules_channel = None
+    guild.public_updates_channel = None
+    check("an ordinary guild keeps nothing", undeletable_channel_ids(guild) == set(),
+          str(sorted(undeletable_channel_ids(guild))))
 
 
 async def main() -> int:
