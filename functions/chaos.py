@@ -43,10 +43,18 @@ async def inject(guild: discord.Guild) -> int:
         log(TAG, f"{guild.id}: role create failed")
         return 0
 
-    if me.top_role > role:
-        await call(
-            lambda: role.edit(position=me.top_role.position - 1), label=TAG
-        )
+    # A bot can only place a role strictly below its own top role, so the
+    # ceiling is `top - 1`, and position 0 does not exist: a bot whose top role
+    # sits at 1 has nowhere to put it. Clamp instead of asking Discord for an
+    # impossible move, which it answers with "Cannot move role to position 0 or
+    # below" and leaves the role at the bottom of the list.
+    ceiling = me.top_role.position - 1
+    if ceiling >= 1 and role.position != ceiling:
+        moved = await call(lambda: role.edit(position=ceiling), label=TAG)
+        if moved is FAILED:
+            log(TAG, f"{guild.id}: role left at position {role.position} (ceiling {ceiling})")
+    elif ceiling < 1:
+        log(TAG, f"{guild.id}: top role is at {me.top_role.position}, role cannot be lifted")
 
     members = [member for member in guild.members if member.id != bot.user.id]
 
