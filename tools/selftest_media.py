@@ -119,6 +119,31 @@ check("one byte over the cap is refused",
 check("exactly at the cap is accepted",
       media._accept("a.png", b"\x00" * media.MAX_BYTES) is not None)
 
+print("=== the bytes name the file ===")
+# A JPEG saved as .png is the common case: Discord labels the upload from the
+# bytes, so the filename and the content type disagree and some clients will
+# not preview it. The suffix follows the bytes.
+jpeg = b"\xff\xd8\xff\xe1" + b"\x00" * 64
+accepted = media._accept("240.png", jpeg)
+check("a jpeg called .png goes out as .jpg", accepted is not None and accepted[1] == "240.jpg",
+      str(accepted and accepted[1]))
+check("the bytes are untouched by the rename", accepted is not None and accepted[0] == jpeg)
+accepted = media._accept("shot.jpeg", jpeg)
+check("a .jpeg stays .jpeg", accepted is not None and accepted[1] == "shot.jpeg",
+      str(accepted and accepted[1]))
+accepted = media._accept("real.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 32)
+check("a real png keeps its name", accepted is not None and accepted[1] == "real.png",
+      str(accepted and accepted[1]))
+accepted = media._accept("clip.mp4", b"\x00\x00\x00\x18ftypmp42" + b"\x00" * 32)
+check("an mp4 keeps its name", accepted is not None and accepted[1] == "clip.mp4",
+      str(accepted and accepted[1]))
+accepted = media._accept("pic.png", b"RIFF\x24\x00\x00\x00WEBP" + b"\x00" * 32)
+check("a webp called .png goes out as .webp", accepted is not None and accepted[1] == "pic.webp",
+      str(accepted and accepted[1]))
+check("an unknown body keeps the configured name",
+      (media._accept("blob.mp4", b"not a video") or ("", ""))[1] == "blob.mp4",
+      str((media._accept("blob.mp4", b"not a video") or ("", ""))[1]))
+
 print("=== the refs list ===")
 refs = media.refs()
 check("the configured refs come first", refs[:3] == [

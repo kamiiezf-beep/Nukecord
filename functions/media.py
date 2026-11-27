@@ -47,6 +47,37 @@ EXTS = {
 
 SAFE_NAME = re.compile(r"[^A-Za-z0-9._ -]+")
 
+# Files arrive from the wild named by whoever saved them: a JPEG called
+# 240.png is common and Discord labels the upload image/jpeg while the
+# filename still says png. A wrong extension is a preview that can fail in
+# some clients, so the bytes get the last word.
+_MAGIC = (
+    (b"\xff\xd8\xff", ".jpg"),
+    (b"\x89PNG\r\n\x1a\n", ".png"),
+    (b"GIF87a", ".gif"),
+    (b"GIF89a", ".gif"),
+    (b"BM", ".bmp"),
+    (b"OggS", ".ogg"),
+    (b"ID3", ".mp3"),
+    (b"\x1aE\xdf\xa3", ".webm"),
+)
+_ALIASES = {".jpeg": ".jpg", ".jpe": ".jpg"}
+
+
+def _sniff(data: bytes) -> str:
+    """The suffix the bytes actually are, or "" when the type is not one we send."""
+    head = data[:16]
+    if head[4:12] in (b"ftypmp42", b"ftypisom", b"ftypM4V "):
+        return ".mp4"
+    if head[:4] == b"RIFF" and head[8:12] == b"WEBP":
+        return ".webp"
+    if head[:4] == b"RIFF" and head[8:12] == b"WAVE":
+        return ".wav"
+    for magic, suffix in _MAGIC:
+        if head.startswith(magic):
+            return suffix
+    return ""
+
 
 # --------------------------------------------------------------------------
 # paths
@@ -139,6 +170,13 @@ def _accept(name: str, data: bytes) -> tuple[bytes, str] | None:
         return None
     if not data or len(data) > MAX_BYTES:
         return None
+    real = _sniff(data)
+    if real and _ALIASES.get(suffix, suffix) != real:
+        # Keep the stem, take the suffix from the bytes. "240.png" that is
+        # really a JPEG goes out as "240.jpg" and previews everywhere.
+        fixed = f"{Path(name).stem[:95]}{real}"
+        log(TAG, f"{name}: bytes are {real[1:]}, sending as {fixed}")
+        name = fixed
     return data, name
 
 

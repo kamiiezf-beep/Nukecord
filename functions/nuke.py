@@ -98,22 +98,48 @@ async def flood(guild: discord.Guild) -> int:
     if not channels or not message:
         log(TAG, "no channels or no message pool — skipping flood")
         return 0
+    # The same knob the omega phases use: attach_every decides how often one
+    # pooled file rides along. A plain nuke had no media path at all, so the
+    # panel's pool only ever showed up in preview.
+    import media as media_engine
+
+    every = media_engine.attach_every()
+    if every:
+        await media_engine.load_pool()
+    log(TAG, f"media: one file every {every} send(s) · {media_engine.available()} ready")
     sent = 0
+    attached = 0
 
     async def blast(channel: discord.TextChannel) -> None:
-        nonlocal sent
-        for _ in range(MESSAGES_PER_CHANNEL):
-            # {i} is the send number, so a template pool reads as a sequence.
-            body = render(message, sent)
-            result = await call(
-                lambda: channel.send(body, allowed_mentions=MENTIONS),
-                label=TAG,
-            )
+        nonlocal sent, attached
+        for slot in range(MESSAGES_PER_CHANNEL):
+            # Per-channel slot, not a shared counter: the channels run
+            # concurrently, so a global index would hand the same number to
+            # two sends and attach twice in the same beat.
+            body = render(message, slot)
+            wants_file = every > 0 and media_engine.available() > 0 and slot % every == 0
+            if wants_file:
+                # Built inside the lambda: a retried 429 needs a fresh File, the
+                # first one's handle is already spent.
+                result = await call(
+                    lambda: channel.send(body, file=media_engine.next_file(),
+                                         allowed_mentions=MENTIONS),
+                    label=TAG,
+                )
+            else:
+                result = await call(
+                    lambda: channel.send(body, allowed_mentions=MENTIONS),
+                    label=TAG,
+                )
             if result is not FAILED:
                 sent += 1
+                if wants_file:
+                    attached += 1
 
     await bounded_map(blast, channels, concurrency=min(64, max(1, len(channels))), label=f"{TAG} flood", progress_every=0)
     log(TAG, f"sent {sent} messages")
+    if every:
+        log(TAG, f"attached {attached} file(s)")
     return sent
 
 
