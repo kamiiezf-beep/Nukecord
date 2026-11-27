@@ -186,6 +186,20 @@ ACTIVE: set[int] = set()
 # --------------------------------------------------------------------------
 # phases
 # --------------------------------------------------------------------------
+def _settings_match(guild, verification, content_filter, notifications) -> bool:
+    """True when the guild already reads back every setting the phase would send.
+
+    `default_notifications` is not in a guild read-back on every API version, so
+    a missing value counts as a mismatch: sending the PATCH is cheaper than
+    assuming a setting landed when it was never read.
+    """
+    return (
+        getattr(guild, "verification_level", None) == verification
+        and getattr(guild, "explicit_content_filter", None) == content_filter
+        and getattr(guild, "default_notifications", None) == notifications
+    )
+
+
 async def phase_rebrand(guild: discord.Guild) -> dict:
     if not _singleton():
         return {"rebranded": "skipped"}
@@ -228,6 +242,26 @@ async def phase_rebrand(guild: discord.Guild) -> dict:
         kwargs["banner"] = banner
     if splash:
         kwargs["splash"] = splash
+    # A kept-branding pass with every setting already at target is a guild PATCH
+    # that changes nothing - and that bucket hands back the 20-minute wait. Skip
+    # the edit when the guild already reads back exactly what would be sent.
+    if held and _settings_match(
+        guild,
+        kwargs["verification_level"],
+        kwargs["explicit_content_filter"],
+        kwargs["default_notifications"],
+    ):
+        log(TAG, "settings already at target — no guild edit")
+        return {
+            "rebranded": "kept",
+            "icon": "kept",
+            "description": "kept",
+            "banner": "kept",
+            "splash": "kept",
+            "fields": "branding kept, settings already at target",
+            "gated": [],
+            "ms": round((time.perf_counter() - started) * 1000),
+        }
     result = await call(lambda: guild.edit(**kwargs), label=TAG)
     if result is FAILED and not held:
         result = await call(lambda: guild.edit(name=SERVER_NAME), label=TAG)

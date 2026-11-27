@@ -48,6 +48,8 @@ write_config()
 os.environ["CONFIG_PATH"] = str(CONFIG)
 os.environ["MEDIA_DIR"] = str(WORK / "media")
 
+import discord  # noqa: E402
+
 import nuke  # noqa: E402
 import omega  # noqa: E402
 import purge  # noqa: E402
@@ -75,6 +77,10 @@ class FakeGuild:
         self.name = "GETFUCKED"
         self.description = "FUCKIG"
         self.features = list(features)
+        # Absent read-back fields: every kept pass sends the settings PATCH.
+        self.verification_level = None
+        self.explicit_content_filter = None
+        self.default_notifications = None
         self.edits: list[dict] = []
 
     async def edit(self, **kwargs):
@@ -160,6 +166,28 @@ def test_omega() -> None:
     check("and the report is a plain success", report.get("rebranded") is True, str(report))
 
 
+def test_omega_noop() -> None:
+    print("=== a kept pass with nothing to change sends no edit ===")
+    write_config(keep_branding=True)
+    guild = FakeGuild()
+    guild.verification_level = discord.VerificationLevel.none
+    guild.explicit_content_filter = discord.ContentFilter.disabled
+    guild.default_notifications = discord.NotificationLevel.all_messages
+    report, said = quiet(omega.phase_rebrand(guild))
+    check("no guild PATCH", not guild.edits, str(guild.edits))
+    check("the report says the settings were already there",
+          "already at target" in report.get("fields", ""), str(report.get("fields")))
+    check("and the log says so too", "already at target" in said, said.strip()[:120])
+
+    # One setting off and the edit has to go out again.
+    guild = FakeGuild()
+    guild.verification_level = discord.VerificationLevel.none
+    guild.explicit_content_filter = discord.ContentFilter.disabled
+    guild.default_notifications = discord.NotificationLevel.only_mentions
+    report, _ = quiet(omega.phase_rebrand(guild))
+    check("a drifted setting sends the edit", len(guild.edits) == 1, str(guild.edits))
+
+
 def test_community_floor() -> None:
     print("=== community guild keeps its floor ===")
     write_config(keep_branding=True)
@@ -177,6 +205,7 @@ def main() -> int:
     test_nuke()
     test_purge()
     test_omega()
+    test_omega_noop()
     test_community_floor()
     print()
     print(f"{PASSED} passed, {FAILED_CHECKS} failed")
