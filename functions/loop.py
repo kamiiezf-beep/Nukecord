@@ -13,7 +13,7 @@ import os
 
 import discord
 
-from core import bounded_map, call, channel_snapshot, log, render, undeletable_channel_ids
+from core import FAILED, RATELIMIT_WAIT, bounded_map, call, channel_snapshot, log, render, undeletable_channel_ids
 from settings import (
     TOKEN,
     get_channel_count,
@@ -48,7 +48,7 @@ def _cycles(key: str) -> int:
 CYCLES = _cycles("LOOP_CYCLES")
 
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def one_cycle(guild: discord.Guild) -> None:
@@ -85,17 +85,41 @@ async def one_cycle(guild: discord.Guild) -> None:
         log(TAG, "no channel message configured — cycle empty")
         return
 
+    import media as media_engine
+
+    every = media_engine.attach_every()
+    if every:
+        await media_engine.load_pool()
+
     fresh = [c for c in guild.channels if isinstance(c, discord.TextChannel)]
+    files = 0
+    sends = 0
 
     async def blast(channel: discord.TextChannel) -> None:
-        for index in range(MESSAGES_PER_CHANNEL):
-            body = render(message, index)
-            await call(
-                lambda: channel.send(body, allowed_mentions=MENTIONS), label=TAG
-            )
+        nonlocal files, sends
+        for slot in range(MESSAGES_PER_CHANNEL):
+            body = render(message, slot)
+            wants_file = every > 0 and media_engine.available() > 0 and slot % every == 0
+            if wants_file:
+                result = await call(
+                    lambda: channel.send(body, file=media_engine.next_file(),
+                                         allowed_mentions=MENTIONS),
+                    label=TAG,
+                )
+            else:
+                result = await call(
+                    lambda: channel.send(body, allowed_mentions=MENTIONS), label=TAG
+                )
+            if result is not FAILED:
+                sends += 1
+                if wants_file:
+                    files += 1
 
     await bounded_map(blast, fresh, concurrency=min(64, max(1, len(fresh))), label=f"{TAG} flood", progress_every=0)
-    log(TAG, f"cycle done — {created} channels, {created * MESSAGES_PER_CHANNEL} messages")
+    # Count the sends, not created x 10: a channel the server will not let us
+    # delete stays in the flood, and the old line reported a number nobody saw.
+    log(TAG, f"cycle done — {created} channels, {sends} messages"
+             + (f", {files} file(s)" if every else ""))
 
 
 async def nuke_loop(guild: discord.Guild) -> None:

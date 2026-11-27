@@ -13,13 +13,13 @@ import asyncio
 
 import discord
 
-from core import all_members, bounded_map, call, log
+from core import RATELIMIT_WAIT, all_members, bounded_map, call, log
 from settings import TOKEN, ban_member, get_speed_preset
 
 TAG = "[SILENT]"
 speeds = get_speed_preset()
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def ban_wave(guild: discord.Guild) -> int:

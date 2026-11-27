@@ -32,6 +32,7 @@ __all__ = [
     "FAILED",
     "GOVERNOR",
     "Governor",
+    "RATELIMIT_WAIT",
     "THROUGHPUT",
     "Throughput",
     "all_members",
@@ -58,6 +59,13 @@ class _Failed:
 
 
 FAILED = _Failed()
+
+# A guild-level bucket can hand back a retry_after in the thousands of seconds
+# (a rename/icon PATCH after repeated edits). discord.py would sleep it out
+# inside the call, so a single rebrand froze a whole nuke for 22 minutes. Past
+# this ceiling the 429 surfaces as RateLimited, call() gives up, and the module
+# moves on to the work that still matters.
+RATELIMIT_WAIT = 60.0
 
 # Why a call came back FAILED. Forbidden is terminal and quiet on purpose - a
 # run that bans a server's owner would otherwise print a line per member - but
@@ -272,6 +280,13 @@ async def call(
             return result
         except discord.RateLimited as exc:
             delay = float(getattr(exc, "retry_after", 1.0)) + 0.25
+            if delay > RATELIMIT_WAIT:
+                # The bucket is longer than anything worth waiting out: the
+                # work behind this call still has to run, so it fails now.
+                if label:
+                    log(label, f"rate limited for {int(delay)}s — gave up on this call")
+                THROUGHPUT.record("fail")
+                return FAILED
             GOVERNOR.penalize(delay)
             # No extra sleep: the governor already refuses to hand out a token
             # until the penalty window closes, so sleeping here only doubles
@@ -286,7 +301,13 @@ async def call(
         except discord.HTTPException as exc:
             last = exc
             if exc.status == 429:
-                GOVERNOR.penalize(_retry_after(exc))
+                delay = _retry_after(exc)
+                if delay > RATELIMIT_WAIT:
+                    if label:
+                        log(label, f"rate limited for {int(delay)}s — gave up on this call")
+                    THROUGHPUT.record("fail")
+                    return FAILED
+                GOVERNOR.penalize(delay)
                 await asyncio.sleep(0.05)
                 continue
             if 500 <= int(exc.status) < 600:

@@ -15,6 +15,7 @@ import discord
 
 from core import (
     FAILED,
+    RATELIMIT_WAIT,
     all_members,
     bounded_map,
     call,
@@ -27,7 +28,7 @@ from settings import TOKEN, ban_member, get_server_name, load_guild_icon
 TAG = "[PURGE]"
 SERVER_NAME = get_server_name()
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 def _cycles(key: str) -> int:

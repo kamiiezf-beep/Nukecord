@@ -22,6 +22,7 @@ import discord
 from core import (
     FAILED,
     GOVERNOR,
+    RATELIMIT_WAIT,
     THROUGHPUT,
     all_members,
     bounded_map,
@@ -171,7 +172,7 @@ def _phase_plan() -> list[str]:
 
 
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents, proxy=client_proxy())
+bot = discord.Client(intents=intents, proxy=client_proxy(), max_ratelimit_timeout=RATELIMIT_WAIT)
 ACTIVE: set[int] = set()
 
 

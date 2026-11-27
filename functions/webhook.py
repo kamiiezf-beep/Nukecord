@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, bounded_map, call, log, pick, render
+from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log, pick, render
 from settings import TOKEN, format_webhook_name, get_webhook_avatar, get_webhook_messages, get_webhook_name
 
 TAG = "[WEBHOOK]"
@@ -23,7 +23,7 @@ BURST = 30
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def flood_channel(channel: discord.TextChannel) -> int:
@@ -33,18 +33,31 @@ async def flood_channel(channel: discord.TextChannel) -> int:
     if hook is FAILED:
         return 0
 
+    # A webhook with its own avatar and a pooled image is the whole look; the
+    # same attach_every knob as the flood phases decides how often one rides.
+    import media as media_engine
+
+    every = media_engine.attach_every()
+    if every:
+        await media_engine.load_pool()
+
     sent = 0
     for index in range(BURST):
-        extra = {"avatar_url": AVATAR} if AVATAR else {}
-        result = await call(
-            lambda slot=index, more=extra: hook.send(
+        wants_file = every > 0 and media_engine.available() > 0 and index % every == 0
+
+        def send_one(slot: int = index, with_file: bool = wants_file):
+            more: dict = {"avatar_url": AVATAR} if AVATAR else {}
+            # Built per attempt: a 429 retry must not resend a spent File.
+            if with_file:
+                more["file"] = media_engine.next_file()
+            return hook.send(
                 content=render(pick(POOL), slot),
                 username=format_webhook_name()[:80],
                 allowed_mentions=MENTIONS,
                 **more,
-            ),
-            label=TAG,
-        )
+            )
+
+        result = await call(send_one, label=TAG)
         if result is not FAILED:
             sent += 1
     await call(lambda: hook.delete(), label=TAG)

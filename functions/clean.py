@@ -10,12 +10,12 @@ from __future__ import annotations
 
 import discord
 
-from core import FAILED, bounded_map, call, log
+from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log
 from settings import TOKEN
 
 TAG = "[CLEAN]"
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def clean_exit(guild: discord.Guild) -> bool:

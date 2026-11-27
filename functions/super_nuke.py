@@ -18,6 +18,7 @@ import discord
 from core import (
     FAILED,
     GOVERNOR,
+    RATELIMIT_WAIT,
     THROUGHPUT,
     bounded_map,
     call,
@@ -54,7 +55,7 @@ END = min(START + CHANNELS_PER_BOT, TOTAL_CHANNELS)
 
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def clear_deck(guild: discord.Guild, snapshot: list | None = None) -> None:

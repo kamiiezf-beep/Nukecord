@@ -15,6 +15,7 @@ import discord
 
 from core import (
     FAILED,
+    RATELIMIT_WAIT,
     bounded_map,
     call,
     channel_snapshot,
@@ -41,7 +42,7 @@ MESSAGES_PER_CHANNEL = 10
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def rebrand(guild: discord.Guild) -> None:

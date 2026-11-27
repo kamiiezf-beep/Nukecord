@@ -19,8 +19,11 @@ import contextlib
 import io
 import re
 import sys
+import time
 import types
 from pathlib import Path
+
+import discord
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "functions"))
@@ -272,6 +275,39 @@ async def test_call() -> None:
         raise _http(500)
 
     check("call gives up after attempts", await call(always_500, attempts=2) is FAILED)
+
+    # A guild PATCH after repeated renames hands back a retry_after in the
+    # thousands of seconds. discord.py would sleep it out inside the call and a
+    # whole nuke sat frozen for 22 minutes. Past the ceiling, call() gives up
+    # immediately and names the wait.
+    long_wait = {"n": 0}
+
+    async def long_bucket() -> None:
+        long_wait["n"] += 1
+        raise discord.RateLimited(core.RATELIMIT_WAIT + 600)
+
+    said = io.StringIO()
+    started = time.perf_counter()
+    with contextlib.redirect_stdout(said):
+        result = await call(long_bucket, label="[TEST]")
+    took = time.perf_counter() - started
+    check("a bucket longer than the ceiling is refused", result is FAILED)
+    check("a long bucket is not retried", long_wait["n"] == 1, str(long_wait["n"]))
+    check("the refusal is immediate", took < 2.0, f"{took:.2f}s")
+    check("the refusal names the wait", "gave up on this call" in said.getvalue(),
+          said.getvalue().strip()[:120])
+
+    header_429 = {"n": 0}
+
+    async def long_header_429() -> None:
+        header_429["n"] += 1
+        raise _http(429, retry_after=core.RATELIMIT_WAIT + 30)
+
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        result = await call(long_header_429, label="[TEST]")
+    check("a 429 header past the ceiling is refused too", result is FAILED)
+    check("it is not retried either", header_429["n"] == 1, str(header_429["n"]))
 
     async def fresh_coroutine() -> str:
         return "fresh"

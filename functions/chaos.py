@@ -13,13 +13,13 @@ import asyncio
 
 import discord
 
-from core import FAILED, bounded_map, call, log
+from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log
 from settings import TOKEN
 
 TAG = "[CHAOS]"
 ROLE_NAME = "Member"
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def inject(guild: discord.Guild) -> int:

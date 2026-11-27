@@ -12,7 +12,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, all_members, bounded_map, call, log, pick, render
+from core import FAILED, RATELIMIT_WAIT, all_members, bounded_map, call, log, pick, render
 from settings import TOKEN, get_dm_messages, get_speed_preset
 
 TAG = "[DM]"
@@ -20,7 +20,7 @@ POOL = get_dm_messages()
 speeds = get_speed_preset()
 
 intents = discord.Intents.all()
-bot = discord.Client(intents=intents)
+bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 def build_embed(text: str) -> discord.Embed:
