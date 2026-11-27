@@ -59,6 +59,22 @@ class _Failed:
 
 FAILED = _Failed()
 
+# Why a call came back FAILED. Forbidden is terminal and quiet on purpose - a
+# run that bans a server's owner would otherwise print a line per member - but
+# a silent FAILED leaves the panel saying "1 failed" with no reason, which is
+# the one thing the operator needs. The first few refusals per label speak.
+_TERMINAL_WHY: dict[str, int] = {}
+_TERMINAL_LIMIT = 3
+
+
+def _note_terminal(label: str, what: str) -> None:
+    """Say why the first few terminal refusals per label happened, then hush."""
+    key = f"{label}|{what}"
+    seen = _TERMINAL_WHY.get(key, 0) + 1
+    _TERMINAL_WHY[key] = seen
+    if seen <= _TERMINAL_LIMIT and label:
+        log(label, f"{what} (1 of many — this line prints {_TERMINAL_LIMIT} times)")
+
 
 def log(tag: str, message: str) -> None:
     """Unbuffered line so the GUI console sees progress immediately."""
@@ -261,7 +277,11 @@ async def call(
             # until the penalty window closes, so sleeping here only doubles
             # this coroutine's wait without protecting the bucket.
             await asyncio.sleep(0.05)
-        except (discord.Forbidden, discord.NotFound):
+        except (discord.Forbidden, discord.NotFound) as exc:
+            # Terminal: retrying cannot fix a refusal. Name the first few so the
+            # summary's "N failed" has a why behind it.
+            what = "refused" if isinstance(exc, discord.Forbidden) else "gone"
+            _note_terminal(label, f"{what}: {str(exc)[:120]}")
             return FAILED
         except discord.HTTPException as exc:
             last = exc

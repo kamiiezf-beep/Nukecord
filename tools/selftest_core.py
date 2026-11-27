@@ -15,6 +15,8 @@ expectation that broke, and the process exits 1 so a build script can gate on it
 from __future__ import annotations
 
 import asyncio
+import contextlib
+import io
 import re
 import sys
 import types
@@ -217,6 +219,27 @@ async def test_call() -> None:
 
     check("call treats NotFound as terminal", await call(notfound) is FAILED)
     check("call does not retry NotFound", calls["n"] == 1, str(calls["n"]))
+
+    # A silent FAILED leaves the panel saying "1 failed" with no reason. The
+    # first few terminal refusals per label speak, the rest stay quiet so a run
+    # that hits 400 closed DMs does not print 400 lines.
+    async def refused() -> None:
+        raise _http(403)
+
+    core._TERMINAL_WHY.clear()
+    first = io.StringIO()
+    with contextlib.redirect_stdout(first):
+        await call(refused, label="[TEST]")
+    said = first.getvalue()
+    check("a labelled Forbidden says why it failed", "refused:" in said, said.strip()[:120])
+    quiet = io.StringIO()
+    with contextlib.redirect_stdout(quiet):
+        for _ in range(core._TERMINAL_LIMIT + 2):
+            await call(refused, label="[TEST]")
+    repeats = [line for line in quiet.getvalue().splitlines() if line.strip()]
+    check("the same refusal stops printing after the limit",
+          len(repeats) == core._TERMINAL_LIMIT - 1, f"{len(repeats)} line(s): {repeats[:2]}")
+    core._TERMINAL_WHY.clear()
 
     attempts = {"n": 0}
 
