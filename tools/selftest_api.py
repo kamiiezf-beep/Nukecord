@@ -772,6 +772,15 @@ check("the text-only retry keeps name and about",
       set(A.split_text_payload(full)) == {"name", "description"}, str(A.split_text_payload(full)))
 check("a payload with no text leaves nothing to retry",
       A.split_text_payload({"icon": "data:x"}) == {}, str(A.split_text_payload({"icon": "data:x"})))
+# A cleared about text has to be sent as a clear, not skipped. A cleared name is
+# never sent, because Discord refuses an empty guild name.
+check("a blank description is sent so it can clear",
+      A.brand_text_payload({"server_name": "n", "server_description": ""}) ==
+      {"name": "n", "description": ""},
+      str(A.brand_text_payload({"server_name": "n", "server_description": ""})))
+check("a blank name is never sent",
+      A.brand_text_payload({"server_name": "  "}) == {},
+      str(A.brand_text_payload({"server_name": "  "})))
 status, payload = call(A.api_brand_pull, {})
 check("pulling with no server picked is a 400", status == 400, f"{status} {payload}")
 check("the pull refusal says to pick a server",

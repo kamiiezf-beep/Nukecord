@@ -354,6 +354,24 @@ async def api_content(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "saved": saved, "content": content_snapshot(cfg)})
 
 
+def brand_text_payload(cfg: dict) -> dict[str, str]:
+    """The text fields a brand apply sends, and the blank description rule.
+
+    A name cannot be empty, so a blank name is simply not sent. A description
+    can, and a cleared about text has to reach Discord as a clear — omitting
+    it would leave the old text in place with the panel showing nothing.
+    """
+    payload: dict[str, str] = {}
+    for key in BRAND_TEXT:
+        value = str(cfg.get(key) or "").strip()[: BRAND_TEXT_LIMIT[key]]
+        field = "name" if key == "server_name" else "description"
+        if key == "server_description" and key in cfg:
+            payload[field] = value
+        elif value:
+            payload[field] = value
+    return payload
+
+
 def split_text_payload(payload: dict[str, str]) -> dict[str, str]:
     """The fields a guild PATCH can send while the image bucket is closed."""
     return {key: value for key, value in payload.items() if key in ("name", "description")}
@@ -445,12 +463,8 @@ async def api_brand(request: web.Request) -> web.Response:
     if not guild_id:
         return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
 
-    payload: dict[str, str] = {}
+    payload: dict[str, str] = brand_text_payload(cfg)
     skipped: dict[str, str] = {}
-    for key in BRAND_TEXT:
-        value = str(cfg.get(key) or "").strip()[: BRAND_TEXT_LIMIT[key]]
-        if value:
-            payload["name" if key == "server_name" else "description"] = value
     for field, key in BRAND_ASSETS.items():
         raw = str(cfg.get(key) or "").strip()
         if not raw:
@@ -553,7 +567,12 @@ async def api_brand(request: web.Request) -> web.Response:
         if plain:
             parts.append(" + ".join(plain) + " dropped")
         if gated:
-            parts.append(" + ".join(gated) + " needs boosts")
+            # Name the tier, not just the wall: a banner needs tier 2 and a
+            # splash tier 1, so "tier 0/2" tells Olivia how far the guild is.
+            tier = now.get("premium_tier")
+            need = 2 if "banner" in gated else 1
+            suffix = f" (tier {tier}/{need})" if isinstance(tier, int) else ""
+            parts.append(" + ".join(gated) + f" needs boosts{suffix}")
     for field, why in skipped.items():
         parts.append(f"{field} {why}")
     line = " · ".join(parts) or "nothing applied"
