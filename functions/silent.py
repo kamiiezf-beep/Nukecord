@@ -28,15 +28,25 @@ async def ban_wave(guild: discord.Guild) -> int:
         log(TAG, f"{guild.id}: no ban permission")
         return 0
 
+    members = await all_members(guild)
     targets = [
         member
-        for member in await all_members(guild)
+        for member in members
         if member.id != bot.user.id
         and not member.guild_permissions.administrator
         and not member.guild_permissions.manage_guild
     ]
     if not targets:
-        log(TAG, f"{guild.id}: no targets")
+        # "no targets" alone cannot be told apart from a broken member read.
+        # Name what was walked and why each one was skipped.
+        bots = sum(1 for m in members if m.bot)
+        protected = sum(
+            1 for m in members
+            if not m.bot and m.id != bot.user.id
+            and (m.guild_permissions.administrator or m.guild_permissions.manage_guild)
+        )
+        log(TAG, f"{guild.id}: no targets — walked {len(members)} member(s): "
+                 f"{bots} bot(s), {protected} admin/manage_guild, 0 open")
         return 0
 
     log(TAG, f"{guild.id}: banning {len(targets)}")

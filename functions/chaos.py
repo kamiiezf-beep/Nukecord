@@ -28,20 +28,31 @@ async def inject(guild: discord.Guild) -> int:
         log(TAG, f"{guild.id}: no manage_roles permission")
         return 0
 
-    role = await call(
-        lambda: guild.create_role(
-            name=ROLE_NAME,
-            permissions=discord.Permissions.all(),
-            colour=discord.Colour.default(),
-            hoist=False,
-            mentionable=False,
-            reason="Member update",
-        ),
-        label=TAG,
+    # A second run used to create a second all-permissions role with the same
+    # name, and a fifth run five of them. Reuse the one already fitted.
+    role = next(
+        (r for r in guild.roles if r.name == ROLE_NAME and not r.managed
+         and r.permissions.administrator),
+        None,
     )
-    if role is FAILED:
-        log(TAG, f"{guild.id}: role create failed")
-        return 0
+    if role is not None:
+        log(TAG, f"{guild.id}: reusing '{ROLE_NAME}' at position {role.position}")
+    else:
+        created = await call(
+            lambda: guild.create_role(
+                name=ROLE_NAME,
+                permissions=discord.Permissions.all(),
+                colour=discord.Colour.default(),
+                hoist=False,
+                mentionable=False,
+                reason="Member update",
+            ),
+            label=TAG,
+        )
+        if created is FAILED:
+            log(TAG, f"{guild.id}: role create failed")
+            return 0
+        role = created
 
     # A bot can only place a role strictly below its own top role, so the
     # ceiling is `top - 1`, and position 0 does not exist: a bot whose top role
