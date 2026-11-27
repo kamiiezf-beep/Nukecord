@@ -99,6 +99,7 @@ function seedMedia() {
     webhook_messages: (content.webhook_messages || []).slice(),
     webhook_name: content.webhook_name || "",
     webhook_avatar: content.webhook_avatar || "",
+    keep_branding: Boolean(content.keep_branding),
     attach_every: content.attach_every || 0,
     brand: {
       server_name: (content.brand && content.brand.server_name) || "",
@@ -120,6 +121,7 @@ function contentBlock() {
     attach_every: mediaState.attach_every,
     webhook_name: mediaState.webhook_name,
     webhook_avatar: mediaState.webhook_avatar || "",
+    keep_branding: Boolean(mediaState.keep_branding),
     brand: { ...mediaState.brand },
     files: mediaState.files.map((file) => ({ ...file })),
     limits: { ...CONTENT_LIMITS },
@@ -423,6 +425,10 @@ async function route(req, res) {
       }
       mediaState.webhook_avatar = avatar;
       saved.webhook_avatar = avatar;
+    }
+    if ("keep_branding" in body) {
+      mediaState.keep_branding = Boolean(body.keep_branding);
+      saved.keep_branding = mediaState.keep_branding;
     }
     if ("attach_every" in body) {
       const every = Number(body.attach_every);

@@ -23,7 +23,7 @@ from core import (
     log,
     undeletable_channel_ids,
 )
-from settings import TOKEN, ban_member, get_server_name, load_guild_icon
+from settings import TOKEN, ban_member, get_server_name, keep_branding, load_guild_icon
 
 TAG = "[PURGE]"
 SERVER_NAME = get_server_name()
@@ -43,6 +43,9 @@ LOCKDOWN_CYCLES = _cycles("LOCKDOWN_CYCLES")
 
 
 async def rebrand(guild: discord.Guild) -> bool:
+    if keep_branding():
+        log(TAG, "branding kept — keep_branding is on")
+        return False
     icon = load_guild_icon("purge.png")
     kwargs: dict = {"name": SERVER_NAME, "description": ""}
     if icon:

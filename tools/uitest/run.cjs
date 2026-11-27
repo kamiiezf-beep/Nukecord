@@ -478,10 +478,29 @@ async function main() {
     String(savedPool.webhook_name));
   check("save sends the webhook avatar", savedPool.webhook_avatar === "https://cdn.test/hook.png",
     String(savedPool.webhook_avatar));
+  // The default leaves branding alone (0). Switching it asks the server to keep
+  // whatever name and icon the guild already has during runs.
+  check("branding is left alone by default", savedPool.keep_branding === false,
+    String(savedPool.keep_branding));
   check("the box count follows the save", (await textOf("#content-channel-count")) === "2",
     await textOf("#content-channel-count"));
   check("a toast confirms the save",
     (await waitForCount(".toast")) >= 1, String(await count(".toast")));
+  const picked = await d.evaluate(`(() => {
+    const el = document.querySelector("#brand-keep");
+    if (!el) return "missing";
+    el.value = "1";
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return el.value;
+  })()`);
+  check("the branding select can read 1", picked === "1", String(picked));
+  await d.click({ selector: "#btn-content-save" });
+  await sleep(500);
+  const keptWrite = (await recordedFor("/api/content")).pop()?.body || {};
+  check("keeping branding is saved", keptWrite.keep_branding === true,
+    String(keptWrite.keep_branding));
+  check("the select keeps the saved value", (await d.evaluate('document.querySelector("#brand-keep").value')) === "1",
+    await d.evaluate('document.querySelector("#brand-keep").value'));
 
   await d.click({ selector: "#content-attach-every" });
   await d.type({ selector: "#content-attach-every" }, "5", { clear: true });

@@ -262,6 +262,7 @@ def content_snapshot(cfg: dict | None = None) -> dict:
         "attach_every": max(0, min(_int_or(omega.get("attach_every")), 100)),
         "webhook_name": str(cfg.get("webhook_name") or "").strip()[:80],
         "webhook_avatar": str(cfg.get("webhook_avatar") or "").strip()[:400],
+        "keep_branding": bool(cfg.get("keep_branding")),
         "brand": {
             **{
                 key: str(cfg.get(key) or "").strip()[:BRAND_TEXT_LIMIT[key]]
@@ -321,6 +322,10 @@ async def api_content(request: web.Request) -> web.Response:
                 status=400)
         cfg["webhook_avatar"] = value
         saved["webhook_avatar"] = value
+    if "keep_branding" in body:
+        value = bool(body.get("keep_branding"))
+        cfg["keep_branding"] = value
+        saved["keep_branding"] = value
     if "attach_every" in body:
         try:
             every = max(0, min(int(body["attach_every"]), 100))

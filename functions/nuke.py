@@ -31,6 +31,7 @@ from settings import (
     get_channel_name,
     get_server_icon_path_from_env,
     get_server_name,
+    keep_branding,
     load_guild_icon,
 )
 
@@ -46,6 +47,9 @@ bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def rebrand(guild: discord.Guild) -> None:
+    if keep_branding():
+        log(TAG, "branding kept — keep_branding is on")
+        return
     custom_icon = get_server_icon_path_from_env()
     icon = load_guild_icon("nuke_bot.png", user_icon_path=custom_icon)
     kwargs: dict = {"name": SERVER_NAME}

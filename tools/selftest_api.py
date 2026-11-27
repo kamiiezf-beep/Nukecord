@@ -712,6 +712,20 @@ status, payload = call(A.api_content, {"webhook_avatar": ""})
 check("an empty avatar clears it", status == 200 and on_disk().get("webhook_avatar") == "",
       f"{status} {on_disk().get('webhook_avatar')}")
 
+# Branding during runs: off by default, and a saved true reaches the file the
+# engine reads, so a nuke leaves the guild's own name and icon alone.
+status, payload = call(A.api_content, {})
+check("branding is rewritten by default", A.content_snapshot()["keep_branding"] is False,
+      str(A.content_snapshot().get("keep_branding")))
+status, payload = call(A.api_content, {"keep_branding": True})
+check("keep_branding round-trips", status == 200
+      and on_disk().get("keep_branding") is True
+      and payload["content"]["keep_branding"] is True,
+      f"{status} {on_disk().get('keep_branding')}")
+status, payload = call(A.api_content, {"keep_branding": False})
+check("it can be turned off again", status == 200 and on_disk().get("keep_branding") is False,
+      f"{status} {on_disk().get('keep_branding')}")
+
 print("=== brand: name, about, and the three image paths ===")
 status, payload = call(A.api_content, {"brand": {
     "server_name": "  brand-pass  ",

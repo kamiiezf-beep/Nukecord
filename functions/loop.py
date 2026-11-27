@@ -20,6 +20,7 @@ from settings import (
     get_channel_msg,
     get_channel_name,
     get_server_name,
+    keep_branding,
     load_guild_icon,
 )
 
@@ -52,11 +53,12 @@ bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def one_cycle(guild: discord.Guild) -> None:
-    icon = load_guild_icon("nuke_bot.png")
-    kwargs: dict = {"name": SERVER_NAME}
-    if icon:
-        kwargs["icon"] = icon
-    await call(lambda: guild.edit(**kwargs), label=TAG)
+    if not keep_branding():
+        icon = load_guild_icon("nuke_bot.png")
+        kwargs: dict = {"name": SERVER_NAME}
+        if icon:
+            kwargs["icon"] = icon
+        await call(lambda: guild.edit(**kwargs), label=TAG)
 
     keep = undeletable_channel_ids(guild)
     channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]

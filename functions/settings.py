@@ -125,6 +125,16 @@ def get_channel_count(default=250):
     return get_int("channel_count", default, 1, 250)
 
 
+def keep_branding() -> bool:
+    """True when a run must leave the guild's name and icon as they are.
+
+    Every rebrand is a guild PATCH, and that bucket is the one that hands back
+    a 20-minute retry_after. An operator who set the branding from the panel
+    does not want a nuke renaming the server under it either.
+    """
+    return bool(load_config().get("keep_branding"))
+
+
 def get_channel_msg():
     """STRICT - Only GUI messages"""
     cfg = load_config()
