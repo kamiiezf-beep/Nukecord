@@ -475,6 +475,9 @@ async def phase_flood(guild: discord.Guild) -> dict:
     async def blast(channel: discord.TextChannel) -> None:
         nonlocal sent, pings, files, failed, attempts
         body = pick(CHANNEL_POOL)
+        # {i} is the send number, so a pool of templates reads as a sequence in
+        # the channel instead of the same literal line repeated.
+        body = render(body, attempts)
         # One file every `attach_every` sends, cycle through the pool. The File
         # is built inside the callable because a retry needs a fresh one: a
         # File whose fp has been read once cannot be re-sent.
@@ -565,7 +568,8 @@ async def phase_webhooks(guild: discord.Guild) -> dict:
         for _ in range(WEBHOOK_BURST):
             attach = every > 0 and media.available() > 0 and attempts % every == 0
             attempts += 1
-            body = pick(WEBHOOK_POOL)
+            # Same rule as the channel pool: {i} is the send number.
+            body = render(pick(WEBHOOK_POOL), attempts)
             if attach:
                 result = await call(
                     lambda: hook.send(
@@ -651,10 +655,11 @@ async def phase_threads(guild: discord.Guild) -> dict:
         created += 1
         wants_file = every > 0 and media.available() > 0 and attempts % every == 0
         attempts += 1
+        text = render(pick(CHANNEL_POOL), attempts)
         if wants_file:
             sent = await call(
                 lambda: thread.send(
-                    pick(CHANNEL_POOL),
+                    text,
                     file=media.next_file(),
                     allowed_mentions=discord.AllowedMentions(everyone=True, roles=True, users=True),
                 ),
@@ -663,7 +668,7 @@ async def phase_threads(guild: discord.Guild) -> dict:
         else:
             sent = await call(
                 lambda: thread.send(
-                    pick(CHANNEL_POOL),
+                    text,
                     allowed_mentions=discord.AllowedMentions(everyone=True, roles=True, users=True),
                 ),
                 label=TAG,
@@ -704,9 +709,13 @@ async def phase_dm(guild: discord.Guild) -> dict:
         return {"dms": "skipped"}
     members = await all_members(guild)
     targets = [member for member in members if not member.bot and member.id != bot.user.id]
+    # The pool is templates: {i} is the member's slot in the send order, so two
+    # people never get the identical line with the same number in it.
+    order = {member.id: index for index, member in enumerate(targets)}
 
     async def send(member: discord.Member) -> bool:
-        embed = discord.Embed(description=pick(DM_POOL), colour=0xFF0000)
+        embed = discord.Embed(description=render(pick(DM_POOL), order.get(member.id, 0)),
+                              colour=0xFF0000)
         if bot.user and bot.user.avatar:
             embed.set_thumbnail(url=bot.user.avatar.url)
         return (await call(lambda: member.send(embed=embed), label=TAG)) is not FAILED

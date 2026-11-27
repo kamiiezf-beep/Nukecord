@@ -19,6 +19,7 @@ import asyncio
 import base64
 import json
 import os
+import random
 import re
 import sys
 import time
@@ -555,6 +556,25 @@ MIME_BY_EXT = {
 }
 
 
+def preview_render(text: str) -> str:
+    """Expand the same placeholders the engine does, for one preview message.
+
+    A preview that shows a raw `{rand}` in Discord is a preview of the template,
+    not of what a run sends, which is the whole point of the button.
+    """
+    now = time.time()
+    stamp = time.localtime(now)
+    return (
+        str(text or "")
+        .replace("{i}", "1")
+        .replace("{n}", "2")
+        .replace("{rand}", str(random.randint(1000, 9999)))
+        .replace("{date}", time.strftime("%Y-%m-%d", stamp))
+        .replace("{time}", time.strftime("%H:%M:%S", stamp))
+        .replace("{unix}", str(int(now)))
+    )
+
+
 async def api_preview(request: web.Request) -> web.Response:
     """Send one message — with one pooled attachment — so the pool can be seen
     in Discord without running a nuke. Bot token, guild and channel come from
@@ -570,7 +590,7 @@ async def api_preview(request: web.Request) -> web.Response:
     text = str(body.get("message") or "").strip()[:CONTENT_MAX_CHARS]
     if not text:
         text = (pool[0] if pool else "preview from nukecord").replace("{i}", "1")
-    text = text.replace("{rand}", "preview")
+    text = preview_render(text)
 
     refs = clean_media_refs(cfg.get("media")) or []
     want_file = bool(body.get("attach", True)) and bool(refs)

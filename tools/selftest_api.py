@@ -761,6 +761,17 @@ check("the refusal names the missing token",
       "no bot token" in (payload.get("error") or ""), str(payload.get("error")))
 write_cfg({"channels": 10})
 
+print("=== preview: the placeholders a real run would expand ===")
+line = A.preview_render("nuked {i} / {n} / {rand} / {date} {time} {unix}")
+check("no placeholder survives a preview", "{" not in line, line)
+check("the send number is 1 and the next is 2", line.startswith("nuked 1 / 2 /"), line)
+check("the random slot is four digits", line.split(" / ")[2].isdigit()
+      and len(line.split(" / ")[2]) == 4, line)
+stamp = line.split(" / ")[-1]
+check("the date is a real date", len(stamp.split(" ")[0]) == 10, stamp)
+check("the unix stamp is seconds", stamp.split(" ")[-1].isdigit()
+      and len(stamp.split(" ")[-1]) == 10, stamp)
+
 print("=== media: upload, list, delete ===")
 for leftover in A.media_dir().glob("*") if A.media_dir().is_dir() else []:
     leftover.unlink()

@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, bounded_map, call, log, pick
+from core import FAILED, bounded_map, call, log, pick, render
 from settings import TOKEN, format_webhook_name, get_webhook_messages
 
 TAG = "[WEBHOOK]"
@@ -33,10 +33,10 @@ async def flood_channel(channel: discord.TextChannel) -> int:
         return 0
 
     sent = 0
-    for _ in range(BURST):
+    for index in range(BURST):
         result = await call(
-            lambda: hook.send(
-                content=pick(POOL),
+            lambda slot=index: hook.send(
+                content=render(pick(POOL), slot),
                 username=format_webhook_name()[:80],
                 allowed_mentions=MENTIONS,
             ),

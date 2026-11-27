@@ -415,17 +415,29 @@ async function open(url, { reuse = true } = {}) {
       target = await response.json();
     }
     let attached = null;
-    for (let attempt = 0; attempt < 30 && !attached; attempt++) {
+    // A fresh target can take a few hundred ms to appear in /json/list, and a
+    // busy browser (a page loading, the tab bar repainting) can take longer
+    // than the first handful of tries. Poll the list as well as the attach:
+    // if the tab shows up under a different id, follow it.
+    const deadline = Date.now() + 15000;
+    let targetId = target.id;
+    while (!attached && Date.now() < deadline) {
       try {
-        attached = await attach({ id: target.id });
+        attached = await attach({ id: targetId });
+        break;
       } catch {
-        await new Promise((resolve) => setTimeout(resolve, 100));
+        // not attachable yet
       }
+      const seen = (await listTargets().catch(() => [])).find(
+        (page) => page.id === target.id || originOf(page.url) === base,
+      );
+      if (seen && seen.id !== targetId) targetId = seen.id;
+      await new Promise((resolve) => setTimeout(resolve, 150));
     }
     if (!attached) throw new Error("the new tab never showed up in /json/list");
     await navigate(url);
     const title = await evaluate("document.title");
-    return { id: target.id, title, url, reused: Boolean(existing) };
+    return { id: targetId, title, url, reused: Boolean(existing) };
   });
 }
 

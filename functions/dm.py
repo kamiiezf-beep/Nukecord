@@ -12,7 +12,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, all_members, bounded_map, call, log, pick
+from core import FAILED, all_members, bounded_map, call, log, pick, render
 from settings import TOKEN, get_dm_messages, get_speed_preset
 
 TAG = "[DM]"
@@ -30,8 +30,8 @@ def build_embed(text: str) -> discord.Embed:
     return embed
 
 
-async def send_one(member: discord.Member) -> bool:
-    embed = build_embed(pick(POOL))
+async def send_one(member: discord.Member, index: int = 0) -> bool:
+    embed = build_embed(render(pick(POOL), index))
     return (await call(lambda: member.send(embed=embed), label=TAG)) is not FAILED
 
 
@@ -40,8 +40,11 @@ async def blast(guild: discord.Guild) -> int:
     if not members or not POOL:
         return 0
     log(TAG, f"{guild.id}: {len(members)} targets | {len(POOL)} templates")
+    # {i} is the member's slot, so a template pool reads as a sequence rather
+    # than the same line with the same number sent to everyone.
+    order = {member.id: position for position, member in enumerate(members)}
     sent, failed = await bounded_map(
-        send_one,
+        lambda member: send_one(member, order.get(member.id, 0)),
         members,
         concurrency=max(2, speeds["chunk_size"] // 2),
         label=f"{TAG} send",

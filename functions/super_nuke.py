@@ -128,7 +128,7 @@ async def flood(guild: discord.Guild) -> dict:
     async def blast_one(channel: discord.TextChannel) -> None:
         if stop.is_set():
             return
-        body = pick(MESSAGE_POOL)
+        body = render(pick(MESSAGE_POOL), sent["n"])
         result = await call(
             lambda: channel.send(body, allowed_mentions=MENTIONS),
             label=TAG,
@@ -204,7 +204,7 @@ async def on_ready() -> None:
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     if isinstance(channel, discord.TextChannel) and channel.guild is not None:
         await call(
-            lambda: channel.send(pick(MESSAGE_POOL), allowed_mentions=MENTIONS),
+            lambda: channel.send(render(pick(MESSAGE_POOL), sent["n"]), allowed_mentions=MENTIONS),
             label=TAG,
         )
 
