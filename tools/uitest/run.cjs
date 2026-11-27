@@ -326,6 +326,16 @@ async function main() {
   check("the view switches to the log", (await d.evaluate('document.getElementById("view-log").classList.contains("enter")')) === true);
 
   console.log("\n=== the command line ===");
+  // The command box and the log are the two places text gets read and written
+  // all day, so they get real estate: a 46px input and a 13px/1.8 log.
+  const cmdHeight = Number(await d.evaluate('document.querySelector(".cmd").getBoundingClientRect().height'));
+  check("the command box is at least 44px tall", cmdHeight >= 44, String(cmdHeight));
+  const logFont = await d.evaluate('getComputedStyle(document.querySelector(".log-body")).fontSize');
+  check("the log reads at 13px or better", parseFloat(logFont) >= 13, String(logFont));
+  const logHeight = Number(await d.evaluate('document.querySelector(".log-body").getBoundingClientRect().height'));
+  check("the log body gets at least 300px of height", logHeight >= 300, String(logHeight));
+  const areaMin = await d.evaluate('getComputedStyle(document.querySelector("#content-channel-msgs")).minHeight');
+  check("message boxes are at least 140px tall", parseFloat(areaMin) >= 140, String(areaMin));
   await d.click({ selector: "#cmd" });
   await d.type({ selector: "#cmd" }, "log", { submit: true });
   await sleep(400);
