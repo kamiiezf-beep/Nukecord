@@ -354,6 +354,11 @@ async def api_content(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "saved": saved, "content": content_snapshot(cfg)})
 
 
+def split_text_payload(payload: dict[str, str]) -> dict[str, str]:
+    """The fields a guild PATCH can send while the image bucket is closed."""
+    return {key: value for key, value in payload.items() if key in ("name", "description")}
+
+
 def brand_guild_id(body: dict, cfg: dict) -> str:
     """The guild a brand call is about: what the caller picked, or the panel's last pick."""
     guild_id = str(body.get("guild") or "").strip()
@@ -480,6 +485,7 @@ async def api_brand(request: web.Request) -> web.Response:
     api = "https://discord.com/api/v10"
     headers = {"Authorization": f"Bot {str(bot.get('token')).strip()}"}
     timeout = aiohttp.ClientTimeout(total=45)
+    throttled = 0.0
     try:
         async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
             async with session.patch(f"{api}/guilds/{guild_id}", json=payload) as res:
@@ -487,13 +493,30 @@ async def api_brand(request: web.Request) -> web.Response:
                 text = await res.text()
             if status == 429:
                 try:
-                    wait = float(json.loads(text).get("retry_after") or 0)
+                    throttled = float(json.loads(text).get("retry_after") or 0)
                 except (ValueError, json.JSONDecodeError):
-                    wait = 0.0
-                return web.json_response(
-                    {"ok": False, "retry_after": wait,
-                     "error": f"rate limited — the image bucket is tight, try again in {wait:.0f}s"},
-                    status=429)
+                    throttled = 0.0
+                # The image bucket is separate from the guild bucket and closes
+                # for minutes after a few icon changes. Text is not worth
+                # throwing away over it: send the text, report the images as
+                # rate limited with the number of seconds to wait.
+                text_only = split_text_payload(payload)
+                if not text_only:
+                    return web.json_response(
+                        {"ok": False, "retry_after": throttled,
+                         "error": f"rate limited — the image bucket is tight, try again in {throttled:.0f}s"},
+                        status=429)
+                async with session.patch(f"{api}/guilds/{guild_id}", json=text_only) as res:
+                    status = res.status
+                    text = await res.text()
+                if status >= 400:
+                    return web.json_response(
+                        {"ok": False, "retry_after": throttled,
+                         "error": f"rate limited — try again in {throttled:.0f}s"}, status=429)
+                for field in list(payload):
+                    if field not in text_only:
+                        skipped[field] = f"rate limited, retry in {throttled:.0f}s"
+                payload = text_only
             if status >= 400:
                 reason = text
                 try:

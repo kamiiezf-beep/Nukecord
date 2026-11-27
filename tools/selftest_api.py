@@ -765,6 +765,13 @@ print("=== brand: the pull action reads before it edits ===")
 write_cfg({"channels": 10}, panel={"selected": []})
 check("an explicit guild wins over the remembered one",
       A.brand_guild_id({"guild": " 42 "}, {}) == "42", A.brand_guild_id({"guild": " 42 "}, {}))
+# A 429 on the guild PATCH is almost always the image bucket. The text still
+# has to go out, so the split has to keep exactly the two text fields.
+full = {"name": "n", "description": "d", "icon": "data:x", "banner": "data:y"}
+check("the text-only retry keeps name and about",
+      set(A.split_text_payload(full)) == {"name", "description"}, str(A.split_text_payload(full)))
+check("a payload with no text leaves nothing to retry",
+      A.split_text_payload({"icon": "data:x"}) == {}, str(A.split_text_payload({"icon": "data:x"})))
 status, payload = call(A.api_brand_pull, {})
 check("pulling with no server picked is a 400", status == 400, f"{status} {payload}")
 check("the pull refusal says to pick a server",
