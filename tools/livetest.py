@@ -204,6 +204,118 @@ async def stage_edits(c: Client, journal: Journal) -> dict:
     return {"attempted": len(targets), "edited": edited}
 
 
+async def stage_media(c: Client, gid: str, journal: Journal) -> dict:
+    """Upload real bytes and read the attachment objects back.
+
+    The message paths in the GUI attach files by name out of the media pool, so
+    the thing worth proving here is the wire shape: multipart body, `payload_json`
+    part, and a per-file entry that survives a GET. Byte counts are compared
+    against what was sent, which catches a truncated or re-encoded upload.
+    """
+    channels = journal.ids("channel")[:2]
+    if not channels:
+        return {"skipped": "no channel"}
+
+    png = _png(96, (46, 196, 182))
+    strip = _png(160, (255, 122, 24))
+    uploads = [("bench.png", png, "image/png"), ("bench-strip.png", strip, "image/png")]
+    sizes = {name: len(data) for name, data, _ in uploads}
+
+    def inspect(message: Any) -> list[dict]:
+        return [
+            {
+                "filename": a.get("filename"),
+                "content_type": a.get("content_type"),
+                "size": a.get("size"),
+                "has_url": bool(a.get("url")),
+                "width": a.get("width"),
+                "height": a.get("height"),
+            }
+            for a in (message or {}).get("attachments", [])
+        ]
+
+    sent = await c.try_request(
+        "POST",
+        f"/channels/{channels[0]}/messages",
+        json_body={"content": "bench media — two files"},
+        attachments=uploads,
+    )
+    direct = inspect(sent)
+    direct_ok = (
+        len(direct) == 2
+        and all(a["content_type"] == "image/png" and a["has_url"] for a in direct)
+        and all(a["size"] == sizes[a["filename"]] for a in direct)
+        and all((a["width"], a["height"]) for a in direct)
+    )
+
+    # Read back: a 200 here means the CDN pair was stored, not just echoed.
+    # User tokens are refused on the single-message route (403), so fall back to
+    # the channel listing and pick the message out of it.
+    fetched = None
+    read_status = None
+    if sent and sent.get("id"):
+        journal.add("message", sent["id"], channel=channels[0])
+        try:
+            read_status, fetched = await c.request(
+                "GET", f"/channels/{channels[0]}/messages/{sent['id']}"
+            )
+        except RestError as exc:
+            read_status = exc.status
+            if exc.status == 403:
+                try:
+                    listing = await c.try_request(
+                        "GET", f"/channels/{channels[0]}/messages", params={"limit": 50}
+                    )
+                    if isinstance(listing, list):
+                        read_status = 200
+                        fetched = next(
+                            (m for m in listing if m.get("id") == sent["id"]), None
+                        )
+                except RestError as inner:
+                    read_status = inner.status
+    back = inspect(fetched)
+    back_ok = [a["filename"] for a in back] == [a["filename"] for a in direct] and all(
+        a["size"] == sizes[a["filename"]] for a in back
+    )
+
+    # Webhook with a custom avatar and an upload of its own.
+    avatar = "data:image/png;base64," + base64.b64encode(_png(64, (140, 90, 255))).decode()
+    hook = await c.try_request(
+        "POST",
+        f"/channels/{channels[-1]}/webhooks",
+        json_body={"name": f"bench-media-{random.randint(1000, 9999)}", "avatar": avatar},
+        reason=REASON,
+    )
+    hook_ok = bool(hook and (hook.get("avatar") or "").strip())
+    hook_attachments = 0
+    if hook:
+        journal.add("webhook", hook["id"], channel=channels[-1])
+        posted = await c.try_request(
+            "POST",
+            f"/webhooks/{hook['id']}/{hook['token']}",
+            json_body={"content": "hook media", "username": "bench-hook"},
+            attachments=[("hook.png", png, "image/png")],
+            auth=False,
+        )
+        hook_attachments = len(inspect(posted))
+
+    return {
+        "message": {
+            "attachments": len(direct),
+            "sizes_match": direct_ok,
+            "read_back": back_ok,
+            "read_status": read_status,
+            "back": back,
+            "detail": direct,
+        },
+        "webhook": {
+            "avatar_set": hook_ok,
+            "attachments": hook_attachments,
+            "ok": hook_ok and hook_attachments == 1,
+        },
+    }
+
+
 async def stage_webhooks(c: Client, gid: str, journal: Journal, per_channel: int) -> dict:
     channels = journal.ids("channel")[:5]
     created = sent = 0
@@ -423,6 +535,7 @@ async def run_staged(c: Client, gid: str, opts: argparse.Namespace) -> dict:
     step("channels", await stage_channels(c, gid, opts.channels, journal))
     step("messages", await stage_messages(c, gid, journal, opts.messages))
     step("edits", await stage_edits(c, journal))
+    step("media", await stage_media(c, gid, journal))
     step("webhooks", await stage_webhooks(c, gid, journal, opts.hook_burst))
     step("threads", await stage_threads(c, journal, opts.threads))
     step("emoji", await stage_emoji(c, gid, journal))
@@ -432,7 +545,18 @@ async def run_staged(c: Client, gid: str, opts: argparse.Namespace) -> dict:
 
     if not opts.keep:
         step("cleanup", await cleanup(c, gid, journal, keep_channels=False))
-    return {"mode": "staged", "phases": phases, "journal": journal.path.name}
+
+    # The upload path is the only staged phase whose success is a fact about the
+    # bytes, not about the status code, so it gets an explicit gate.
+    media = phases.get("media", {})
+    message = media.get("message", {})
+    checks = {
+        "media.uploads": message.get("attachments") == 2,
+        "media.byte_sizes": bool(message.get("sizes_match")),
+        "media.read_back": bool(message.get("read_back")),
+        "media.webhook_upload": bool(media.get("webhook", {}).get("ok")),
+    }
+    return {"mode": "staged", "phases": phases, "checks": checks, "journal": journal.path.name}
 
 
 class Ctx:
@@ -824,8 +948,13 @@ async def amain() -> int:
         log("phase timings:")
         for name, ms in sorted(result["timings_ms"].items(), key=lambda kv: kv[1], reverse=True):
             log(f"  {name:<9} {ms:>7} ms")
+
+    checks = result.get("checks") or {}
+    failed = [name for name, ok in checks.items() if not ok]
+    for name, ok in checks.items():
+        log(f"{'ok  ' if ok else 'FAIL'} {name}")
     log(f"report  {out}")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

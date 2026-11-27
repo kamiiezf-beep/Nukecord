@@ -54,6 +54,33 @@ _SUPER_PROPERTIES = {
 }
 
 
+def _attachment_form(payload: Any, attachments: list[tuple[str, bytes, str]]) -> aiohttp.FormData:
+    """Discord's multipart shape: `payload_json` first, then `files[0..n]`.
+
+    The `attachments` array is filled in when the caller leaves it out, because
+    Discord pairs each `files[i]` part with `attachments[i]` and silently drops
+    an upload whose id does not appear there. aiohttp sets the boundary and the
+    Content-Type header; passing our own would make the body unparseable.
+    """
+    body = dict(payload or {})
+    if not body.get("attachments"):
+        body["attachments"] = [
+            {"id": str(index), "filename": filename}
+            for index, (filename, _data, _ctype) in enumerate(attachments)
+        ]
+
+    form = aiohttp.FormData()
+    form.add_field("payload_json", json.dumps(body), content_type="application/json")
+    for index, (filename, data, content_type) in enumerate(attachments):
+        form.add_field(
+            f"files[{index}]",
+            data,
+            filename=filename,
+            content_type=content_type or "application/octet-stream",
+        )
+    return form
+
+
 class RestError(Exception):
     def __init__(self, status: int, payload: Any, method: str, route: str) -> None:
         self.status = status
@@ -268,6 +295,7 @@ class Client:
         auth: bool = True,
         attempts: int = 20,
         reason: str | None = None,
+        attachments: list[tuple[str, bytes, str]] | None = None,
     ) -> tuple[int, Any]:
         if self._session is None:
             raise RuntimeError("Client used outside its context manager")
@@ -296,11 +324,14 @@ class Client:
             t0 = time.perf_counter()
             async with self._sem:
                 self.stats.requests += 1
+                # aiohttp consumes a FormData, so a retry gets a fresh one.
+                form = _attachment_form(json_body, attachments) if attachments else None
                 try:
                     async with session.request(
                         method,
                         url,
-                        json=json_body if json_body is not None else None,
+                        json=None if form is not None else (json_body if json_body is not None else None),
+                        data=form,
                         params=params,
                         headers=headers,
                     ) as resp:
