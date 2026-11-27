@@ -354,6 +354,73 @@ async def api_content(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "saved": saved, "content": content_snapshot(cfg)})
 
 
+def brand_guild_id(body: dict, cfg: dict) -> str:
+    """The guild a brand call is about: what the caller picked, or the panel's last pick."""
+    guild_id = str(body.get("guild") or "").strip()
+    if not guild_id:
+        guild_id = str(deploy.read_panel(config_path()).get("last_guild") or "").strip()
+    return guild_id
+
+
+async def api_brand_pull(request: web.Request) -> web.Response:
+    """Read the live guild so the Brand section can start from the truth.
+
+    The saved config is what a run will send; this is what Discord holds right
+    now. Name and about text come back as text the fields can take. The images
+    come back as hashes, because Discord hosts them — there is no local path to
+    hand back, so the panel reports what is live instead of pretending to fill
+    a path it does not have.
+    """
+    cfg = read_cfg()
+    bot = _first_bot(cfg)
+    if bot is None:
+        return web.json_response({"ok": False, "error": "no bot token in the config"}, status=400)
+    guild_id = str(request.query.get("guild") or "").strip()
+    if not guild_id:
+        guild_id = brand_guild_id({}, cfg)
+    if not guild_id:
+        return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
+
+    import aiohttp  # imported here so the module stays light for the offline suites
+
+    headers = {"Authorization": f"Bot {str(bot.get('token')).strip()}"}
+    timeout = aiohttp.ClientTimeout(total=30)
+    try:
+        async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
+            async with session.get(f"https://discord.com/api/v10/guilds/{guild_id}") as res:
+                status = res.status
+                text = await res.text()
+    except aiohttp.ClientError as exc:
+        return web.json_response({"ok": False, "error": f"could not reach Discord: {exc}"}, status=502)
+    if status == 404:
+        return web.json_response({"ok": False, "error": "the bot is not in that server"}, status=404)
+    if status >= 400:
+        reason = text
+        try:
+            reason = json.loads(text).get("message") or text
+        except json.JSONDecodeError:
+            pass
+        return web.json_response({"ok": False, "error": reason[:200]}, status=502)
+    try:
+        live = json.loads(text)
+    except json.JSONDecodeError:
+        return web.json_response({"ok": False, "error": "Discord sent something unreadable"}, status=502)
+
+    images = {field: live.get(field) for field in BRAND_ASSETS}
+    held = [field for field, value in images.items() if value]
+    line = f"pulled {live.get('name') or 'unnamed'} · " + (
+        ", ".join(held) + " set" if held else "no images set")
+    log(f"[brand] pulled {guild_id}: {line}")
+    return web.json_response({
+        "ok": True,
+        "line": line,
+        "guild": {"id": guild_id, "name": live.get("name") or "",
+                  "description": live.get("description") or "",
+                  "premium_tier": live.get("premium_tier") or 0},
+        "images": images,
+    })
+
+
 async def api_brand(request: web.Request) -> web.Response:
     """Push the Brand section at a live guild and report, per field, what stuck.
 
@@ -369,9 +436,7 @@ async def api_brand(request: web.Request) -> web.Response:
     if bot is None:
         return web.json_response({"ok": False, "error": "no bot token in the config"}, status=400)
 
-    guild_id = str(body.get("guild") or "").strip()
-    if not guild_id:
-        guild_id = str(deploy.read_panel(config_path()).get("last_guild") or "").strip()
+    guild_id = brand_guild_id(body, cfg)
     if not guild_id:
         return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
 
@@ -2217,6 +2282,7 @@ def build_app() -> web.Application:
             web.post("/api/preview", api_preview),
             web.post("/api/content", api_content),
             web.post("/api/brand", api_brand),
+            web.get("/api/brand", api_brand_pull),
             web.post("/api/nuke", api_nuke),
             web.post("/api/autopilot", api_autopilot),
             web.post("/api/supervisor", api_supervisor),

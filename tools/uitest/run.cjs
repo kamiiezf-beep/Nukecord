@@ -427,6 +427,27 @@ async function main() {
   check("the apply button came back", (await textOf("#btn-brand-apply")) === "Apply now",
     await textOf("#btn-brand-apply"));
 
+  await d.click({ selector: "#btn-brand-pull" });
+  await sleep(900);
+  const pullCalls = (await recordedFor("/api/brand")).filter((row) => row.body?.pull);
+  check("pull reads the picked server", pullCalls.length === 1, JSON.stringify(pullCalls.map((row) => row.body)));
+  check("pull names the server it read", pullCalls[0]?.body?.guild === pickedGuild,
+    String(pullCalls[0]?.body?.guild));
+  check("pull fills the name with what the server holds", (await value("#brand-name")) === "Mock Guild",
+    await value("#brand-name"));
+  check("pull fills the about text", (await value("#brand-description")) === "live about text",
+    await value("#brand-description"));
+  const pullStatus = await textOf("#brand-status");
+  check("pull says which images are live", /live: icon/.test(pullStatus), pullStatus);
+  check("pull leaves the local paths alone",
+    (await value("#brand-icon")) === "C:/fixtures/icon.png", await value("#brand-icon"));
+  const pullSave = (await recordedFor("/api/content"))
+    .filter((row) => row.body && row.body.brand).pop();
+  check("the pulled values are saved, not just shown",
+    pullSave?.body?.brand?.server_name === "Mock Guild", JSON.stringify(pullSave?.body?.brand));
+  check("the pull button came back", (await textOf("#btn-brand-pull")) === "Pull from Discord",
+    await textOf("#btn-brand-pull"));
+
   await sleep(400);
   check("every chip wears a thumb", (await count(".media-thumb")) === (await count(".media-chip")),
     `${await count(".media-thumb")} vs ${await count(".media-chip")}`);

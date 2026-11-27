@@ -327,6 +327,17 @@ async function route(req, res) {
     });
   }
 
+  if (routePath === "/api/brand" && req.method === "GET") {
+    record("/api/brand", { pull: true, guild: url.searchParams.get("guild") || "" });
+    return sendJson(res, 200, {
+      ok: true,
+      line: "pulled Mock Guild \u00b7 icon set",
+      guild: { id: url.searchParams.get("guild") || "", name: "Mock Guild",
+        description: "live about text", premium_tier: 0 },
+      images: { icon: "mock-hash", banner: null, splash: null },
+    });
+  }
+
   if (routePath === "/api/content" && req.method === "POST") {
     const body = await readBody(req);
     record(routePath, body);

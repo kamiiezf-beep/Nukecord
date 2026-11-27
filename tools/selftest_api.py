@@ -761,6 +761,21 @@ check("the refusal names the missing token",
       "no bot token" in (payload.get("error") or ""), str(payload.get("error")))
 write_cfg({"channels": 10})
 
+print("=== brand: the pull action reads before it edits ===")
+write_cfg({"channels": 10}, panel={"selected": []})
+check("an explicit guild wins over the remembered one",
+      A.brand_guild_id({"guild": " 42 "}, {}) == "42", A.brand_guild_id({"guild": " 42 "}, {}))
+status, payload = call(A.api_brand_pull, {})
+check("pulling with no server picked is a 400", status == 400, f"{status} {payload}")
+check("the pull refusal says to pick a server",
+      "pick a server" in (payload.get("error") or ""), str(payload.get("error")))
+CFG.write_text(json.dumps({"omega": {"channels": 10}}), encoding="utf-8")
+status, payload = call(A.api_brand_pull, {})
+check("pulling with no bot token is a 400", status == 400, f"{status} {payload}")
+check("the pull refusal names the missing token",
+      "no bot token" in (payload.get("error") or ""), str(payload.get("error")))
+write_cfg({"channels": 10})
+
 print("=== preview: the placeholders a real run would expand ===")
 line = A.preview_render("nuked {i} / {n} / {rand} / {date} {time} {unix}")
 check("no placeholder survives a preview", "{" not in line, line)

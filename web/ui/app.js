@@ -769,6 +769,38 @@ async function applyBrand() {
   }
 }
 
+async function pullBrand() {
+  const button = $("btn-brand-pull");
+  const status = $("brand-status");
+  const label = button.textContent;
+  if (!S.picked) { toast("pick a server first", true); return; }
+  button.disabled = true;
+  button.textContent = "reading.";
+  status.textContent = "reading the server.";
+  try {
+    const res = await api(`/api/brand?guild=${encodeURIComponent(S.picked)}`);
+    const live = res.guild || {};
+    $("brand-name").value = live.name || "";
+    $("brand-description").value = live.description || "";
+    // The image paths stay as they are: Discord holds the bytes, not a local
+    // file, so the note says which images are live instead of faking a path.
+    await saveContent();
+    const images = res.images || {};
+    const held = Object.entries(images).filter(([, value]) => value).map(([field]) => field);
+    status.textContent = held.length
+      ? `pulled — live: ${held.join(", ")} · paths still point at your files`
+      : "pulled — the server has no images set";
+    toast(res.line || "pulled");
+  } catch (err) {
+    status.textContent = err.message;
+    toast(err.message, true);
+  } finally {
+    button.disabled = false;
+    button.textContent = label;
+  }
+}
+
+$("btn-brand-pull").addEventListener("click", pullBrand);
 $("btn-brand-apply").addEventListener("click", applyBrand);
 
 $("content-attach-every").addEventListener("input", renderAttachHint);
