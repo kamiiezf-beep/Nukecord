@@ -145,6 +145,9 @@ def _accept(name: str, data: bytes) -> tuple[bytes, str] | None:
 async def _read_local(path: Path) -> tuple[bytes, str] | None:
     try:
         if not path.is_file():
+            # Naming the path is the whole fix: the operator can see which
+            # folder the engine looked in and drop the file there.
+            log(TAG, f"{path.name}: not found at {path}, skipped")
             return None
         if path.stat().st_size > MAX_BYTES:
             log(TAG, f"{path.name}: over {MAX_BYTES // (1024 * 1024)} MiB, skipped")

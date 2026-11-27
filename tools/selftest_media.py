@@ -170,6 +170,20 @@ check("the png bytes are the file's bytes",
 check("a second call reuses the pool object", asyncio.run(media.load_pool()) is pool)
 check("available() matches the pool", media.available() == len(pool), str(media.available()))
 
+# A missing file used to vanish with no line at all: the pool came up one
+# attachment short and nothing said which file or which folder. Name both.
+import contextlib  # noqa: E402
+import io  # noqa: E402
+
+media.reset()
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    asyncio.run(media.load_pool())
+logged = said.getvalue()
+check("a missing file says where it looked", "ghost.png: not found at" in logged, logged.strip()[:160])
+check("the missing line names the media folder", str(MEDIA) in logged, logged.strip()[:160])
+pool = media._POOL
+
 print("=== next_file ===")
 first = media.next_file()
 second = media.next_file()

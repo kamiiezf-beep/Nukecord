@@ -112,6 +112,19 @@ def main() -> int:
     check("nuke_fleet lists two bots", result.stdout.count("b1") >= 1 and "b2" in result.stdout)
     print("    " + "\n    ".join(result.stdout.strip().splitlines()[:5]))
 
+    print("\n[packaging]")
+    pkg = json.loads((ROOT / "web" / "electron" / "package.json").read_text(encoding="utf-8"))
+    resources = [row for row in pkg.get("build", {}).get("extraResources", [])
+                 if isinstance(row, dict)]
+    tos = {row.get("to") for row in resources}
+    check("the package ships the engine", "functions" in tos, str(sorted(tos)))
+    check("the package ships the panel", "ui" in tos)
+    check("the package ships a media seed", "seed/media" in tos, str(sorted(tos)))
+    main_js = (ROOT / "web" / "electron" / "main.js").read_text(encoding="utf-8")
+    check("the shell seeds media into the app home", "seed\", \"media\"" in main_js
+          or 'seed", "media"' in main_js, "no seed/media copy in main.js")
+    check("the shell never overwrites a media file", "!fs.existsSync(to)" in main_js)
+
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
         print("failed: " + ", ".join(FAIL))

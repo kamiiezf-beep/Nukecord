@@ -39,6 +39,25 @@ function ensureConfig() {
     const seed = path.join(process.resourcesPath, "seed", "harvest.json");
     if (fs.existsSync(seed)) fs.copyFileSync(seed, harvest);
   }
+  // The config names media by filename, and the engine looks for those beside
+  // the config. A fresh install had an empty media folder, so every attachment
+  // was silently dropped. Seed the shipped files, never overwrite a file the
+  // operator already has under that name.
+  fs.mkdirSync(path.join(home, "media"), { recursive: true });
+  const mediaSeed = app.isPackaged
+    ? path.join(process.resourcesPath, "seed", "media")
+    : path.join(__dirname, "..", "..", "NukeBotConfig", "media");
+  if (fs.existsSync(mediaSeed)) {
+    for (const name of fs.readdirSync(mediaSeed)) {
+      const from = path.join(mediaSeed, name);
+      const to = path.join(home, "media", name);
+      try {
+        if (fs.statSync(from).isFile() && !fs.existsSync(to)) fs.copyFileSync(from, to);
+      } catch {
+        // one unreadable file must not stop the app from opening
+      }
+    }
+  }
   fs.mkdirSync(path.join(home, "cache"), { recursive: true });
   return live;
 }

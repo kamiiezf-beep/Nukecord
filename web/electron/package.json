@@ -19,15 +19,44 @@
       "preload.js"
     ],
     "extraResources": [
-      { "from": "runtime", "to": "runtime" },
-      { "from": "../server", "to": "server" },
-      { "from": "../ui", "to": "ui" },
-      { "from": "../../tools", "to": "tools" },
-      { "from": "../../functions", "to": "functions" },
-      { "from": "../../NukeBotConfig/config.json", "to": "seed/config.json" }
+      {
+        "from": "runtime",
+        "to": "runtime"
+      },
+      {
+        "from": "../server",
+        "to": "server"
+      },
+      {
+        "from": "../ui",
+        "to": "ui"
+      },
+      {
+        "from": "../../tools",
+        "to": "tools"
+      },
+      {
+        "from": "../../functions",
+        "to": "functions"
+      },
+      {
+        "from": "../../NukeBotConfig/config.json",
+        "to": "seed/config.json"
+      },
+      {
+        "from": "../../NukeBotConfig/media",
+        "to": "seed/media"
+      }
     ],
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }],
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
       "icon": "icon.ico",
       "signAndEditExecutable": false
     },
