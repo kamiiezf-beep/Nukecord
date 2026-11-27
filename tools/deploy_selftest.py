@@ -18,6 +18,12 @@ import sys
 import tempfile
 from pathlib import Path
 
+# Discord's own strings are not all cp1252-encodable; echoing them to a console
+# that inherited that code page raises mid-print and fails an otherwise green run.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
 sys.path.insert(0, str(ROOT / "tools"))

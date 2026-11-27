@@ -8,6 +8,7 @@ mutate module-level state.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import time
@@ -36,6 +37,11 @@ def main() -> int:
         print("no selftests found")
         return 1
 
+    # Discord returns glyphs outside cp1252 (avatars, guild names, the odd
+    # replacement char). Inheriting the console's code page turns a passed test
+    # into a UnicodeEncodeError mid-print, so pin every child to utf-8.
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+
     failed = 0
     for path in files:
         started = time.monotonic()
@@ -48,6 +54,7 @@ def main() -> int:
                 timeout=TIMEOUT_S,
                 encoding="utf-8",
                 errors="replace",
+                env=env,
             )
             code = run.returncode
             output = (run.stdout or "") + (run.stderr or "")
