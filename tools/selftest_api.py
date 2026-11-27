@@ -415,6 +415,17 @@ check("a restart gets the verdict back", A.verify_snapshot()["ok"] is True)
 check("a restart gets the badges back", A.verify_snapshot()["by_guild"].get("321", {}).get("ok") is True,
       json.dumps(A.verify_snapshot()["by_guild"]))
 
+print("=== a finished run empties the badges ===")
+# The card said "46 ch · ok" for a guild holding one channel, because the badge
+# was a read of the room from before the run. A run end has to forget them.
+check("a badge list with rows is cleared", A.clear_stale_badges() is True)
+check("the snapshot has no badges after", A.verify_snapshot()["by_guild"] == {},
+      json.dumps(A.verify_snapshot()["by_guild"]))
+check("the file has no badges after",
+      not (json.loads(A.verify_path().read_text(encoding="utf-8")).get("by_guild") or {}),
+      A.verify_path().read_text(encoding="utf-8")[:200])
+check("clearing an empty list is a no-op", A.clear_stale_badges() is False)
+
 print("=== a hand-mangled badge file does not take the panel down ===")
 A.VERIFY["by_guild"] = {}
 A.verify_path().write_text(json.dumps({

@@ -1484,8 +1484,22 @@ def verify_entry(result: dict) -> dict:
     }
 
 
+def clear_stale_badges() -> bool:
+    """Forget every per-guild badge, on disk too, when a run has rewritten rooms.
+
+    A badge says "this is what the room held when I read it". Once a run lands,
+    that sentence is about a room that no longer exists, and the panel showing
+    it is the panel lying. Clearing here means an unread guild says "unverified"
+    until the read-back the run itself triggers fills it in.
+    """
+    if not VERIFY["by_guild"]:
+        return False
+    VERIFY["by_guild"].clear()
+    save_verify()
+    return True
+
+
 def verify_snapshot() -> dict:
-    """What the panel renders about the last read-back."""
     last = VERIFY["last"] or {}
     return {
         "busy": VERIFY["busy"],
@@ -1708,6 +1722,11 @@ async def pump(proc, label: str) -> None:
         RUN.update({"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [], "row": None})
         supervisor().note_exit(code)
     close_run(row, code)
+    # Every badge on the panel is a read of a room a finished run just rewrote.
+    # Keeping them would let the deploy card claim "46 ch · ok" for a guild
+    # holding one channel — the run's own read-back below fills in the truth,
+    # and anything it does not cover goes back to "unverified".
+    clear_stale_badges()
     await broadcast_state()
     # The run said it was done; now ask Discord whether it was. A clean fleet
     # run reads back on its own so the panel never shows a green run that

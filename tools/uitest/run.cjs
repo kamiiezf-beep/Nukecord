@@ -612,6 +612,24 @@ async function main() {
   check("the apply button came back", (await textOf("#btn-guild-save")) === "Apply settings",
     await textOf("#btn-guild-save"));
 
+  console.log("\n=== a finished run empties the badges ===");
+  // The badge is a read of a room the run rewrote. Keep it and the card claims
+  // a channel count the guild no longer has.
+  const beforeBadges = await d.evaluate(
+    '[...document.querySelectorAll(".server-card .server-verify")].map((el) => el.textContent).join(",")');
+  check("badges are on the cards before the run ends", /ch · ok/.test(beforeBadges), beforeBadges);
+  await d.evaluate('dropStaleVerify({ active: true }, { active: false }); renderGuilds();');
+  await sleep(200);
+  const afterBadges = await d.evaluate(
+    '[...document.querySelectorAll(".server-card .server-verify")].map((el) => el.textContent).join(",")');
+  check("a finished run sends every card back to unverified",
+    afterBadges.split(",").every((text) => text.trim() === "unverified"), afterBadges);
+  // A tick from the same run must not wipe the read the run end just took.
+  await d.evaluate('dropStaleVerify({ active: true }, { active: true })');
+  check("a running run leaves the badges alone",
+    (await d.evaluate('Object.keys(S.verify.by_guild || {}).length')) === 0,
+    String(await d.evaluate('Object.keys(S.verify.by_guild || {}).length')));
+
   console.log("\n=== console ===");
   const logs = await d.consoleLogs({ clear: false });
   const errors = logs.entries.filter((entry) => entry.level === "error" || entry.level === "exception");

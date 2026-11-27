@@ -1057,6 +1057,18 @@ function rebuildLog() {
 }
 
 /* ------------------------------------------------------------------ sse */
+// A read-back describes the room as it was when the read ran. A finished run
+// rewrites the room, so every badge from before it is a picture of a room that
+// no longer exists — the deploy card was still claiming "46 ch · ok" for a
+// guild holding one channel. Dropping the stale entries makes the card say
+// "unverified" until someone looks again, which is the truth.
+function dropStaleVerify(prev, next) {
+  if (!prev || !next) return;
+  if (!prev.active || next.active) return;
+  if (!S.verify) return;
+  S.verify = { ...S.verify, by_guild: {}, line: "", ok: undefined };
+}
+
 function connectStream() {
   const source = new EventSource("/api/stream");
   source.onopen = () => { setConn("live", "connected"); S.connected = true; };
@@ -1064,6 +1076,7 @@ function connectStream() {
   source.onmessage = (event) => {
     const payload = JSON.parse(event.data);
     if (payload.type === "run") {
+      dropStaleVerify(S.run, payload.run);
       S.run = payload.run;
       S.metrics = payload.metrics;
       applySup(payload.supervisor);
