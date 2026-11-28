@@ -34,9 +34,11 @@ bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 
 
 async def flood_channel(channel: discord.TextChannel) -> int:
-    hook = await call(
-        lambda: channel.create_webhook(name=format_webhook_name()[:80]), label=TAG
-    )
+    # One identity per webhook. format_webhook_name() expands a random slot, so
+    # calling it per message gave every line a different username — a channel of
+    # 30 messages from 30 "different" accounts instead of one flooding hook.
+    name = format_webhook_name()[:80]
+    hook = await call(lambda: channel.create_webhook(name=name), label=TAG)
     if hook is FAILED:
         return 0
 
@@ -59,7 +61,7 @@ async def flood_channel(channel: discord.TextChannel) -> int:
                 more["file"] = media_engine.next_file()
             return hook.send(
                 content=render(pick(POOL), slot),
-                username=format_webhook_name()[:80],
+                username=name,
                 allowed_mentions=MENTIONS,
                 **more,
             )

@@ -423,6 +423,21 @@ def client_proxy() -> str | None:
     return value or None
 
 
+async def refresh_channels(guild: discord.Guild, label: str = "[CORE]") -> None:
+    """Pull the channel list from the API before a destructive pass.
+
+    ``guild.channels`` is a gateway cache. A module that starts right after
+    another one deleted channels still holds ids that are already gone, so the
+    wipe spends attempts on 404s and the flood writes into ghosts. One fetch
+    makes every snapshot in the pass real. A failure is logged and ignored: a
+    stale list is worse than no refresh, not worse than no run.
+    """
+    try:
+        await guild.fetch_channels()
+    except Exception as exc:  # noqa: BLE001 - the pass must still run
+        log(label, f"channel refresh failed ({exc}) - using the cached list")
+
+
 def channel_snapshot(guild: discord.Guild) -> list[discord.abc.GuildChannel]:
     """Every channel plus active threads, de-duplicated by id."""
     channels: list[discord.abc.GuildChannel] = list(guild.channels)

@@ -23,13 +23,20 @@ from core import (
     bounded_map,
     call,
     channel_snapshot,
+    refresh_channels,
     log,
     pick,
     render,
     sendable_text_channels,
     undeletable_channel_ids,
 )
-from settings import speed_knob
+from settings import speed_float, speed_knob
+
+# Shared by flood() and on_guild_channel_create(). The handler fires while
+# the create pass is still running - before flood() exists - so a counter
+# local to flood() made every new channel raise NameError instead of
+# getting its first ping.
+SENT = {"n": 0}
 
 BOT_INDEX = int(os.environ.get("BOT_INDEX", "0"))
 BOT_COUNT = max(1, int(os.environ.get("BOT_COUNT", "5")))
@@ -93,16 +100,40 @@ async def claim_slice(guild: discord.Guild) -> int:
     have = {channel.name for channel in guild.channels}
     todo = [index for index in range(START, END) if f"snuke-{index:03d}" not in have]
 
-    def make(index: int):
-        return call(
+    # Creation gets its own pacing and its own stop. Discord answers a create
+    # burst with 429 and a retry_after in the hours, but the bucket refills in
+    # seconds — so a refusal earns a pause and a retry, and only three refusals
+    # in a row end the pass. Hammering on through the limit burns the rest of
+    # the slice on guaranteed failures and floods the log.
+    CREATE_GIVE_UP = 3
+    stop = asyncio.Event()
+    failures = {"n": 0}
+    pause = speed_float("create_delay", 0.35)
+    backoff = speed_float("create_backoff", 4.0)
+
+    async def make(index: int):
+        if stop.is_set():
+            return FAILED
+        if pause:
+            await asyncio.sleep(pause)
+        result = await call(
             lambda: guild.create_text_channel(f"snuke-{index:03d}", reason="super-nuke"),
             label=TAG,
         )
+        if result is FAILED:
+            failures["n"] += 1
+            if failures["n"] >= CREATE_GIVE_UP:
+                stop.set()
+            else:
+                await asyncio.sleep(backoff)
+        else:
+            failures["n"] = 0
+        return result
 
     created, _ = await bounded_map(
         make,
         todo,
-        concurrency=CONCURRENCY,
+        concurrency=speed_knob("create_concurrency", 2),
         label=f"{TAG} create",
         progress_every=10,
     )
@@ -116,7 +147,7 @@ async def flood(guild: discord.Guild) -> dict:
         log(TAG, "nothing to flood")
         return {"pings": 0, "messages": 0}
 
-    sent = {"n": 0}
+    sent = SENT
     pings = {"n": 0}
     started = time.perf_counter()
     stop = asyncio.Event()
@@ -190,11 +221,16 @@ async def flood(guild: discord.Guild) -> dict:
 
 
 async def nuke_guild(guild: discord.Guild) -> None:
-    # Snapshot first, then clear and claim in parallel. The snapshot is taken
-    # before any create, so the delete list cannot contain a channel this bot
-    # just made.
+    # Snapshot first, then clear and claim. These used to run in parallel, which
+    # was wrong: claim_slice decides what to create by reading the channel names
+    # in the guild, and a previous run's snuke-XXX channels are still there while
+    # the deletes are in flight. The pass then counted them as "already made",
+    # created nothing, and the clear deleted them a moment later — leaving the
+    # guild empty. Deletes land first; creation is paced anyway.
+    await refresh_channels(guild, TAG)
     snapshot = channel_snapshot(guild)
-    await asyncio.gather(clear_deck(guild, snapshot), claim_slice(guild))
+    await clear_deck(guild, snapshot)
+    await claim_slice(guild)
     if sendable_text_channels(guild):
         await flood(guild)
 
@@ -215,7 +251,7 @@ async def on_ready() -> None:
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     if isinstance(channel, discord.TextChannel) and channel.guild is not None:
         await call(
-            lambda: channel.send(render(pick(MESSAGE_POOL), sent["n"]), allowed_mentions=MENTIONS),
+            lambda: channel.send(render(pick(MESSAGE_POOL), SENT["n"]), allowed_mentions=MENTIONS),
             label=TAG,
         )
 

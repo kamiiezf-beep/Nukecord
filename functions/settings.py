@@ -125,6 +125,25 @@ def get_channel_count(default=250):
     return get_int("channel_count", default, 1, 250)
 
 
+def get_messages_per_channel(default=10):
+    """How many lines one channel gets, from the same knob omega reads.
+
+    The standalone nuke/loop modules used to hard-code 10, so a panel preset
+    that asked for 3 per channel still got 10 and the budget the operator set
+    was silently tripled. Reads ``omega.messages_per_channel`` first, then a
+    top-level key, then the default.
+    """
+    cfg = load_config()
+    omega = cfg.get("omega") if isinstance(cfg.get("omega"), dict) else {}
+    for source in (omega, cfg):
+        if "messages_per_channel" in source:
+            try:
+                return max(1, min(int(source["messages_per_channel"]), 100))
+            except (TypeError, ValueError):
+                continue
+    return max(1, min(int(default), 100))
+
+
 def keep_branding() -> bool:
     """True when a run must leave the guild's name and icon as they are.
 
@@ -243,37 +262,95 @@ def format_webhook_name():
 
 
 # Full Speed Presets
+#
+# One dict per preset, one key per knob, so the panel, the modules and this
+# file cannot drift. `speed_knob()` / `speed_float()` are the only readers.
+#
+# The concurrency keys are the fan-out for each module. `create_concurrency`
+# and `create_delay` are separate on purpose: channel creation is the route
+# Discord throttles hardest. Measured on the sandbox: 16 concurrent POSTs
+# trip a 429 whose retry_after reads ~24h, while the same 10 creates sent
+# one at a time 0.5s apart all land. Hence concurrency 1 and a real delay;
+# deletes and sends take far more in parallel.
 SPEED_PRESETS = {
     "normal": {
-        "semaphore": 25, "batch_delay": 0.4, "guild_spacing": 1.2,
-        "delete_delay": 0.0, "ban_delay": 0.3, "rebrand_delay": 0.5,
-        "chunk_size": 10, "delay_min": 2.0, "delay_max": 6.0,
-        # Per-module fan-out. These are what the attack modules actually read;
-        # the timings above stay for the fleet/autopilot paths that already used
-        # them. A preset that only changed a sleep would be a lie.
-        "nuke_concurrency": 8, "flood_concurrency": 24, "purge_concurrency": 8,
-        "webhook_concurrency": 12, "chaos_concurrency": 8,
-        "super_concurrency": 8, "super_flood_concurrency": 32,
-        "loop_concurrency": 8, "cycle_sleep": 4.0, "lockdown_sleep": 0.5, "webhook_burst": 12, "guild_concurrency": 2,
+        "semaphore": 25,
+        "batch_delay": 0.4,
+        "guild_spacing": 1.2,
+        "delete_delay": 0.0,
+        "ban_delay": 0.3,
+        "rebrand_delay": 0.5,
+        "chunk_size": 10,
+        "delay_min": 2.0,
+        "delay_max": 6.0,
+        "nuke_concurrency": 8,
+        "flood_concurrency": 24,
+        "purge_concurrency": 8,
+        "webhook_concurrency": 12,
+        "chaos_concurrency": 8,
+        "super_concurrency": 8,
+        "super_flood_concurrency": 32,
+        "loop_concurrency": 8,
+        "guild_concurrency": 2,
+        "create_concurrency": 1,
+        "create_delay": 1.0,
+        "create_backoff": 6.0,
+        "cycle_sleep": 4.0,
+        "lockdown_sleep": 0.5,
+        "webhook_burst": 12,
     },
     "fast": {
-        "semaphore": 40, "batch_delay": 0.15, "guild_spacing": 0.5,
-        "delete_delay": 0.0, "ban_delay": 0.1, "rebrand_delay": 0.2,
-        "chunk_size": 25, "delay_min": 0.5, "delay_max": 2.0,
-        "nuke_concurrency": 16, "flood_concurrency": 48, "purge_concurrency": 16,
-        "webhook_concurrency": 24, "chaos_concurrency": 16,
-        "super_concurrency": 16, "super_flood_concurrency": 64,
-        "loop_concurrency": 16, "cycle_sleep": 1.5, "lockdown_sleep": 0.25, "webhook_burst": 30, "guild_concurrency": 4,
+        "semaphore": 40,
+        "batch_delay": 0.15,
+        "guild_spacing": 0.5,
+        "delete_delay": 0.0,
+        "ban_delay": 0.1,
+        "rebrand_delay": 0.2,
+        "chunk_size": 25,
+        "delay_min": 0.5,
+        "delay_max": 2.0,
+        "nuke_concurrency": 16,
+        "flood_concurrency": 48,
+        "purge_concurrency": 16,
+        "webhook_concurrency": 24,
+        "chaos_concurrency": 16,
+        "super_concurrency": 16,
+        "super_flood_concurrency": 64,
+        "loop_concurrency": 16,
+        "guild_concurrency": 4,
+        "create_concurrency": 1,
+        "create_delay": 0.5,
+        "create_backoff": 4.0,
+        "cycle_sleep": 1.5,
+        "lockdown_sleep": 0.25,
+        "webhook_burst": 30,
     },
     "max": {
-        "semaphore": 60, "batch_delay": 0.0, "guild_spacing": 0.0,
-        "delete_delay": 0.0, "ban_delay": 0.0, "rebrand_delay": 0.0,
-        "chunk_size": 50, "delay_min": 0.0, "delay_max": 0.5,
-        "nuke_concurrency": 32, "flood_concurrency": 64, "purge_concurrency": 32,
-        "webhook_concurrency": 48, "chaos_concurrency": 32,
-        "super_concurrency": 40, "super_flood_concurrency": 100,
-        "loop_concurrency": 32, "cycle_sleep": 0.0, "lockdown_sleep": 0.05, "webhook_burst": 60, "guild_concurrency": 8,
-    }
+        "semaphore": 60,
+        "batch_delay": 0.0,
+        "guild_spacing": 0.0,
+        "delete_delay": 0.0,
+        "ban_delay": 0.0,
+        "rebrand_delay": 0.0,
+        "chunk_size": 50,
+        "delay_min": 0.0,
+        "delay_max": 0.5,
+        "nuke_concurrency": 32,
+        "flood_concurrency": 64,
+        "purge_concurrency": 32,
+        "webhook_concurrency": 48,
+        "chaos_concurrency": 32,
+        "super_concurrency": 40,
+        "super_flood_concurrency": 100,
+        "loop_concurrency": 32,
+        "guild_concurrency": 8,
+        "create_concurrency": 1,
+        "create_delay": 0.25,
+        "create_backoff": 2.5,
+        "cycle_sleep": 0.0,
+        "lockdown_sleep": 0.05,
+        "webhook_burst": 60,
+    },
 }
 
 

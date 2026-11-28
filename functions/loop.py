@@ -13,10 +13,21 @@ import os
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, bounded_map, call, channel_snapshot, log, render, undeletable_channel_ids
+from core import (
+    FAILED,
+    RATELIMIT_WAIT,
+    bounded_map,
+    call,
+    channel_snapshot,
+    log,
+    refresh_channels,
+    render,
+    undeletable_channel_ids,
+)
 from settings import (
     TOKEN,
     get_channel_count,
+    get_messages_per_channel,
     get_channel_msg,
     get_channel_name,
     get_server_name,
@@ -30,7 +41,7 @@ TAG = "[LOOP]"
 SERVER_NAME = get_server_name()
 CHANNEL_NAME = get_channel_name()
 CHANNELS_PER_CYCLE = max(1, min(get_channel_count(), 50))
-MESSAGES_PER_CHANNEL = 10
+MESSAGES_PER_CHANNEL = get_messages_per_channel()
 CYCLE_SLEEP = 2.0
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 
@@ -62,6 +73,7 @@ async def one_cycle(guild: discord.Guild) -> None:
             kwargs["icon"] = icon
         await call(lambda: guild.edit(**kwargs), label=TAG)
 
+    await refresh_channels(guild, TAG)
     keep = undeletable_channel_ids(guild)
     channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]
     await bounded_map(
@@ -79,7 +91,7 @@ async def one_cycle(guild: discord.Guild) -> None:
     created, _ = await bounded_map(
         make,
         range(CHANNELS_PER_CYCLE),
-        concurrency=speed_knob("loop_concurrency", 16),
+        concurrency=speed_knob("create_concurrency", 2),
         label=f"{TAG} create",
         progress_every=0,
     )

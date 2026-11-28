@@ -19,6 +19,7 @@ from core import (
     bounded_map,
     call,
     channel_snapshot,
+    refresh_channels,
     log,
     render,
     sendable_text_channels,
@@ -27,6 +28,7 @@ from core import (
 from settings import (
     TOKEN,
     get_channel_count,
+    get_messages_per_channel,
     get_channel_msg,
     get_channel_name,
     get_server_icon_path_from_env,
@@ -40,7 +42,7 @@ TAG = "[NUKE]"
 SERVER_NAME = get_server_name()
 CHANNEL_NAME = get_channel_name()
 CHANNEL_COUNT = get_channel_count()
-MESSAGES_PER_CHANNEL = 10
+MESSAGES_PER_CHANNEL = get_messages_per_channel()
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 
 intents = discord.Intents.all()
@@ -66,6 +68,7 @@ async def rebrand(guild: discord.Guild) -> None:
 
 
 async def wipe(guild: discord.Guild) -> int:
+    await refresh_channels(guild, TAG)
     keep = undeletable_channel_ids(guild)
     total = channel_snapshot(guild)
     channels = [channel for channel in total if channel.id not in keep]
@@ -90,7 +93,7 @@ async def rebuild(guild: discord.Guild) -> int:
     created, _ = await bounded_map(
         make,
         range(CHANNEL_COUNT),
-        concurrency=speed_knob("nuke_concurrency", 16),
+        concurrency=speed_knob("create_concurrency", 2),
         label=f"{TAG} create",
         progress_every=10,
     )

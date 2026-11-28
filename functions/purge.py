@@ -21,6 +21,7 @@ from core import (
     call,
     channel_snapshot,
     log,
+    refresh_channels,
     undeletable_channel_ids,
 )
 from settings import TOKEN, ban_member, get_server_name, keep_branding, load_guild_icon, speed_float, speed_knob
@@ -70,6 +71,7 @@ def protected_ids(guild: discord.Guild) -> set[int]:
 
 
 async def wipe(guild: discord.Guild) -> int:
+    await refresh_channels(guild, TAG)
     keep = protected_ids(guild)
     channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]
     held = len(channel_snapshot(guild)) - len(channels)
@@ -111,6 +113,7 @@ async def lockdown(guild: discord.Guild) -> None:
     done = 0
     while True:
         try:
+            await refresh_channels(guild, TAG)
             keep = protected_ids(guild)
             channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]
             if channels:

@@ -172,6 +172,7 @@ PRESET_KEYS = [
     "nuke_concurrency", "flood_concurrency", "purge_concurrency",
     "webhook_concurrency", "chaos_concurrency", "super_concurrency",
     "super_flood_concurrency", "loop_concurrency", "guild_concurrency",
+    "create_concurrency", "create_delay",
     "cycle_sleep", "lockdown_sleep", "webhook_burst",
 ]
 check("three presets exist", sorted(S.SPEED_PRESETS) == ["fast", "max", "normal"], str(sorted(S.SPEED_PRESETS)))
