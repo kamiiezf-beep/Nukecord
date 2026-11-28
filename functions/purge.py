@@ -24,7 +24,16 @@ from core import (
     refresh_channels,
     undeletable_channel_ids,
 )
-from settings import TOKEN, ban_member, get_server_name, keep_branding, load_guild_icon, speed_float, speed_knob
+from settings import (
+    TOKEN,
+    ban_member,
+    describe_speed,
+    get_server_name,
+    keep_branding,
+    load_guild_icon,
+    speed_float,
+    speed_knob,
+)
 
 TAG = "[PURGE]"
 SERVER_NAME = get_server_name()
@@ -160,6 +169,7 @@ async def on_member_join(member: discord.Member) -> None:
 @bot.event
 async def on_ready() -> None:
     log(TAG, f"{bot.user} | name={SERVER_NAME!r} | {len(bot.guilds)} guild(s)")
+    log(TAG, describe_speed())
     for guild in list(bot.guilds):
         try:
             await wipe(guild)

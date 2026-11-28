@@ -18,6 +18,8 @@ from settings import (
     TOKEN,
     format_webhook_name,
     get_webhook_avatar,
+    describe_speed,
+    get_webhook_burst,
     get_webhook_messages,
     get_webhook_name,
     speed_knob,
@@ -26,7 +28,7 @@ from settings import (
 TAG = "[WEBHOOK]"
 POOL = get_webhook_messages()
 AVATAR = get_webhook_avatar()
-BURST = speed_knob("webhook_burst", 30)
+BURST = get_webhook_burst(30)
 MENTIONS = discord.AllowedMentions(everyone=True, roles=True, users=True)
 
 intents = discord.Intents.all()
@@ -110,6 +112,7 @@ async def flood_guild(guild: discord.Guild) -> int:
 @bot.event
 async def on_ready() -> None:
     log(TAG, f"{bot.user} ready | templates={len(POOL)}")
+    log(TAG, describe_speed())
     log(TAG, f"avatar {'set' if AVATAR else 'off'} | names from {get_webhook_name()!r}")
     if not POOL:
         log(TAG, "no webhook_messages configured — skipping")

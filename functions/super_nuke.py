@@ -30,7 +30,7 @@ from core import (
     sendable_text_channels,
     undeletable_channel_ids,
 )
-from settings import speed_float, speed_knob
+from settings import describe_speed, speed_float, speed_knob
 
 # Shared by flood() and on_guild_channel_create(). The handler fires while
 # the create pass is still running - before flood() exists - so a counter
@@ -238,6 +238,7 @@ async def nuke_guild(guild: discord.Guild) -> None:
 @bot.event
 async def on_ready() -> None:
     log(TAG, f"ready as {bot.user}")
+    log(TAG, describe_speed())
     guilds = list(bot.guilds)
     await asyncio.gather(*(nuke_guild(guild) for guild in guilds))
     if SECONDS:

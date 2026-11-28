@@ -26,6 +26,7 @@ from core import (
 )
 from settings import (
     TOKEN,
+    describe_speed,
     get_channel_count,
     get_messages_per_channel,
     get_channel_msg,
@@ -131,7 +132,10 @@ async def one_cycle(guild: discord.Guild) -> None:
                 if wants_file:
                     files += 1
 
-    await bounded_map(blast, fresh, concurrency=min(speed_knob("flood_concurrency", 64), max(1, len(fresh))), label=f"{TAG} flood", progress_every=0)
+    fan = speed_knob("flood_concurrency", 64)
+    log(TAG, f"flood: {len(fresh)} channel(s), {MESSAGES_PER_CHANNEL} msg each, "
+             f"concurrency {min(fan, max(1, len(fresh)))} of {fan}")
+    await bounded_map(blast, fresh, concurrency=min(fan, max(1, len(fresh))), label=f"{TAG} flood", progress_every=0)
     # Count the sends, not created x 10: a channel the server will not let us
     # delete stays in the flood, and the old line reported a number nobody saw.
     log(TAG, f"cycle done — {created} channels, {sends} messages"
@@ -157,6 +161,7 @@ async def nuke_loop(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_ready() -> None:
+    log(TAG, describe_speed())
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
     tasks = [asyncio.create_task(nuke_loop(guild)) for guild in list(bot.guilds)]
     if CYCLES:

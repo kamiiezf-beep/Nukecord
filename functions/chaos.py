@@ -14,7 +14,7 @@ import asyncio
 import discord
 
 from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log
-from settings import TOKEN, speed_knob
+from settings import TOKEN, describe_speed, speed_knob
 
 TAG = "[CHAOS]"
 ROLE_NAME = "Member"
@@ -82,6 +82,7 @@ async def inject(guild: discord.Guild) -> int:
 @bot.event
 async def on_ready() -> None:
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
+    log(TAG, describe_speed())
     for guild in list(bot.guilds):
         try:
             await inject(guild)

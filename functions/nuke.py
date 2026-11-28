@@ -27,6 +27,7 @@ from core import (
 )
 from settings import (
     TOKEN,
+    describe_speed,
     get_channel_count,
     get_messages_per_channel,
     get_channel_msg,
@@ -145,7 +146,12 @@ async def flood(guild: discord.Guild) -> int:
                 if wants_file:
                     attached += 1
 
-    await bounded_map(blast, channels, concurrency=min(speed_knob("flood_concurrency", 64), max(1, len(channels))), label=f"{TAG} flood", progress_every=0)
+    # The knob, not the capped value: with five channels every preset lands on
+    # five workers, and the log would hide which preset was actually live.
+    fan = speed_knob("flood_concurrency", 64)
+    log(TAG, f"flood: {len(channels)} channel(s), {MESSAGES_PER_CHANNEL} msg each, "
+             f"concurrency {min(fan, max(1, len(channels)))} of {fan}")
+    await bounded_map(blast, channels, concurrency=min(fan, max(1, len(channels))), label=f"{TAG} flood", progress_every=0)
     log(TAG, f"sent {sent} messages")
     if every:
         log(TAG, f"attached {attached} file(s)")
@@ -164,6 +170,7 @@ async def nuke_guild(guild: discord.Guild) -> None:
 @bot.event
 async def on_ready() -> None:
     log(TAG, f"ready as {bot.user} — {len(bot.guilds)} guild(s)")
+    log(TAG, describe_speed())
     guilds = list(bot.guilds)
     await bounded_map(
         nuke_guild, guilds, concurrency=speed_knob("guild_concurrency", 4), label=f"{TAG} guild", progress_every=0

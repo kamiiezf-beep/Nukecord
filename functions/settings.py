@@ -211,6 +211,26 @@ def get_dm_messages(default=None):
         default = []
     return get_list("dm_messages", default)
 
+
+def get_webhook_burst(default=30):
+    """How many webhook messages one channel gets.
+
+    ``omega.webhook_messages_per_channel`` when the panel set it, otherwise the
+    speed preset's ``webhook_burst``. A preset is pacing first; an explicit
+    number in the config still wins, so an operator who typed 30 gets 30 on
+    every preset.
+    """
+    cfg = load_config()
+    omega = cfg.get("omega") if isinstance(cfg.get("omega"), dict) else {}
+    for source in (omega, cfg):
+        if "webhook_messages_per_channel" in source:
+            try:
+                return max(1, min(int(source["webhook_messages_per_channel"]), 200))
+            except (TypeError, ValueError):
+                continue
+    return max(1, min(speed_knob("webhook_burst", default), 200))
+
+
 def get_webhook_messages(default=None):
     if default is None:
         default = []
@@ -358,6 +378,23 @@ def get_speed_preset():
     """Preset named by config ``speed_preset``; unknown values fall back to fast."""
     name = get_str("speed_preset", "fast").lower()
     return SPEED_PRESETS.get(name, SPEED_PRESETS["fast"])
+
+
+def describe_speed() -> str:
+    """One line naming the preset and the knobs a run is about to use.
+
+    Printed by every module at startup so the log proves which preset was live
+    instead of asking the operator to trust the panel.
+    """
+    name = get_str("speed_preset", "fast").lower()
+    if name not in SPEED_PRESETS:
+        name = "fast"
+    preset = SPEED_PRESETS[name]
+    return (
+        f"speed={name} create={preset['create_concurrency']}@{preset['create_delay']}s "
+        f"flood={preset['flood_concurrency']} wipe={preset['nuke_concurrency']} "
+        f"cycle={preset['cycle_sleep']}s"
+    )
 
 
 def speed_knob(key: str, default: int) -> int:
