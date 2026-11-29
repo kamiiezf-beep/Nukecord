@@ -1,8 +1,8 @@
 name: suites
 
 # Every push runs the offline suites. They never touch Discord: no token use, no
-# network calls, no live guild. The one suite that needs a browser (tools/uitest)
-# is not here - it drives Brave over CDP and belongs on a developer machine.
+# network calls, no live guild. The panel suite runs too, against a headless
+# Chromium the runner already has - see tools/uitest/launch-browser.cjs.
 #
 # A red run here means the tree is broken, not that a token expired.
 
@@ -50,6 +50,25 @@ jobs:
           python-version: "3.12"
       - name: no credentials in the packaged seed
         run: python tools/selftest_seed.py
+
+  ui:
+    # The 185 UI checks used to need the operator's Brave on :9333, so they only
+    # ran when somebody remembered. launch-browser starts whatever Chromium the
+    # runner already has (Edge on windows-latest) on a throwaway profile, so the
+    # panel is covered on every push like everything else.
+    name: panel ui
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: start a debugger
+        run: node tools/uitest/launch-browser.cjs --port 9333
+
+      - name: drive the panel
+        run: node tools/uitest/run.cjs
 
   syntax:
     name: shell and js syntax
