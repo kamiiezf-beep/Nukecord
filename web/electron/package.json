@@ -21,6 +21,7 @@
       "main.js",
       "preload.js"
     ],
+    "afterPack": "stamp-exe.cjs",
     "extraResources": [
       {
         "from": "runtime",

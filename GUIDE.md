@@ -874,7 +874,37 @@ node tools/uitest/run.cjs                        # 185 checks, needs Brave on :9
 # 2. build the installer from the current checkout
 cd web/electron
 npm run dist                                     # -> web/dist-web/Nukecord-Setup.exe
+```
 
+If the build dies with `EBUSY: resource busy or locked ... Nukecord.exe`, Windows
+Defender is scanning the freshly written 188 MB binary. Nothing is holding it —
+wait a few seconds, delete `web/dist-web` and run `npm run dist` again. A stale
+`Nukecord.exe` from a previous test launch does the same thing; close it first.
+
+If it dies with `Cannot create symbolic link : A required privilege is not held`
+while extracting `winCodeSign`, that is `signAndEditExecutable: true` pulling
+electron-builder's signing toolkit. Its archive holds macOS `.dylib` symlinks
+that Windows refuses to create without Developer Mode, the extraction counts as
+failed, and electron-builder re-downloads into a **new hash directory** on every
+attempt — so pre-extracting the cache does not fix it either.
+
+The flag exists to do two jobs: sign, and rewrite the exe's version resource.
+There is no cert, so signing is dead weight, and turning the flag off also turns
+off the rewrite — which is why the installed app reported "GitHub, Inc. /
+Electron 33.4.11" in Task Manager. `web/electron/stamp-exe.cjs` does the rewrite
+on its own through `rcedit`, wired in as `build.afterPack`, so it runs after the
+app directory is packed and before NSIS builds the installer:
+
+```json
+"afterPack": "stamp-exe.cjs"
+```
+
+It finds `rcedit-x64.exe` in the electron-builder cache and sets `CompanyName`,
+`ProductName`, `FileDescription`, `LegalCopyright`, file/product version and the
+icon. If rcedit is missing it warns and leaves the exe unstamped rather than
+failing the build. `signAndEditExecutable` stays `false`.
+
+```powershell
 # 3. prove the packaged app seeds clean, not your config
 python -c "import json;d=json.load(open(r'web/dist-web/win-unpacked/resources/seed/config.json',encoding='utf-8'));print('LEAK' if d.get('token') or d.get('bots') else 'CLEAN')"
 ```
