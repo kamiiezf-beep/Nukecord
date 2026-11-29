@@ -22,7 +22,10 @@ import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TMP = Path(tempfile.mkdtemp(prefix="nuke-media-"))
+# resolve(): media.config_dir() resolves CONFIG_PATH, and on a runner whose
+# %TEMP% is an 8.3 short path (RUNNER~1) the unresolved form never compares
+# equal to it - five assertions fail on a machine that is working fine.
+TMP = Path(tempfile.mkdtemp(prefix="nuke-media-")).resolve()
 CFG = TMP / "config.json"
 MEDIA = TMP / "media"
 

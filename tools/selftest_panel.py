@@ -2,7 +2,7 @@
 import sys
 from pathlib import Path
 
-ROOT = Path(r"C:\Users\vuurth\Desktop\Nukecord")
+ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "web" / "server"))
 sys.path.insert(0, str(ROOT / "tools"))
 
