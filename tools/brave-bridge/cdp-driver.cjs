@@ -92,6 +92,15 @@ class Session {
   }
 
   async connect() {
+    // The global WebSocket arrived in Node 21. Without this guard the failure
+    // reads "WebSocket is not defined" from inside a promise chain and says
+    // nothing about what to do.
+    if (typeof WebSocket === "undefined") {
+      throw new Error(
+        `CDP needs the global WebSocket (Node >= 21); this is ${process.version}. ` +
+          "Upgrade Node, or run the UI suite on a machine that has it."
+      );
+    }
     this.ws = new WebSocket(this.wsUrl);
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("CDP connect timeout")), 10000);

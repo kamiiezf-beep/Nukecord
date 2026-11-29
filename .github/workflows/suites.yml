@@ -62,7 +62,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
+          # 22, not 20: the CDP driver uses the global WebSocket, which Node
+          # only grew in 21. On 20 it dies with "WebSocket is not defined"
+          # before the first assertion.
+          node-version: "22"
 
       - name: start a debugger
         run: node tools/uitest/launch-browser.cjs --port 9333
