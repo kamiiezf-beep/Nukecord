@@ -43,7 +43,44 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"  FAIL {name}  {detail}")
 
 
+def make_fixture(tmp: Path) -> Path:
+    """A config the suite owns, so the assertions do not depend on this machine.
+
+    The suite used to read the operator's live config. That works on the machine
+    it was written on and fails everywhere else: a clean checkout has no
+    NukeBotConfig at all, so the roster came back empty and the missing-bot
+    maths raised KeyError on a key it assumed existed. Build the fleet here
+    instead - four tokens with distinct app ids, one panel token, no network.
+    """
+    path = tmp / "config.json"
+    path.write_text(json.dumps({
+        "token": "operator-token-fixture",
+        "bots": [
+            {
+                "name": f"fixture bot {i}",
+                "token": f"bot-token-fixture-{i}",
+                "application_id": str(100000000000000000 + i),
+                "valid": True,
+                "key": f"b{i}",
+            }
+            for i in range(1, 5)
+        ],
+        "panel": {"account": "fixture", "tokens": [{"token": "panel-token-fixture", "name": "pasted"}]},
+    }, indent=2), encoding="utf-8")
+    return path
+
+
 def main() -> int:
+    # Keep this name distinct from the `tmp` used further down for panel
+    # persistence: rebinding the only reference to a TemporaryDirectory makes
+    # CPython finalize it, which deletes the fixture before the nuke_fleet
+    # subprocess can read it. That failure looks like "no bots configured".
+    fixture_dir = tempfile.TemporaryDirectory()
+    fixture = make_fixture(Path(fixture_dir.name))
+    os.environ["CONFIG_PATH"] = str(fixture)
+    deploy.CONFIG_PATH = fixture
+    deploy.HARVEST_PATH = Path(fixture_dir.name) / "harvest.json"
+
     cfg = deploy.read_config()
     print(f"config : {deploy.CONFIG_PATH}")
     print(f"bots   : {len(cfg.get('bots') or [])}")
@@ -97,21 +134,28 @@ def main() -> int:
           str(deploy.present_count(roster, state, guild)))
 
     print("\n[live probe of the operator token]")
-    operator = deploy.load_operator(cfg) if hasattr(deploy, "load_operator") else operators[0]["token"]
-    record = asyncio.run(deploy.probe_account(operator))
-    check("probe ok", bool(record.get("ok")), record.get("error", ""))
-    check("probe has an id", bool((record.get("me") or {}).get("id")), str(record.get("me")))
-    check("probe resolved a name", bool(record.get("label")), str(record.get("label")))
-    check("probe cached an avatar", bool(deploy.avatar_file(record.get("me") or {}).is_file()))
-    check("probe filtered to manageable",
-          len(record.get("manageable") or []) <= len(record.get("guilds") or []))
-    for item in (record.get("manageable") or [])[:4]:
-        print(f"    {item.get('name'):<30} members={item.get('approximate_member_count')}")
+    # This is the one part of the suite that talks to Discord, so it only runs
+    # when somebody asks for it. CI has no token and should not need one: every
+    # other assertion here is offline, and a live probe that silently skipped
+    # would be a green line covering nothing.
+    if os.environ.get("NUKECORD_LIVE") == "1":
+        operator = operators[0]["token"]
+        record = asyncio.run(deploy.probe_account(operator))
+        check("probe ok", bool(record.get("ok")), record.get("error", ""))
+        check("probe has an id", bool((record.get("me") or {}).get("id")), str(record.get("me")))
+        check("probe resolved a name", bool(record.get("label")), str(record.get("label")))
+        check("probe cached an avatar", bool(deploy.avatar_file(record.get("me") or {}).is_file()))
+        check("probe filtered to manageable",
+              len(record.get("manageable") or []) <= len(record.get("guilds") or []))
+        for item in (record.get("manageable") or [])[:4]:
+            print(f"    {item.get('name'):<30} members={item.get('approximate_member_count')}")
+    else:
+        print("  --   skipped (set NUKECORD_LIVE=1 with a real token to probe)")
 
     print("\n[nuke argv]")
     script = ROOT / "tools" / "nuke_fleet.py"
     result = subprocess.run(
-        [sys.executable, "-u", str(script), "--dry-run", "--bots", "b1,b2"],
+        [sys.executable, "-u", str(script), "--dry-run", "--config", str(fixture), "--bots", "b1,b2"],
         capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT,
     )
     check("nuke_fleet dry run exits 0", result.returncode == 0, result.stderr[-200:])

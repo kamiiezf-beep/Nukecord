@@ -1,0 +1,7 @@
+# Runtime dependencies. The packaged installer carries its own Python, so this
+# file is only for running from source and for CI.
+#
+# Pinned to the versions the suites were last proven against; a major bump in
+# either is worth a full selftest run before it lands.
+discord.py>=2.4,<3
+aiohttp>=3.9,<4
