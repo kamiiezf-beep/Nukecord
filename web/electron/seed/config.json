@@ -1,0 +1,78 @@
+{
+  "token": "",
+  "server_name": "nuked",
+  "server_description": "",
+  "server_icon_path": "",
+  "server_banner_path": "",
+  "server_splash_path": "",
+  "channel_name": "nuke-{i}",
+  "channel_topic": "",
+  "channel_count": 100,
+  "keep_branding": false,
+  "channel_messages": [
+    "@everyone {rand}",
+    "channel {i} is up"
+  ],
+  "dm_messages": [],
+  "webhook_messages": [
+    "@everyone @here {rand}"
+  ],
+  "webhook_name": "omega-{rand}",
+  "webhook_avatar": "",
+  "media": [],
+  "speed_preset": "fast",
+  "modules": {
+    "chaos": false,
+    "clean": false,
+    "dm": false,
+    "loop": false,
+    "nuke": false,
+    "omega": false,
+    "purge": false,
+    "silent": false,
+    "super_nuke": false,
+    "webhook": false
+  },
+  "bots": [],
+  "omega": {
+    "channels": 100,
+    "channel_concurrency": 8,
+    "flood_concurrency": 32,
+    "messages_per_channel": 3,
+    "webhook_messages_per_channel": 30,
+    "webhooks": 5,
+    "threads_per_channel": 3,
+    "thread_budget": 24,
+    "roles_to_create": 0,
+    "attach_every": 0,
+    "phases": [
+      "rebrand",
+      "invites",
+      "roles",
+      "emoji",
+      "purge",
+      "create",
+      "flood",
+      "webhooks",
+      "threads",
+      "ban",
+      "god",
+      "dm"
+    ],
+    "ban_members": true,
+    "mass_dm": false,
+    "god_role": false,
+    "autonuke": true,
+    "leave_after": false
+  },
+  "panel": {
+    "account": "",
+    "last_guild": "",
+    "selected": [],
+    "dry_run": false,
+    "nuke_all": false,
+    "auto": false,
+    "tokens": [],
+    "preset": "fast"
+  }
+}

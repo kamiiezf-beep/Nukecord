@@ -1,21 +1,29 @@
 {
-  "token": "YOUR_MAIN_TOKEN_HERE",
-  "server_name": "GETFUCKED",
-  "server_description": "FUCKIG",
-  "channel_topic": "nuke-{i} · @everyone @here",
+  "token": "YOUR_BOT_TOKEN_HERE",
+  "server_name": "nuked",
+  "server_description": "",
   "server_icon_path": "",
+  "server_banner_path": "",
+  "server_splash_path": "",
   "channel_name": "nuke-{i}",
-  "channel_count": 1,
-  "dm_messages": [],
+  "channel_topic": "@everyone @here · {i}",
+  "channel_count": 100,
+  "keep_branding": false,
   "channel_messages": [
-    "@everyone @here nuked by ollie {i}",
-    "@everyone @here absolute ollie {i}",
-    "@here owned by ollie {i}"
+    "@everyone @here {rand}",
+    "channel {i} is up",
+    "@here {rand}"
+  ],
+  "dm_messages": [
+    "hey — {rand}"
   ],
   "webhook_messages": [
-    "@everyone @here webhook from ollie {i}"
+    "@everyone @here {rand}"
   ],
-  "webhook_name": "",
+  "webhook_name": "omega-{rand}",
+  "webhook_avatar": "",
+  "media": [],
+  "speed_preset": "fast",
   "modules": {
     "chaos": false,
     "clean": false,
@@ -30,49 +38,35 @@
   },
   "bots": [
     {
-      "name": "Kai Cenat Barber",
-      "token": "YOUR_BOT_1_TOKEN_HERE",
-      "valid": true,
+      "name": "bot one",
+      "token": "YOUR_BOT_TOKEN_HERE",
+      "valid": false,
       "assigned_module": "",
-      "application_id": "1506915163704393849",
+      "application_id": "",
       "guilds": [],
       "key": "b1"
     },
     {
-      "name": "Sukuna Heian Form",
-      "token": "YOUR_BOT_2_TOKEN_HERE",
-      "valid": true,
+      "name": "bot two",
+      "token": "YOUR_BOT_TOKEN_HERE",
+      "valid": false,
       "assigned_module": "",
-      "application_id": "1506915735723573339",
+      "application_id": "",
       "guilds": [],
       "key": "b2"
-    },
-    {
-      "name": "El Naoya Zenin",
-      "token": "YOUR_BOT_3_TOKEN_HERE",
-      "valid": true,
-      "assigned_module": "loop",
-      "application_id": "1506915959401877594",
-      "guilds": [],
-      "key": "b3"
-    },
-    {
-      "name": "Levi Ackerman",
-      "token": "YOUR_BOT_4_TOKEN_HERE",
-      "valid": true,
-      "assigned_module": "",
-      "application_id": "1506915392290033765",
-      "guilds": [],
-      "key": "b4"
     }
   ],
   "omega": {
-    "channels": 20,
+    "channels": 100,
     "channel_concurrency": 8,
+    "flood_concurrency": 32,
     "messages_per_channel": 3,
     "webhook_messages_per_channel": 30,
+    "webhooks": 5,
     "threads_per_channel": 3,
-    "roles_to_create": 5,
+    "thread_budget": 24,
+    "roles_to_create": 0,
+    "attach_every": 0,
     "phases": [
       "rebrand",
       "invites",
@@ -88,27 +82,19 @@
       "dm"
     ],
     "ban_members": true,
-    "mass_dm": true,
-    "god_role": true,
+    "mass_dm": false,
+    "god_role": false,
     "autonuke": true,
-    "leave_after": false,
-    "flood_concurrency": 64,
-    "webhooks": 5
+    "leave_after": false
   },
   "panel": {
     "account": "",
     "last_guild": "",
-    "selected": [
-      "b1",
-      "b2",
-      "b3",
-      "b4",
-      "b5"
-    ],
+    "selected": [],
     "dry_run": false,
     "nuke_all": false,
     "auto": false,
-    "tokens": []
-  },
-  "speed_preset": "max"
+    "tokens": [],
+    "preset": "fast"
+  }
 }

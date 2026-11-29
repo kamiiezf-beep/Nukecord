@@ -1,14 +1,39 @@
 # Nukecord
 
-Multi-bot Discord attack console. A Tkinter/customtkinter GUI builds a JSON
-config, validates bot tokens, assigns one module per bot, and launches each
-module as an isolated process with its own token, config path and working
-directory.
+Multi-bot Discord attack console. An Electron window drives a local Python
+backend, which spawns one isolated process per bot token — each with its own
+token, config path and working directory — and steers them through the modules
+below. A Tkinter builder (`gui.py`) still ships and still works.
+
+**New here? Read [`GUIDE.md`](GUIDE.md).** It covers install, tokens, every
+config key, every panel view, every module, the media pool, the HTTP API and
+Discord's measured limits. This file is the architecture behind it.
+
+## Quickstart
+
+```powershell
+# packaged: download Nukecord-Setup.exe from Releases and run it
+# from source:
+git clone https://github.com/kamiiezf-beep/Nukecord
+cd Nukecord
+python -m pip install discord.py aiohttp
+python web/server/app.py --port 8765          # backend
+cd web/electron && npm install && npm start   # window
+```
+
+Then: Settings → paste an operator user token, Fleet → paste bot tokens and
+press **Re-check tokens**, Content → set brand and message pools, Deploy → pick
+the server and press **Nuke**.
 
 ## Layout
 
 ```
-gui.py                  config builder + process launcher
+web/electron/main.js    Electron shell, spawns the backend, seeds %APPDATA%
+web/server/app.py       HTTP backend, every /api/* route
+web/server/supervisor.py autopilot process supervision
+web/ui/                 the panel: index.html, app.js, styles.css
+web/electron/seed/      the config an installer ships (no credentials, ever)
+gui.py                  legacy Tkinter config builder + process launcher
 functions/core.py       shared async runtime (governor, bounded_map, call)
 functions/omega.py      full-spectrum takeover pipeline
 functions/super_nuke.py multi-bot channel saturation
@@ -20,7 +45,9 @@ functions/webhook.py    webhook create/spam/delete flood
 functions/chaos.py      all-permissions role injection
 functions/loop.py       infinite wipe/rebuild/flood cycle
 functions/clean.py      leave every guild
+functions/media.py      attachment pool, magic-byte sniffing
 functions/settings.py   config + token resolution, speed presets
+tools/                  sandbox, livetest, module_sweep, verify, selftests
 ```
 
 ## core.py

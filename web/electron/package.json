@@ -40,11 +40,11 @@
         "to": "functions"
       },
       {
-        "from": "../../NukeBotConfig/config.json",
+        "from": "seed/config.json",
         "to": "seed/config.json"
       },
       {
-        "from": "../../NukeBotConfig/media",
+        "from": "seed/media",
         "to": "seed/media"
       }
     ],

@@ -44,7 +44,12 @@ On first launch the app creates its home and seeds it:
   harvest.json       operator (user) tokens
 ```
 
-The seed config ships with placeholder tokens. Replace them (section 4).
+The installer ships a **clean seed**: empty tokens, empty bot cards, empty panel
+account, no file paths. Your credentials never leave your machine. If you built
+the installer yourself from a working checkout, `tools/selftest_seed.py` fails
+the build when the seed stops being clean — run it before you publish.
+
+Replace the empty tokens (section 4).
 
 ### 2.2 From source
 
@@ -616,7 +621,7 @@ The backend binds `127.0.0.1` only. Every route is JSON in, JSON out.
 | GET | `/api/media/raw` | serve one pooled file |
 | POST | `/api/media/fetch` | download a URL into `media/` |
 | POST | `/api/preview` | send one message with one pooled file |
-| POST | `/api/content` | save brand + pools + media refs |
+| POST | `/api/content` | save pools, media refs, and `brand` as a nested object |
 | GET | `/api/brand` | read the picked guild's brand |
 | POST | `/api/brand` | apply brand now, graded |
 | POST | `/api/nuke` | launch a fleet run |
@@ -853,3 +858,47 @@ tools/uitest/              CDP-driven UI suite
 Command box words: `nuke`, `verify`, `auto`, `autopilot`, `stop`, `refresh`,
 `log`, `deploy`, `content`, `media`, `fleet`, `settings`, `clear`, `export`,
 `filter <text>`.
+
+---
+
+## 20. Publishing a release
+
+The installer is not in the repo — it is 100 MB and gitignored. It is built
+locally and attached to a GitHub Release.
+
+```powershell
+# 1. prove the tree before you ship it
+python tools/selftest_all.py                     # 9/9, includes selftest_seed
+node tools/uitest/run.cjs                        # 185 checks, needs Brave on :9333
+
+# 2. build the installer from the current checkout
+cd web/electron
+npm run dist                                     # -> web/dist-web/Nukecord-Setup.exe
+
+# 3. prove the packaged app seeds clean, not your config
+python -c "import json;d=json.load(open(r'web/dist-web/win-unpacked/resources/seed/config.json',encoding='utf-8'));print('LEAK' if d.get('token') or d.get('bots') else 'CLEAN')"
+```
+
+**The seed rule.** `web/electron/seed/` is the only config the installer ships.
+It holds no tokens, no bot cards, no panel account and no file paths. It used to
+be `NukeBotConfig/config.json`, which meant every download carried the
+developer's live tokens — `tools/selftest_seed.py` now fails the suite if the
+build points back at the live config or the seed regains a credential.
+
+Then publish:
+
+```powershell
+gh release create v2.0.0 `
+  web/dist-web/Nukecord-Setup.exe `
+  web/dist-web/Nukecord-Setup.exe.blockmap `
+  --repo kamiiezf-beep/Nukecord `
+  --title "Nukecord 2.0.0" `
+  --notes "First packaged release. See GUIDE.md."
+```
+
+The installer is unsigned, so Windows SmartScreen shows "Unknown publisher" on
+first run — **More info → Run anyway**. Signing needs a code-signing certificate;
+`signAndEditExecutable` is off in `web/electron/package.json` until there is one.
+
+Uninstalling does **not** delete `%APPDATA%\Nukecord` — config, media and run
+history stay put, so a reinstall picks up where you left off.

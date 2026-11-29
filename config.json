@@ -9,15 +9,16 @@
   "webhook_messages": [],
   "webhook_name": "",
   "modules": {
-    "nuke": false,
-    "dm": false,
-    "webhook": false,
     "chaos": false,
+    "clean": false,
+    "dm": false,
+    "loop": false,
+    "nuke": false,
+    "omega": false,
     "purge": false,
     "silent": false,
-    "loop": false,
-    "clean": false,
-    "omega": false
+    "super_nuke": false,
+    "webhook": false
   },
   "omega": {
     "channels": 250,

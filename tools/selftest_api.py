@@ -297,6 +297,30 @@ check("the preset's own numbers are not clamped away", (payload["spec"]["channel
       str((payload["spec"]["channels"], payload["spec"]["messages"])))
 check("phases come from the cleaned config", payload["spec"]["phases"] == ["flood", "god"], str(payload["spec"]["phases"]))
 
+print("=== the spec agrees with itself about how many bots run ===")
+# An empty pick is not zero bots: the launcher falls back to every token in the
+# roster. The spec used to floor the count at 1 while the summary counted 0, so
+# the confirm modal and the line under it disagreed.
+roster = A.deploy.bot_roster(A.read_cfg())
+check("an empty pick falls back to the whole roster",
+      A.effective_bot_count([]) == len(roster), f"{A.effective_bot_count([])} vs {len(roster)}")
+check("a named pick is counted exactly",
+      A.effective_bot_count(["b1", "b2"]) == 2, str(A.effective_bot_count(["b1", "b2"])))
+status, payload = call(A.api_spec, {"text": "nuke everything"})
+spec = payload["spec"]
+check("bot_count matches the resolved bot list",
+      spec["bot_count"] == len(spec["bots"]), f'{spec["bot_count"]} vs {len(spec["bots"])}')
+check("per_cycle is bots x channels x messages",
+      spec["per_cycle"] == spec["bot_count"] * spec["channels"] * spec["messages"],
+      f'{spec["per_cycle"]} vs {spec["bot_count"] * spec["channels"] * spec["messages"]}')
+check("the summary names the same bot count",
+      f'{spec["bot_count"]} bot(s)' in spec["summary"], spec["summary"])
+status, payload = call(A.api_spec, {"text": "nuke 40 channels 3 messages with b1 and b2"})
+picked = payload["spec"]
+check("a named pick is honoured exactly", picked["bots"] == ["b1", "b2"], str(picked["bots"]))
+check("and the count follows the pick", picked["bot_count"] == 2, str(picked["bot_count"]))
+check("and per_cycle follows the count", picked["per_cycle"] == 240, str(picked["per_cycle"]))
+
 print("=== POST /api/panel still prunes against the roster ===")
 status, payload = call(A.api_panel, {"selected": ["b1", "b9"]})
 check("200", status == 200)

@@ -43,6 +43,32 @@ async function waitForCount(selector, minimum = 1, timeoutMs = 1500) {
   return seen;
 }
 
+// A toast is a 2.6 s DOM node, so asserting on the live node set makes the test
+// race the dismissal timer — one slow read-back and the toast is gone before the
+// check runs. Record every toast that ever appeared instead; the page installs
+// the observer at boot (see `installToastLog`), and each assertion reads the log.
+async function toastLog() {
+  return (await d.evaluate("window.__toastLog || []")) || [];
+}
+
+async function installToastLog() {
+  return d.evaluate(`(() => {
+    window.__toastLog = [];
+    const host = document.getElementById("toasts");
+    if (!host) return { installed: false };
+    new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.addedNodes) {
+          if (node.nodeType === 1 && node.classList.contains("toast")) {
+            window.__toastLog.push(node.textContent);
+          }
+        }
+      }
+    }).observe(host, { childList: true });
+    return { installed: true };
+  })()`);
+}
+
 async function recordedFor(route) {
   const res = await fetch(`${mockUrl}/api/_rec`);
   const { rows } = await res.json();
@@ -108,6 +134,7 @@ async function main() {
   const tab = await d.open(url, { reuse: true });
   console.log(`tab: ${tab.id} (${tab.reused ? "reused" : "new"})`);  await d.consoleLogs({ clear: true });
   await d.wait({ selector: ".server-card", state: "visible", timeoutMs: 20000 });
+  await installToastLog();
   await sleep(300);
 
   console.log("\n=== boot ===");
@@ -167,7 +194,8 @@ async function main() {
     verifies[0]?.body.guild === pickedGuild, `${verifies[0]?.body.guild} vs ${pickedGuild}`);
   check("manual verify makes no claim about the budget",
     verifies[0]?.body.expect_channels === undefined, JSON.stringify(verifies[0]?.body || {}));
-  check("a toast confirms the read-back", (await count(".toast")) >= 1, String(await count(".toast")));
+  const verifyToasts = await toastLog();
+  check("a toast confirms the read-back", verifyToasts.length >= 1, JSON.stringify(verifyToasts));
 
   console.log("\n=== verify all: every server gets read, one call ===");
   check("the sweep button is enabled",
@@ -183,7 +211,7 @@ async function main() {
   check("both cards are now verified",
     (await d.evaluate('document.querySelectorAll(".server-card .server-verify.ok").length')) === 2,
     String(await d.evaluate('document.querySelectorAll(".server-card .server-verify.ok").length')));
-  const sweepToasts = await d.evaluate('[...document.querySelectorAll(".toast")].map((t) => t.textContent)');
+  const sweepToasts = await toastLog();
   check("the toast counts the sweep", sweepToasts.some((t) => /2\/2 servers read back · all ok/.test(t)),
     JSON.stringify(sweepToasts));
 
@@ -260,7 +288,8 @@ async function main() {
   check("channels field shows the echo, not 9000", (await value("#cfg-channels")) === "500", await value("#cfg-channels"));
   check("messages field shows the echo", (await value("#cfg-messages")) === "100", await value("#cfg-messages"));
   check("concurrency field shows the echo", (await value("#cfg-conc")) === "40", await value("#cfg-conc"));
-  check("a toast confirms the save", (await count(".toast")) >= 1, String(await count(".toast")));
+  const saveToasts = await toastLog();
+  check("a toast confirms the save", saveToasts.length >= 1, JSON.stringify(saveToasts));
   const settingsPosts = await recordedFor("/api/settings");
   check("the raw number was what got sent",
     settingsPosts.length > 0 && settingsPosts[settingsPosts.length - 1].body.channels === 9000,

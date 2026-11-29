@@ -2059,7 +2059,7 @@ def spec_from(body: dict) -> dict:
         "guild": "" if body.get("all") else str(body.get("guild") or ""),
         "all": bool(body.get("all")),
         "bots": bots,
-        "bot_count": max(1, len(bots)),
+        "bot_count": effective_bot_count(bots),
         "channels": clamp_or("channels", body.get("channels"), omega.get("channels")),
         "messages": clamp_or("messages_per_channel", body.get("messages"), omega.get("messages_per_channel")),
         "interval": clamp_interval(body.get("interval")),
@@ -2267,6 +2267,19 @@ def resolve_bots(selected) -> tuple[list[str], list[str]]:
     return [key for key in wanted if key in known], [key for key in wanted if key not in known]
 
 
+def effective_bot_count(selected: list[str]) -> int:
+    """How many bots a run will actually use.
+
+    An empty selection is not zero bots: the launcher falls back to every token
+    the roster holds. The old ``max(1, len(bots))`` floor guessed at that, so a
+    config with four tokens and nothing picked reported one bot in the spec and
+    four in the run. Count the fallback instead of assuming it.
+    """
+    if selected:
+        return len(selected)
+    return len(deploy.bot_roster(read_cfg()))
+
+
 def _no_bots_error(unknown: list[str]) -> str:
     if unknown:
         roster = [bot["key"] for bot in deploy.bot_roster(read_cfg())]
@@ -2366,7 +2379,7 @@ def build_spec(text: str) -> dict:
         "guild": "" if (scope_all or not guild) else guild,
         "all": bool(scope_all or not guild),
         "bots": bots,
-        "bot_count": max(1, len(bots)),
+        "bot_count": effective_bot_count(bots),
         "channels": channels,
         "messages": messages,
         "channels_source": channels_source,
@@ -2380,21 +2393,22 @@ def build_spec(text: str) -> dict:
         "expect_topics": True,
     }
 
-    per_cycle = len(bots) * channels * messages
+    bot_count = effective_bot_count(bots)
+    per_cycle = bot_count * channels * messages
     if intent == "stop":
         summary = "stop the active run and disarm the supervisor"
         next_move = "nothing else needed — the tree dies with the run"
     elif intent == "autopilot":
         goal = f"{cycles} cycle{'s' if cycles != 1 else ''}" if cycles else "until stopped"
         summary = (
-            f"loop {goal} against {scope} with {len(bots)} bot(s) · "
+            f"loop {goal} against {scope} with {bot_count} bot(s) · "
             f"{channels} channels × {messages} msg = {per_cycle:,} pings per cycle · "
             f"{interval:.0f}s between cycles"
         )
         next_move = "arm the supervisor so it restarts itself if it dies"
     else:
         summary = (
-            f"one pass against {scope} with {len(bots)} bot(s) · "
+            f"one pass against {scope} with {bot_count} bot(s) · "
             f"{channels} channels × {messages} msg = {per_cycle:,} pings"
         )
         next_move = "send it, then read the pings line in the log"
