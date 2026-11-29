@@ -885,16 +885,24 @@ be `NukeBotConfig/config.json`, which meant every download carried the
 developer's live tokens — `tools/selftest_seed.py` now fails the suite if the
 build points back at the live config or the seed regains a credential.
 
-Then publish:
+Then publish. `gh` is not required — `tools/release.ps1` talks to the REST API
+directly and takes the same token `tools/push.ps1` uses:
 
 ```powershell
-gh release create v2.0.0 `
-  web/dist-web/Nukecord-Setup.exe `
-  web/dist-web/Nukecord-Setup.exe.blockmap `
-  --repo kamiiezf-beep/Nukecord `
-  --title "Nukecord 2.0.0" `
-  --notes "First packaged release. See GUIDE.md."
+powershell -NoProfile -ExecutionPolicy Bypass -File tools/release.ps1 `
+  -Tag v2.0.0 `
+  -Title "Nukecord 2.0.0" `
+  -NotesFile tools/release-notes/v2.0.0.md
 ```
+
+It creates the release, or patches it if the tag already exists, deletes the old
+asset and uploads the new one, then checks the uploaded byte count against the
+file on disk. Re-running it on the same tag is safe, so a rebuild does not need a
+new version number. Write the notes as a markdown file under
+`tools/release-notes/` — passing a long multi-line string on the command line
+mangles the request body and GitHub answers 404.
+
+The release goes to `kamiiezf-beep/Nukecord` (the writable fork), not upstream.
 
 The installer is unsigned, so Windows SmartScreen shows "Unknown publisher" on
 first run — **More info → Run anyway**. Signing needs a code-signing certificate;
