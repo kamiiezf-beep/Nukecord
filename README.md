@@ -1,6 +1,7 @@
 # Nukecord
 
 [![release](https://img.shields.io/github/v/release/kamiiezf-beep/Nukecord?label=download)](https://github.com/kamiiezf-beep/Nukecord/releases/latest)
+[![suites](https://github.com/kamiiezf-beep/Nukecord/actions/workflows/suites.yml/badge.svg)](https://github.com/kamiiezf-beep/Nukecord/actions/workflows/suites.yml)
 
 Multi-bot Discord attack console. An Electron window drives a local Python
 backend, which spawns one isolated process per bot token — each with its own
@@ -16,6 +17,7 @@ empty config; nothing is pre-filled.
 **New here? Read [`GUIDE.md`](GUIDE.md).** It covers install, tokens, every
 config key, every panel view, every module, the media pool, the HTTP API and
 Discord's measured limits. This file is the architecture behind it.
+[`CHANGELOG.md`](CHANGELOG.md) is what changed and when.
 
 ## Quickstart
 
