@@ -2,6 +2,9 @@
   "name": "nukecord",
   "version": "2.0.0",
   "description": "Nukecord control surface",
+  "author": "kamiiezf-beep",
+  "homepage": "https://github.com/kamiiezf-beep/Nukecord",
+  "license": "UNLICENSED",
   "main": "main.js",
   "private": true,
   "scripts": {

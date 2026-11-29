@@ -1,9 +1,17 @@
 # Nukecord
 
+[![release](https://img.shields.io/github/v/release/kamiiezf-beep/Nukecord?label=download)](https://github.com/kamiiezf-beep/Nukecord/releases/latest)
+
 Multi-bot Discord attack console. An Electron window drives a local Python
 backend, which spawns one isolated process per bot token — each with its own
 token, config path and working directory — and steers them through the modules
 below. A Tkinter builder (`gui.py`) still ships and still works.
+
+**Install:** grab `Nukecord-Setup.exe` from
+[Releases](https://github.com/kamiiezf-beep/Nukecord/releases/latest) and run it.
+SmartScreen says "Unknown publisher" because the installer is not signed —
+**More info → Run anyway**. First launch seeds `%APPDATA%\Nukecord` with an
+empty config; nothing is pre-filled.
 
 **New here? Read [`GUIDE.md`](GUIDE.md).** It covers install, tokens, every
 config key, every panel view, every module, the media pool, the HTTP API and
