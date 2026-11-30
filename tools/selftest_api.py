@@ -511,6 +511,35 @@ check("a dry run never earns one",
 check("a nuke-all has no guild",
       A._auto_verify_guild(["nuke_fleet.py", "--bots", "b1"]) == "")
 
+print("=== a module run earns a look, a nuke is held to its budget ===")
+check("a nuke claims the configured budget",
+      A.read_back_plan("NUKE", ["nuke_fleet.py", "--guilds", "123"], 0, False)[1] is not None,
+      str(A.read_back_plan("NUKE", ["nuke_fleet.py", "--guilds", "123"], 0, False)))
+check("a super nuke is only looked at",
+      A.read_back_plan("SUPER_NUKE", ["run_module.py", "--guild", "123"], 0, False) == ("123", None),
+      str(A.read_back_plan("SUPER_NUKE", ["run_module.py", "--guild", "123"], 0, False)))
+check("a clean exit is skipped - the bot may have left",
+      A.read_back_plan("CLEAN", ["run_module.py", "--guild", "123"], 0, False) == ("", None))
+check("a stopped run is skipped",
+      A.read_back_plan("WEBHOOK", ["run_module.py", "--guild", "123"], 0, True) == ("", None))
+check("a failed run is skipped",
+      A.read_back_plan("WEBHOOK", ["run_module.py", "--guild", "123"], 1, False) == ("", None))
+check("a dry module run is skipped",
+      A.read_back_plan("WEBHOOK", ["run_module.py", "--guild", "123", "--dry-run"], 0, False) == ("", None))
+check("an all-guild module run has no single guild",
+      A.read_back_plan("SUPER_NUKE", ["run_module.py"], 0, False) == ("", None))
+
+print("=== a body that is not JSON is a 400, not a 500 ===")
+
+
+async def _raises_json(_request):
+    raise json.JSONDecodeError("bad", "nope", 0)
+
+
+response = asyncio.run(A.json_body_guard(object(), _raises_json))
+check("a malformed body is a 400", response.status == 400, str(response.status))
+check("and it says what was wrong", b"body must be JSON" in response.body, str(response.body[:60]))
+
 A._verify_child = original_child
 
 print("=== the last read-back survives a restart ===")
@@ -586,6 +615,21 @@ check("it keeps the facts behind the verdict",
       (row.get("facts") or {}).get("channels") == 250 and
       (row.get("facts") or {}).get("sampled_pings") == 37, json.dumps(row.get("facts")))
 check("it is not marked a dry run", row.get("dry_run") is False, str(row.get("dry_run")))
+
+print("=== the facts a row keeps are the six the panel renders ===")
+raw = {
+    "ok": True,
+    "facts": {"channels": 3, "roles": 4, "roles_named": ["a", "b"], "topic_sample": ["x"]},
+    "messages": {"sampled_pings": 9},
+}
+kept = A.compact_facts(raw)
+check("the numbers are kept", kept["channels"] == 3 and kept["sampled_pings"] == 9,
+      json.dumps(kept))
+check("role names are dropped", "roles_named" not in kept, json.dumps(kept))
+check("a topic sample is dropped", "topic_sample" not in kept, json.dumps(kept))
+check("a failed read-back is all zeros", A.compact_facts({"error": "nope"}) == {
+    "channels": 0, "text_channels": 0, "roles": 0, "topics": 0, "members": 0, "sampled_pings": 0,
+}, json.dumps(A.compact_facts({"error": "nope"})))
 
 print("=== verify all: one read per server, one row per read ===")
 A.write_history([])

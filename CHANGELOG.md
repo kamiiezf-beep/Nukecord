@@ -4,6 +4,44 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.9 - 2026-11-30
+
+A finished module run left the panel saying "unverified" about the room it had
+just rebuilt, and a body that was not JSON answered with a 500.
+
+### Fixed
+
+- **Every live single-guild module run now reads its guild back.** Only the
+  Nuke path did, so after Super Nuke, Total Purge, Omega, Webhook Spam or Chaos
+  Mode the deploy card fell back to "unverified" and the history row carried no
+  facts. The run's own read-back fills the badge and stamps the row. Nuke is
+  still held to the configured channel budget; every other module is only
+  looked at, so its own budget can never paint a successful run red. Clean Exit
+  is skipped — its leave path removes the bot, and reading the guild back would
+  report "not found" for a run that did exactly what it was told.
+- **A body that is not JSON is a 400, not a 500.** Every POST route started
+  with `await request.json()` and let the decode error escape, so a text/plain
+  or truncated payload produced "500 Internal Server Error" and a stack trace
+  in the log. A middleware maps the decode failure to a JSON 400 once, for
+  every route and every route added later.
+- **A run's facts are the six the panel renders.** The read-back was stamped on
+  the row raw, so the detail pane said "0 pings sampled" while the badge said
+  10, and every row carried the guild's full role list. One `compact_facts()`
+  now feeds both the verify row and the run row.
+- **A same-version stale installer is refused.** `npm run dist` exited 0 on
+  2.3.9 while NSIS never ran: `win-unpacked` was fresh and the setup still held
+  the previous build under the same version string, so the version guard passed.
+  `release.ps1` now also refuses a setup older than the payload it should
+  contain.
+
+### Tests
+
+- `selftest_api.py` covers `read_back_plan`: nuke claims, a module looks, a
+  stopped / failed / dry / clean / all-guild run is skipped, and the middleware
+  turns a decode error into a 400 with a reason.
+
+---
+
 ## 2.3.8 - 2026-11-30
 
 A live webhook run sent 120 messages and the panel recorded zero.

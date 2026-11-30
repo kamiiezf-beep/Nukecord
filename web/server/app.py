@@ -38,7 +38,7 @@ for entry in (str(TOOLS), str(FUNCTIONS), str(ROOT)):
     if entry not in sys.path:
         sys.path.insert(0, entry)
 
-from aiohttp import web  # noqa: E402
+from aiohttp import ContentTypeError, web  # noqa: E402
 
 import deploy  # noqa: E402
 import modules as module_catalogue  # noqa: E402
@@ -1318,6 +1318,24 @@ def open_run(argv: list[str], kind: str) -> dict:
     return row
 
 
+def compact_facts(result: dict) -> dict:
+    """The numbers behind a verdict, in the shape a history row stores.
+
+    verify.py's report also carries role names and a topic sample; keeping those
+    on every row would grow runs.json without bound, and the panel renders only
+    these six.
+    """
+    facts = result.get("facts") or {}
+    return {
+        "channels": int(facts.get("channels") or 0),
+        "text_channels": int(facts.get("text_channels") or 0),
+        "roles": int(facts.get("roles") or 0),
+        "topics": int(facts.get("topics") or 0),
+        "members": int(facts.get("members") or 0),
+        "sampled_pings": int((result.get("messages") or {}).get("sampled_pings") or 0),
+    }
+
+
 def record_verify_history(guild: str, result: dict, started: float) -> None:
     """One row for a read-back someone asked for.
 
@@ -1326,8 +1344,6 @@ def record_verify_history(guild: str, result: dict, started: float) -> None:
     often as about a nuke. The sweep writes one row per guild.
     """
     rows = read_history()
-    facts = result.get("facts") or {}
-    sampled = (result.get("messages") or {}).get("sampled_pings") or 0
     rows.append({
         "id": f"{int(time.time() * 1000)}-{os.getpid()}-{next(RUN_SEQ)}-v",
         "kind": "verify",
@@ -1343,14 +1359,7 @@ def record_verify_history(guild: str, result: dict, started: float) -> None:
         "line": verify_summary(result),
         # A verdict line is a sentence; the numbers behind it are the evidence.
         # Kept compact on purpose: role names would triple the file.
-        "facts": {
-            "channels": int(facts.get("channels") or 0),
-            "text_channels": int(facts.get("text_channels") or 0),
-            "roles": int(facts.get("roles") or 0),
-            "topics": int(facts.get("topics") or 0),
-            "members": int(facts.get("members") or 0),
-            "sampled_pings": int(sampled),
-        },
+        "facts": compact_facts(result),
     })
     write_history(rows)
 
@@ -2114,6 +2123,25 @@ def _auto_verify_guild(argv: list[str]) -> str:
     return guild.split(",")[0].strip() if guild else ""
 
 
+def read_back_plan(label: str, argv: list[str], code: int,
+                   stopped: bool) -> tuple[str, int | None]:
+    """The read-back a finished run earns: (guild, expected channels or None).
+
+    Nuke is held to the configured channel budget because the run claimed that
+    budget landed. Every other module has its own budget, so it is only looked
+    at - a look is never a failure, and the badge still fills in. Clean Exit is
+    skipped: its leave path removes the bot, and reading the guild back would
+    report "not found" for a run that did exactly what it was told.
+    """
+    if stopped or code != 0:
+        return "", None
+    guild = _auto_verify_guild(argv)
+    if not guild or label == "CLEAN":
+        return "", None
+    claim = (read_cfg().get("omega") or {}).get("channels") if label == "NUKE" else None
+    return guild, claim
+
+
 async def pump(proc, label: str) -> None:
     """Relay a child's stdout to the log and to the metrics chip."""
     assert proc.stdout is not None
@@ -2160,16 +2188,12 @@ async def pump(proc, label: str) -> None:
     # run reads back on its own so the panel never shows a green run that
     # landed nothing, and a bad one reads back too — the problems are the
     # useful half of a failure.
-    guild = _auto_verify_guild(argv)
-    channels = (read_cfg().get("omega") or {}).get("channels")
-    if label == "NUKE" and guild and not VERIFY["busy"]:
-        # The run just claimed this budget landed; hold it to that. Manual
-        # Verify (the button) sends no expectation on purpose - it is a look,
-        # not a claim, and a guild that was never nuked is not a failure.
-        result = await update_verify(guild, channels)
+    guild, claim = read_back_plan(label, argv, code, stopped)
+    if guild and not VERIFY["busy"]:
+        result = await update_verify(guild, claim)
         # The read-back lands a moment after the row closed, so the panel that
         # is already open needs a fresh state or it shows the row without it.
-        if stamp_facts(row, (result or {}).get("facts")):
+        if result and result.get("facts") and stamp_facts(row, compact_facts(result)):
             await broadcast_state()
     elif wants_sweep(label, argv, code):
         log("[verify] the run covered every server — reading them all back.")
@@ -3158,8 +3182,23 @@ async def api_metrics(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "metrics": METRICS, "run": run_snapshot()})
 
 
+@web.middleware
+async def json_body_guard(request: web.Request, handler):
+    """A body that is not JSON is a 400, never a 500 with a traceback.
+
+    Every POST route starts with ``await request.json()``. A client that sends
+    text/plain, an empty body or a truncated payload raised straight out of the
+    handler, so the operator saw "500 Internal Server Error" and the log grew a
+    stack trace for what is only a malformed request.
+    """
+    try:
+        return await handler(request)
+    except (json.JSONDecodeError, ContentTypeError):
+        return web.json_response({"ok": False, "error": "body must be JSON"}, status=400)
+
+
 def build_app() -> web.Application:
-    app = web.Application(client_max_size=12 * 1024 * 1024)
+    app = web.Application(client_max_size=12 * 1024 * 1024, middlewares=[json_body_guard])
     # Dev layout: web/ui beside web/server. Packaged layout: ui/ beside the
     # server under the app root the shell exported.
     ui = ROOT / "ui"

@@ -74,6 +74,23 @@ try {
         }
     }
 
+    # The version check cannot see a same-version rebuild that stopped before
+    # NSIS: the setup keeps the old bytes and the same version string, which is
+    # exactly what happened on 2.3.9 - win-unpacked was fresh, the setup was
+    # three minutes old, and npm still exited 0. NSIS always packs win-unpacked,
+    # so a setup older than the payload it should contain is stale whatever its
+    # version resource says.
+    if ($setup) {
+        $payloadDir = Join-Path $repoRoot "web\dist-web\win-unpacked\resources\server"
+        if (Test-Path $payloadDir) {
+            $newest = Get-ChildItem $payloadDir -Recurse -File |
+                Sort-Object LastWriteTime -Descending | Select-Object -First 1
+            if ($newest -and (Get-Item $setup).LastWriteTime -lt $newest.LastWriteTime) {
+                throw "installer is older than the packaged payload ($($newest.Name)) - rerun npm run dist"
+            }
+        }
+    }
+
     # Release notes are markdown with newlines and non-ASCII punctuation. Passing
     # them as a bare string lets PowerShell mangle the request body, and the API
     # answers 404 rather than saying so. Encode the payload as UTF-8 bytes and
