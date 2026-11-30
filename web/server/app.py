@@ -1867,18 +1867,21 @@ async def auto_verify_all() -> list[dict] | None:
 
 
 def _auto_verify_guild(argv: list[str]) -> str:
-    """The guild a finished run should be read back from, or "".
+    """The guild a finished run belongs to, or "".
 
     Only a live single-guild fleet run earns a read-back: a dry run never
-    touched Discord, and a nuke-all has no one guild to ask about.
+    touched Discord, and a nuke-all has no one guild to ask about. Every module
+    launcher passes its scope as ``--guild`` instead of ``--guilds``, so both
+    spellings are read - a purge row that does not name its server is a row the
+    operator cannot place later.
     """
     if "--dry-run" in argv:
         return ""
     guild = ""
     for index, arg in enumerate(argv):
-        if arg == "--guilds" and index + 1 < len(argv):
+        if arg in ("--guilds", "--guild") and index + 1 < len(argv):
             guild = argv[index + 1]
-        elif arg.startswith("--guilds="):
+        elif arg.startswith("--guilds=") or arg.startswith("--guild="):
             guild = arg.split("=", 1)[1]
     return guild.split(",")[0].strip() if guild else ""
 

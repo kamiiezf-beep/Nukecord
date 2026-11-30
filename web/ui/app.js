@@ -142,6 +142,19 @@ function fmtDuration(seconds) {
   return `${Math.floor(mins / 60)}h ${String(mins % 60).padStart(2, "0")}m`;
 }
 
+// A guild is stored as an id; a name is what the operator can place. The
+// fallback is the id itself, because a record that outlived its server still
+// has to say what it touched.
+function guildName(id) {
+  if (!id) return "";
+  const named = (S.guilds || []).find((g) => g.id === id);
+  return named ? guildLabel(named, S.guilds) : String(id);
+}
+
+function runGuildName(row) {
+  return row && row.guild ? guildName(row.guild) : "";
+}
+
 function renderRuns() {
   const host = $("run-history");
   if (!host) return;
@@ -159,6 +172,8 @@ function renderRuns() {
       ? `${facts.channels || 0} channels · ${facts.roles || 0} roles · ${facts.topics || 0} topics`
         + ` · ${facts.members || 0} members · ${facts.sampled_pings || 0} pings sampled`
       : "";
+    const guildName = runGuildName(row);
+    const rawGuild = guildName && guildName !== String(row.guild);
     return `
     <div class="run-detail">
       <div><b>argv</b><code>${esc((row.argv || []).join(" ")) || "—"}</code></div>
@@ -166,7 +181,8 @@ function renderRuns() {
       ${row.stopped ? `<div><b>ending</b>you pressed Stop${row.code == null ? "" : ` · exit ${row.code}`}</div>` : ""}
       ${row.interrupted ? `<div><b>ending</b>the panel closed before this run finished</div>` : ""}
       ${numbers ? `<div><b>facts</b>${esc(numbers)}</div>` : ""}
-      <div><b>guild</b>${esc(row.guild || "—")} <b>bots</b>${esc(row.bots || "—")}`
+      <div><b>guild</b>${esc(guildName || "—")}${rawGuild ? ` <code>${esc(row.guild)}</code>` : ""}`
+      + ` <b>bots</b>${esc(row.bots || "—")}`
       + ` <b>id</b>${esc(row.id || "—")}</div>
     </div>`;
   };
@@ -180,7 +196,9 @@ function renderRuns() {
       : row.code == null ? `<span class="warn">—</span>`
       : row.code === 0 ? `<span class="ok">0</span>` : `<span class="bad">${row.code}</span>`;
     const label = row.dry_run ? "dry run" : (row.kind || "run");
-    const target = row.guild ? `guild ${esc(row.guild)}` : (row.bots ? `bots ${esc(row.bots)}` : "");
+    const target = row.guild
+      ? `guild ${esc(runGuildName(row))}`
+      : (row.bots ? `bots ${esc(row.bots)}` : "");
     const open = row.id && row.id === S.openRun;
     return `<div class="run-row" data-id="${esc(row.id || "")}"><span class="k">${esc(label)}</span>`
       + `<span class="g">${target || esc((row.argv || []).slice(1, 4).join(" "))}</span>`
@@ -1393,7 +1411,7 @@ function openSpec(spec) {
     return;
   }
   const lines = [
-    `<div>target · <b>${esc(spec.all ? "every server the fleet is in" : spec.guild)}</b></div>`,
+    `<div>target · <b>${esc(spec.all ? "every server the fleet is in" : guildName(spec.guild))}</b></div>`,
     `<div>bots · <b>${spec.bots.join(", ")}</b></div>`,
     `<div>budget · <b>${spec.channels}</b> channels × <b>${spec.messages}</b> msg = <b>${fmt(spec.per_cycle)}</b> pings per pass</div>`,
   ];
@@ -1911,17 +1929,33 @@ function paletteEntries() {
   return out;
 }
 
-function paletteMatch(entry, query) {
-  if (!query) return true;
-  const hay = `${entry.name} ${entry.alias} ${entry.desc}`.toLowerCase();
-  return query.split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
+// Where the query hit decides the order. A name is what the operator is typing;
+// a hit in help text is a fallback, never a winner - "pu" opened the command
+// whose description contains "output" and put Total Purge second.
+function paletteScore(entry, query) {
+  const words = query.split(/\s+/).filter(Boolean);
+  const name = entry.name.toLowerCase();
+  const alias = String(entry.alias || "").toLowerCase();
+  const hay = `${name} ${alias} ${String(entry.desc || "").toLowerCase()}`;
+  if (!words.every((word) => hay.includes(word))) return Infinity;
+  if (name === query) return 0;
+  if (name.startsWith(query)) return 1;
+  if (words.every((word) => name.includes(word))) return 2;
+  if (words.every((word) => alias.includes(word))) return 3;
+  return 4;
 }
 
 function renderPalette(query) {
   const menu = $("cmd-menu");
   const input = $("cmd");
   if (!query) return closePalette();
-  const rows = paletteEntries().filter((entry) => paletteMatch(entry, query)).slice(0, 14);
+  const rows = paletteEntries()
+    .map((entry, index) => ({ entry, index, score: paletteScore(entry, query) }))
+    .filter((row) => row.score !== Infinity)
+    // Ties keep catalogue order, so the list does not reshuffle per keystroke.
+    .sort((a, b) => a.score - b.score || a.index - b.index)
+    .slice(0, 14)
+    .map((row) => row.entry);
   S.cmdRows = rows;
   if (S.cmdIndex >= rows.length) S.cmdIndex = rows.length - 1;
   menu.hidden = false;

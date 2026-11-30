@@ -4,7 +4,43 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
-## 2.3.2 — 2026-11-30
+## 2.3.3 - 2026-11-30
+
+Every module run in History said `guild —`.
+
+### Fixed
+
+- **The command box ranked help text over names.** Typing `pu` listed the `log`
+  command first - its description is "Show the live output ring", which contains
+  the letters - and put Total Purge underneath it. Matches are scored now:
+  exact name, then name prefix, then name substring, then alias, and a hit in a
+  description only when nothing better exists. Ties keep catalogue order, so the
+  list does not reshuffle between keystrokes.
+- **A module run never recorded its server.** `open_run()` fills a row's guild
+  from `_auto_verify_guild()`, and that only knew `--guilds`. The fleet launcher
+  passes `--guilds`; every module launcher passes `--guild` -
+  `run_module.py --guild 1574582874718609468`. All ten modules therefore wrote
+  an empty guild into history, and a run you cannot place afterwards is a
+  notification, not a record. Both spellings are read now, in both forms:
+  `--guild X`, `--guild=X`, `--guilds X`, `--guilds=X`.
+- **History named servers by id.** The run row, its detail pane and the run spec
+  modal all printed `1574582874718609468`. All three resolve through
+  `guildLabel()` now: the server's name, plus the six-character id tail when two
+  servers share a name, and the raw id when the server has left the fleet.
+
+### Tests
+
+- `selftest_api.py` opens a module-shaped argv and asserts the row carries the
+  guild; a second case covers the `--guild=` form.
+- The panel suite asserts the newest history row names its server instead of its
+  id, and that a partial name (`pu`) puts the name hit first in the command box.
+- The content-save toast check reads the recorded toast log instead of racing the
+  2.6 s DOM node - it was the one remaining assertion that could fail on a slow
+  read-back alone.
+
+---
+
+## 2.3.2 - 2026-11-30
 
 A clean Omega run painted six of its twelve phases red.
 

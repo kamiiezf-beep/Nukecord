@@ -694,6 +694,20 @@ check("the row is on disk", len(A.read_history()) == 1)
 check("it names the guild", row["guild"] == "42", str(row.get("guild")))
 check("it names the bots", row["bots"] == "b1,b2", str(row.get("bots")))
 check("code starts unknown", row["code"] is None, str(row.get("code")))
+
+# The module launcher passes its scope as --guild, not --guilds. A purge row
+# that does not name its server is one the operator cannot place later.
+module_row = A.open_run(
+    ["run_module.py", "--module", "purge", "--config", "cfg.json",
+     "--bots", "b1", "--guild", "1576774477264457858"],
+    "purge",
+)
+check("a module run names its guild", module_row["guild"] == "1576774477264457858",
+      repr(module_row.get("guild")))
+equals_row = A.open_run(["run_module.py", "--guild=99"], "nuke")
+check("--guild= is read too", equals_row["guild"] == "99", repr(equals_row.get("guild")))
+A.write_history([])
+row = A.open_run(["nuke_fleet.py", "--bots", "b1,b2", "--guilds", "42"], "nuke")
 A.METRICS["pings"] = 99
 A.close_run(row, 0)
 saved = A.read_history()[-1]

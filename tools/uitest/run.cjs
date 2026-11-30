@@ -235,8 +235,13 @@ async function main() {
     String(await count(".run-row:not(.head)")));
   const firstRun = await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[0].textContent');
   const secondRun = await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[1].textContent');
-  check("the newest run is first",
-    firstRun.includes("1574582874718609468") && secondRun.includes("guild 1"),
+  // The row used to print the raw id, which tells the operator nothing. It now
+  // resolves against the inventory, with the id tail when two servers share a
+  // name - the same label every other view uses.
+  check("the newest run names its server",
+    // The fixture has two servers called GETFUCKED, so the label carries the
+    // six-character id tail - the same shape every other view prints.
+    firstRun.includes("GETFUCKED") && firstRun.includes("609468") && secondRun.includes("guild 1"),
     `${firstRun} | ${secondRun}`);
   check("a clean run is marked ok", (await count(".run-row .ok")) === 1,
     String(await count(".run-row .ok")));
@@ -542,6 +547,10 @@ async function main() {
   await d.type({ selector: "#content-webhook-name" }, "hook-{rand}", { clear: true });
   await d.click({ selector: "#content-webhook-avatar" });
   await d.type({ selector: "#content-webhook-avatar" }, "https://cdn.test/hook.png", { clear: true });
+  // Snapshot the toast log before the click: a toast is a 2.6 s DOM node and the
+  // six read-backs above can outlive one, so the live node set is a race, not a
+  // signal. The log records every toast that ever appeared.
+  const toastsBefore = (await toastLog()).length;
   await d.click({ selector: "#btn-content-save" });
   await sleep(500);
   const contentWrites = await recordedFor("/api/content");
@@ -559,8 +568,9 @@ async function main() {
     String(savedPool.keep_branding));
   check("the box count follows the save", (await textOf("#content-channel-count")) === "2",
     await textOf("#content-channel-count"));
+  const contentToasts = (await toastLog()).slice(toastsBefore);
   check("a toast confirms the save",
-    (await waitForCount(".toast")) >= 1, String(await count(".toast")));
+    contentToasts.includes("content saved"), JSON.stringify(contentToasts));
   const picked = await d.evaluate(`(() => {
     const el = document.querySelector("#brand-keep");
     if (!el) return "missing";
@@ -927,6 +937,14 @@ async function main() {
   check("the row says it is a module", purgeRows[0]?.kind === "module", purgeRows[0]?.kind);
   check("the box is marked as expanded",
     (await d.evaluate('document.getElementById("cmd").getAttribute("aria-expanded")')) === "true");
+  // A name hit outranks a help-text hit. "pu" used to open the command whose
+  // description happens to contain "output", with Total Purge second.
+  await d.evaluate('(() => { const el = document.getElementById("cmd"); el.value = ""; el.focus(); })()');
+  await d.type({ selector: "#cmd" }, "pu");
+  await sleep(300);
+  const puRows = await d.evaluate(`[...document.querySelectorAll("#cmd-menu [data-cmd-row]")]
+    .map((el) => el.querySelector(".c-name").textContent.trim())`);
+  check("a partial name puts the name hit first", puRows[0] === "total purge", JSON.stringify(puRows));
   await d.press("Escape");
   await sleep(200);
   check("escape closes the menu",
