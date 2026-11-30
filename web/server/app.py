@@ -1428,11 +1428,36 @@ def history_snapshot(limit: int = 12) -> list[dict]:
     return rows
 
 
-PINGS_RE = re.compile(r"(\d[\d,]*)\s+pings")
+PINGS_RE = re.compile(r"(\d[\d,]*)\s+pings\b")
+# Not every module says "pings". A nuke says "sent 20 messages", a webhook run
+# says "done - 480 webhook messages", and Omega prints the count inside a phase
+# dict. Matching only the word "pings" left the headline stat at 0 after a live
+# nuke that sent 20.
+SENT_RE = re.compile(r"\bsent\s+(\d[\d,]*)\s+messages\b")
+WEBHOOK_SENT_RE = re.compile(r"\bdone\s*-\s*(\d[\d,]*)\s+webhook messages\b")
 RATE_RE = re.compile(r"([\d.]+)\s+msg/s")
 GOV_RE = re.compile(r"gov=(\d+)rps")
 PHASE_RE = re.compile(r"\[OMEGA\]\s+([a-z_]+)\s*:")
 TAG_RE = re.compile(r"^\[([^\]]+)\]\s*")
+
+
+def _count(raw: str) -> int:
+    """A reported count, commas and all."""
+    return int(str(raw).replace(",", ""))
+
+
+def _bump(key: str, value: int) -> None:
+    """Raise a counter, never lower it.
+
+    Modules report totals in different shapes and at different moments: a nuke
+    prints "sent 20 messages" once at the end, a webhook run prints "done - 480
+    webhook messages", and Omega prints a phase dict for steps that sent
+    nothing at all. Assigning would let the last, smallest line win, and the
+    chip would fall back to zero while the run was still going.
+    """
+    value = int(value)
+    if value > int(METRICS.get(key) or 0):
+        METRICS[key] = value
 
 
 def parse_metrics(line: str) -> None:
@@ -1450,15 +1475,22 @@ def parse_metrics(line: str) -> None:
         METRICS["rps"] = float(gov.group(1))
     pings = PINGS_RE.search(line)
     if pings:
-        METRICS["pings"] = int(pings.group(1).replace(",", ""))
-    if "'pings':" in line:
-        match = re.search(r"'pings':\s*(\d+)", line)
+        _bump("pings", _count(pings.group(1)))
+    sent = SENT_RE.search(line)
+    if sent:
+        _bump("pings", _count(sent.group(1)))
+    webhook = WEBHOOK_SENT_RE.search(line)
+    if webhook:
+        _bump("pings", _count(webhook.group(1)))
+    # Omega and the fleet report totals as a dict that Python prints in single
+    # quotes. "messages" is the same number under the name the phase uses.
+    for key, field in (("pings", "pings"), ("pings", "messages"), ("bans", "banned")):
+        marker = f"'{field}':"
+        if marker not in line:
+            continue
+        match = re.search(marker + r"\s*(\d+)", line)
         if match:
-            METRICS["pings"] = int(match.group(1))
-    if "'banned':" in line:
-        match = re.search(r"'banned':\s*(\d+)", line)
-        if match:
-            METRICS["bans"] = int(match.group(1))
+            _bump(key, match.group(1))
 
 
 def child_alive() -> bool:

@@ -4,6 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.6 - 2026-11-30
+
+The pings chip counted zero while the log said twenty.
+
+### Fixed
+
+- **`pings sent` only understood the word "pings".** A live nuke printed
+  `[NUKE] sent 20 messages`; the parser's regex wanted `<n> pings`, so the run
+  history recorded `pings: 0`. Every module words it differently — a nuke says
+  `sent N messages`, a webhook run says `done - N webhook messages`, Omega and
+  the fleet report `'messages': N` or `'pings': N` inside a phase dict — and all
+  of them are read now.
+- **The chip is a high-water mark.** Counts arrive in fragments: a nuke prints
+  its total once, then Omega keeps printing phase dicts for steps that sent
+  nothing. Plain assignment let the last, smallest line win. `_bump()` only
+  raises a counter, so the total a run reported stays until the run reports
+  more.
+
+### Tests
+
+- `selftest_api.py` feeds each module's real wording — nuke, webhook, Omega
+  dict, super nuke, thousands separator — and asserts the parsed count; then
+  asserts a later empty phase does not lower the chip, a bigger count still
+  raises it, and `'banned': N` raises the ban counter.
+
+---
+
 ## 2.3.5 - 2026-11-30
 
 The History detail promised a verdict and never had one.

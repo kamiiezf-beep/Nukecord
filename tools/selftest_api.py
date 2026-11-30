@@ -825,6 +825,33 @@ for text in (
     want = "warn" if "429" in text else "bad"
     check(f"red: {text[:48]}", A._classify(text) == want, A._classify(text))
 
+print("=== the pings chip counts every module's wording ===")
+# A live nuke printed "[NUKE] sent 20 messages" and the chip stayed at 0: the
+# parser only knew the word "pings". Every module says it differently.
+A.METRICS.update({"pings": 0, "bans": 0})
+for text, want in (
+    ("[b1] [NUKE] sent 20 messages", 20),
+    ("[b1] [WEBHOOK] done - 480 webhook messages", 480),
+    ("[b1] [OMEGA] flood: {'messages': 512, 'pings': 400, 'files': 4, 'failed': 0}", 512),
+    ("[b1] [SUPER_NUKE] done - 240 pings, 0 failed", 240),
+    ("[b1] [NUKE] sent 1,200 messages", 1200),
+):
+    A.METRICS["pings"] = 0
+    A.parse_metrics(text)
+    check(f"counted: {text[12:60]}", A.METRICS["pings"] == want, str(A.METRICS["pings"]))
+# The chip is a running high-water mark. A later phase that sent nothing must
+# not wipe the total a previous phase reported.
+A.parse_metrics("[b1] [OMEGA] invites: {'invites': 0, 'deleted': 0}")
+A.parse_metrics("[b1] [OMEGA] purge: {'channels': 0, 'deleted': 0, 'failed': 0}")
+check("a smaller later count never lowers the chip", A.METRICS["pings"] == 1200,
+      str(A.METRICS["pings"]))
+A.parse_metrics("[b1] [OMEGA] flood: {'messages': 6144, 'pings': 5000}")
+check("a bigger count still raises it", A.METRICS["pings"] == 6144, str(A.METRICS["pings"]))
+A.METRICS["bans"] = 0
+A.parse_metrics("[b1] [OMEGA] ban: {'banned': 7, 'failed': 0}")
+check("bans are counted from the dict too", A.METRICS["bans"] == 7, str(A.METRICS["bans"]))
+A.METRICS.update({"pings": 0, "bans": 0})
+
 print("=== GET /api/log/export is the whole ring as a file ===")
 A.LOG.clear()
 A.log("hello from the selftest")
