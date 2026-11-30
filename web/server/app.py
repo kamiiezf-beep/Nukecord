@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import base64
+import itertools
 import json
 import os
 import random
@@ -1170,6 +1171,8 @@ async def hydrate(force: bool = False) -> dict:
 # ---------------------------------------------------------------------------
 RUN: dict = {"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [], "row": None,
              "stopped": False}
+# One identity per row, even when two rows are opened in the same millisecond.
+RUN_SEQ = itertools.count(1)
 METRICS: dict = {"msg_s": 0.0, "pings": 0, "bans": 0, "rps": 48.0, "phase": "", "bot": ""}
 
 # ---------------------------------------------------------------------------
@@ -1208,7 +1211,10 @@ def open_run(argv: list[str], kind: str) -> dict:
     """The row a run starts as. Kept in RUN so pump can finish it."""
     guild = _auto_verify_guild(argv)
     row = {
-        "id": f"{int(time.time() * 1000)}-{os.getpid()}",
+        # A millisecond clock is not enough: two rows opened in the same tick
+        # share an id, and close_run would then stamp the wrong one. The
+        # counter is what makes the id an identity.
+        "id": f"{int(time.time() * 1000)}-{os.getpid()}-{next(RUN_SEQ)}",
         "kind": kind,
         "argv": [Path(part).name if index == 0 else part for index, part in enumerate(argv)],
         "started": time.time(),
@@ -1239,7 +1245,7 @@ def record_verify_history(guild: str, result: dict, started: float) -> None:
     facts = result.get("facts") or {}
     sampled = (result.get("messages") or {}).get("sampled_pings") or 0
     rows.append({
-        "id": f"{int(time.time() * 1000)}-{os.getpid()}-v",
+        "id": f"{int(time.time() * 1000)}-{os.getpid()}-{next(RUN_SEQ)}-v",
         "kind": "verify",
         "argv": ["verify.py", "--guild", str(guild), "--json"],
         "started": float(started),

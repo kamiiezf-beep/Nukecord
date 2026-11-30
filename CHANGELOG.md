@@ -4,6 +4,30 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.6 — 2026-11-30
+
+Two runs opened in the same millisecond were the same row. CI caught it.
+
+### Fixed
+
+- **run rows could share an id.** `open_run()` built the id from the clock in
+  milliseconds plus the pid, so two rows opened inside the same tick were
+  indistinguishable — and `close_run()` matches by id, so it stamped whichever
+  came first. In practice runs are seconds apart; the new interrupted-row test
+  opens two rows back to back and did it inside one tick on Python 3.12, which
+  is how it surfaced. Ids now carry a process-local counter
+  (`<ms>-<pid>-<n>`), and verify rows use the same counter with the `-v` tail.
+  The rest of the fix is a guard: two rows opened back to back must have
+  different ids, and closing the second must stamp only the second.
+
+### Tests
+
+- `selftest_api.py`: id uniqueness, close-the-second-stamps-the-second, the
+  first row staying open, then interrupted-row repair. Green on 3.12 and 3.14.
+- UI suite: **266 checks**, unchanged and green.
+
+---
+
 ## 2.2.5 — 2026-11-30
 
 A run the panel did not get to finish no longer claims to still be running.

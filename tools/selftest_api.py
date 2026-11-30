@@ -696,9 +696,17 @@ check("a plain exit 1 is not a stop", A.read_history()[-1]["stopped"] is False,
 A.write_history([])
 
 print("=== a row left open by a dead panel is marked interrupted ===")
-A.open_run(["nuke_fleet.py", "--guilds", "46"], "nuke")
-done = A.open_run(["nuke_fleet.py", "--guilds", "47"], "nuke")
-A.close_run(done, 0)
+A.write_history([])
+first = A.open_run(["nuke_fleet.py", "--guilds", "46"], "nuke")
+second = A.open_run(["nuke_fleet.py", "--guilds", "47"], "nuke")
+check("two rows opened back to back get different ids", first["id"] != second["id"],
+      f"{first['id']} vs {second['id']}")
+A.close_run(second, 0)
+saved = A.read_history()[-1]
+check("closing the second stamps the second", saved["id"] == second["id"] and saved["code"] == 0,
+      f"{saved.get('id')} code={saved.get('code')}")
+check("the first is still open", A.read_history()[-2]["ended"] == 0,
+      str(A.read_history()[-2].get("ended")))
 check("one open row to repair", A.mark_interrupted_runs() == 1,
       "repaired")
 saved = A.read_history()[-2]
