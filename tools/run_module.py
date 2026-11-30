@@ -56,6 +56,8 @@ COUNT_SHAPES = (
     re.compile(r"'messages':\s*(\d+)"),
     re.compile(r"\bsent\s+(\d[\d,]*)\s+messages\b"),
     re.compile(rf"\bdone\s*[{DASH}]\s*(\d[\d,]*)\s+webhook messages\b"),
+    # Mass DM counts in its own unit: "done — 120 DMs".
+    re.compile(rf"\bdone\s*[{DASH}]\s*(\d[\d,]*)\s+DMs?\b"),
     re.compile(r"(\d[\d,]*)\s+pings\b"),
     re.compile(r"(\d[\d,]*)\s+messages\b"),
 )

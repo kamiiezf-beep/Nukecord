@@ -250,6 +250,8 @@ check("a loop cycle counts its messages", L.STATS.get("b5") == 12, str(L.STATS))
 L.note_counts("b6", "[NUKE] sent 1,200 messages")
 check("commas are stripped", L.STATS.get("b6") == 1200, str(L.STATS))
 check("the fleet total is the sum of the bots", sum(L.STATS.values()) == 2584, str(L.STATS))
+L.note_counts("b6b", "[DM] done \u2014 120 DMs")
+check("a mass DM run counts its DMs", L.STATS.get("b6b") == 120, str(L.STATS))
 L.note_counts("b7", "[NUKE] ready as someone - 2 guild(s)")
 check("a line with no count adds no bot", "b7" not in L.STATS, str(L.STATS))
 # Loop reports per cycle, so its runs only add up if every cycle is kept.

@@ -769,6 +769,24 @@ check("a long line is capped, not stored whole",
 A.close_run(row, 0, last="")
 check("a silent run keeps the field empty, not None",
       A.read_history()[-1].get("line") == "", repr(A.read_history()[-1].get("line")))
+
+print("=== the verdict is the last thing the run said about the work ===")
+for text, want in (
+    ("  b1  exit 0", False),
+    ("  b1  exit 1", False),
+    ("  b1                     1,200 pings", False),
+    ("  total pings       : 1,200", False),
+    ("failed: b2", False),
+    ("Mass DM finished in 4.5s", False),
+    ("[b1] [DM] kai cenats barber#8581 ready \u2014 2 guild(s)", False),
+    ("[b1] [DM] kai cenats barber#8581 ready - 2 guild(s)", False),
+    ("[b1] [DM] 1 guild(s) in scope: faggot", False),
+    ("[b1] [DM] gateway closed \u2014 exiting", False),
+    ("[b1] [DM] done \u2014 120 DMs", True),
+    ("[b1] [SILENT] 1576: no targets \u2014 walked 5 member(s): 4 bot(s), 1 admin", True),
+    ("[b1] [NUKE] sent 1,200 messages", True),
+):
+    check(f"verdict {'keeps' if want else 'skips'}: {text[:52]}", A.verdict_text(text) is want)
 A.write_history([])
 row = A.open_run(["nuke_fleet.py", "--bots", "b1,b2", "--guilds", "42"], "nuke")
 A.METRICS["pings"] = 99
@@ -881,6 +899,8 @@ for text, want in (
     ("[b1] [SUPER_NUKE] done - 240 pings, 0 failed", 240),
     ("[b1] [NUKE] sent 1,200 messages", 1200),
     ("[b1] [LOOP] cycle done \u2014 3 channels, 12 messages", 12),
+    ("[b1] [DM] done \u2014 120 DMs", 120),
+    ("[b1] [DM] done - 1 DM", 1),
 ):
     A.METRICS["pings"] = 0
     A.parse_metrics(text)
@@ -906,6 +926,13 @@ check("the fleet total beats the busiest bot", A.METRICS["pings"] == 8400,
 A.METRICS["bans"] = 0
 A.parse_metrics("[b1] [OMEGA] ban: {'banned': 7, 'failed': 0}")
 check("bans are counted from the dict too", A.METRICS["bans"] == 7, str(A.METRICS["bans"]))
+A.METRICS["bans"] = 0
+A.parse_metrics("[b1] [SILENT] 12 banned, 0 failed")
+check("a silent ban's sentence counts its bans", A.METRICS["bans"] == 12, str(A.METRICS["bans"]))
+A.parse_metrics("[b1] [SILENT] 0 banned, 3 failed")
+check("a later zero does not lower the ban count", A.METRICS["bans"] == 12, str(A.METRICS["bans"]))
+A.parse_metrics("[b1] [SILENT] banning 40")
+check("a plan to ban is not a ban", A.METRICS["bans"] == 12, str(A.METRICS["bans"]))
 A.METRICS.update({"pings": 0, "bans": 0})
 
 print("=== GET /api/log/export is the whole ring as a file ===")

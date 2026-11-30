@@ -664,6 +664,26 @@ async function main() {
   check("the new file has a chip", (await count('.media-chip[data-ref="sample.png"]')) === 1,
     String(await count('.media-chip[data-ref="sample.png"]')));
 
+  // The server answers a 9 MiB upload with a 413, but only after the bytes have
+  // crawled up the socket. The panel checks the cap the server reports first, so
+  // the operator gets a sentence and the upload never starts.
+  const path = require("node:path");
+  const big = path.join(require("node:os").tmpdir(), "huge.png");
+  require("node:fs").writeFileSync(big, Buffer.alloc(9 * 1024 * 1024));
+  const postsBefore = (await recordedFor("/api/media")).length;
+  await d.upload({ selector: "#media-file", files: [big] });
+  await sleep(700);
+  const bigToasts = (await toastLog()).filter((line) => /huge\.png/.test(line));
+  check("an oversized file is refused by name and size",
+    bigToasts.some((line) => /huge\.png is 9\.0 MiB/.test(line)), JSON.stringify(bigToasts));
+  check("the refusal names the cap",
+    bigToasts.some((line) => /the pool takes 8\.0 MiB per file/.test(line)), JSON.stringify(bigToasts));
+  check("no bytes were sent for it", (await recordedFor("/api/media")).length === postsBefore,
+    `${postsBefore} -> ${(await recordedFor("/api/media")).length}`);
+  check("it never enters the pool", (await count('.media-chip[data-ref="huge.png"]')) === 0,
+    String(await count('.media-chip[data-ref="huge.png"]')));
+  require("node:fs").rmSync(big, { force: true });
+
   await d.click({ selector: '.media-chip[data-ref="sample.png"] [data-file]' });
   await sleep(700);
   const deletes = await recordedFor("/api/media:delete");

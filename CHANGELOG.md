@@ -4,6 +4,43 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.10 - 2026-11-30
+
+A live Mass DM sent its message and the panel recorded zero pings, a silent ban
+recorded zero bans, and every history row's verdict read `b1  exit 0`.
+
+### Fixed
+
+- **Mass DM counts its DMs as pings.** The module reports `done — 120 DMs`,
+  which neither the panel's parser nor the launcher's counter knew, so a run
+  that messaged every member showed `pings: 0`. Both accept the `N DMs` shape
+  now, singular included.
+- **Silent Ban counts its bans.** `12 banned, 0 failed` was never read, so the
+  bans chip stayed at zero after a wave. `BANNED_RE` reads the sentence and the
+  high-water rule keeps a later `0 banned` from lowering it.
+- **A history row's verdict is the last thing the run said about the work.**
+  The launcher always ends with its own bookkeeping — `b1  exit 0`, the
+  `finished in` banner, the pings table — so the detail pane's verdict column
+  read `b1  exit 0` after every module run. `verdict_text()` skips the
+  launcher's tally and the modules' hello/goodbye lines and keeps the last real
+  one: `done — 120 DMs`, `no targets — walked 5 member(s)`, `sent 1,200
+  messages`.
+- **An oversized media file is refused before it is uploaded.** The server
+  already answered 413, but only after the whole file had crossed the socket.
+  The panel checks the cap the server reports (`content.limits.bytes`) first
+  and says `huge.png is 9.0 MiB - the pool takes 8.0 MiB per file`.
+
+### Tests
+
+- `selftest_api.py` covers the DM shape, the silent-ban sentence (including a
+  later zero and a "banning 40" plan line), and `verdict_text()` across the
+  launcher's bookkeeping and the modules' own lines.
+- `selftest_modules.py` covers `done — N DMs` in the launcher's counter.
+- `tools/uitest/run.cjs` uploads a 9 MiB file and asserts it is refused by
+  name and cap, no bytes are sent, and it never enters the pool.
+
+---
+
 ## 2.3.9 - 2026-11-30
 
 A finished module run left the panel saying "unverified" about the room it had

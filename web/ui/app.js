@@ -730,6 +730,14 @@ async function putRefs(refs) {
 
 async function uploadMedia(file) {
   if (!file) return;
+  // The server refuses anything over its own cap with a 413, after the bytes
+  // have already crawled up the socket. Check first so the answer is a
+  // sentence, not a status code, and use the server's limit rather than a
+  // second copy of the number.
+  const cap = Number((S.content.limits || {}).bytes) || 8 * 1024 * 1024;
+  if (file.size > cap) {
+    throw new Error(`${file.name} is ${fmtBytes(file.size)} - the pool takes ${fmtBytes(cap)} per file`);
+  }
   const query = `/api/media?name=${encodeURIComponent(file.name)}`;
   const res = await fetch(query, {
     method: "POST",

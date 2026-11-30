@@ -1452,6 +1452,11 @@ WEBHOOK_SENT_RE = re.compile(rf"\bdone\s*[{DASH}]\s*(\d[\d,]*)\s+webhook message
 # The launcher sums the cycles and prints the total; this keeps the panel's own
 # count honest when it reads a standalone stream.
 MESSAGES_RE = re.compile(r"\b(\d[\d,]*)\s+messages\b")
+# Mass DM is a message run too, and it counts its own way: "done — 120 DMs".
+DM_SENT_RE = re.compile(rf"\bdone\s*[{DASH}]\s*(\d[\d,]*)\s+DMs?\b")
+# Silent Ban reports "12 banned, 0 failed". Purge prints its bans inside a dict,
+# which the dict branch below already reads; this is the sentence shape.
+BANNED_RE = re.compile(r"\b(\d[\d,]*)\s+banned\b")
 # The fleet launcher prints one table row per bot and then the sum. The rows
 # match "<n> pings", so the high-water mark below would stop at the busiest
 # single bot: ten bots that each sent 20 would read 20, not 200. The summary is
@@ -1507,6 +1512,12 @@ def parse_metrics(line: str) -> None:
     messages = MESSAGES_RE.search(line)
     if messages:
         _bump("pings", _count(messages.group(1)))
+    dm = DM_SENT_RE.search(line)
+    if dm:
+        _bump("pings", _count(dm.group(1)))
+    banned = BANNED_RE.search(line)
+    if banned:
+        _bump("bans", _count(banned.group(1)))
     total = TOTAL_PINGS_RE.search(line)
     if total:
         _bump("pings", _count(total.group(1)))
@@ -2142,10 +2153,38 @@ def read_back_plan(label: str, argv: list[str], code: int,
     return guild, claim
 
 
+def verdict_text(line: str) -> bool:
+    """Whether a run's line is worth putting in the history row's verdict.
+
+    The launcher always prints its tally after the module is done — the
+    per-bot exit codes, the "finished in" banner, the pings table — and those
+    say nothing about what the run did. Modules also open with a hello and
+    close with "gateway closed", which are equally empty. Everything else is
+    the last real thing the run said.
+    """
+    text = line.strip()
+    if not text:
+        return False
+    if re.match(r"^\S+\s+exit\s+\d+$", text):
+        return False
+    if re.match(r"^\S+\s+[\d,]+\s+pings$", text):
+        return False
+    if "finished in" in text and re.search(r"\d+(?:\.\d+)?s$", text):
+        return False
+    if text.startswith("total pings") or text.startswith("failed:"):
+        return False
+    if re.search(r"ready\s*[-\u2013\u2014]\s*\d+\s+guild", text):
+        return False
+    if "guild(s) in scope" in text or "gateway closed" in text:
+        return False
+    return True
+
+
 async def pump(proc, label: str) -> None:
     """Relay a child's stdout to the log and to the metrics chip."""
     assert proc.stdout is not None
     last = ""
+    fallback = ""
     while True:
         raw = await proc.stdout.readline()
         if not raw:
@@ -2155,7 +2194,13 @@ async def pump(proc, label: str) -> None:
             continue
         parse_metrics(line)
         log(line)
-        last = line.strip()
+        # Every run ends on the launcher's own bookkeeping ("  b1  exit 0"), so
+        # the row's verdict used to read like a field that does not work. Keep
+        # the last line that says something about the work, and fall back to
+        # the literal last line when a run only ever said hello.
+        fallback = line.strip()
+        if verdict_text(line):
+            last = fallback
     code = await proc.wait()
     mine = RUN["proc"] is proc
     stopped = bool(RUN.get("stopped")) if mine else False
@@ -2173,7 +2218,7 @@ async def pump(proc, label: str) -> None:
         log(f"[{label}] stopped by operator after {elapsed:.1f}s", "warn")
     else:
         log(f"[{label}] exited code={code}", "good" if code == 0 else "bad")
-    close_run(row, code, stopped=stopped, last=last)
+    close_run(row, code, stopped=stopped, last=last or fallback)
     # Every badge on the panel is a read of a room a finished run just rewrote.
     # Keeping them would let the deploy card claim "46 ch · ok" for a guild
     # holding one channel — the run's own read-back below fills in the truth,
