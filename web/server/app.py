@@ -1355,8 +1355,13 @@ def record_verify_history(guild: str, result: dict, started: float) -> None:
     write_history(rows)
 
 
-def close_run(row: dict | None, code: int, stopped: bool = False) -> None:
-    """Stamp the row open_run wrote. Missing row is not an error."""
+def close_run(row: dict | None, code: int, stopped: bool = False, last: str = "") -> None:
+    """Stamp the row open_run wrote. Missing row is not an error.
+
+    ``last`` is the final line the child printed. The detail pane calls that
+    column "verdict"; without it every row opened on the same dash, which reads
+    as a field that does not work rather than a run that said nothing.
+    """
     if not row:
         return
     rows = read_history()
@@ -1368,11 +1373,31 @@ def close_run(row: dict | None, code: int, stopped: bool = False) -> None:
                 "stopped": bool(stopped),
                 "pings": int(METRICS.get("pings") or 0),
                 "bans": int(METRICS.get("bans") or 0),
+                "line": str(last or "")[:240],
             })
             break
     else:
         return
     write_history(rows)
+
+
+def stamp_facts(row: dict | None, facts: dict | None) -> bool:
+    """Attach a read-back to the history row that claimed it.
+
+    A nuke's row says what was sent. The verify result is the only part that
+    says what landed, so it rides on the same row instead of living only in the
+    Deploy badge, which the next run overwrites. Returns True when the file
+    changed, so the caller can push the row to a panel that is already open.
+    """
+    if not row or not isinstance(facts, dict) or not facts:
+        return False
+    rows = read_history()
+    for candidate in rows:
+        if candidate.get("id") == row.get("id"):
+            candidate["facts"] = facts
+            write_history(rows)
+            return True
+    return False
 
 
 def mark_interrupted_runs() -> int:
@@ -2041,6 +2066,7 @@ def _auto_verify_guild(argv: list[str]) -> str:
 async def pump(proc, label: str) -> None:
     """Relay a child's stdout to the log and to the metrics chip."""
     assert proc.stdout is not None
+    last = ""
     while True:
         raw = await proc.stdout.readline()
         if not raw:
@@ -2050,6 +2076,7 @@ async def pump(proc, label: str) -> None:
             continue
         parse_metrics(line)
         log(line)
+        last = line.strip()
     code = await proc.wait()
     mine = RUN["proc"] is proc
     stopped = bool(RUN.get("stopped")) if mine else False
@@ -2067,7 +2094,7 @@ async def pump(proc, label: str) -> None:
         log(f"[{label}] stopped by operator after {elapsed:.1f}s", "warn")
     else:
         log(f"[{label}] exited code={code}", "good" if code == 0 else "bad")
-    close_run(row, code, stopped=stopped)
+    close_run(row, code, stopped=stopped, last=last)
     # Every badge on the panel is a read of a room a finished run just rewrote.
     # Keeping them would let the deploy card claim "46 ch · ok" for a guild
     # holding one channel — the run's own read-back below fills in the truth,
@@ -2088,7 +2115,11 @@ async def pump(proc, label: str) -> None:
         # The run just claimed this budget landed; hold it to that. Manual
         # Verify (the button) sends no expectation on purpose - it is a look,
         # not a claim, and a guild that was never nuked is not a failure.
-        await update_verify(guild, channels)
+        result = await update_verify(guild, channels)
+        # The read-back lands a moment after the row closed, so the panel that
+        # is already open needs a fresh state or it shows the row without it.
+        if stamp_facts(row, (result or {}).get("facts")):
+            await broadcast_state()
     elif wants_sweep(label, argv, code):
         log("[verify] the run covered every server — reading them all back.")
         asyncio.create_task(auto_verify_all())

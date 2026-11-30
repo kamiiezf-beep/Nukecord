@@ -4,6 +4,36 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.5 - 2026-11-30
+
+The History detail promised a verdict and never had one.
+
+### Fixed
+
+- **The `verdict` column was always `—`.** `close_run()` stamped the end time,
+  the exit code, the pings and the bans, and never wrote `line` — the field the
+  detail pane renders as the verdict. Every row opened on the same dash, which
+  reads as a control that does not work rather than a run that said nothing.
+  The value is the last thing the child printed, capped at 240 characters, so a
+  purge row says `[b1] [PURGE] gateway closed — exiting` and a crash keeps the
+  line it died on.
+- **A nuke row never carried what the read-back found.** The detail pane has a
+  `facts` line — channels, roles, topics, members, sampled pings — and nothing
+  wrote it, so it never appeared. The result of the post-nuke verify is now
+  stamped onto the row that claimed it, which is also the only place it
+  survives: the Deploy badge is overwritten by the next verify of the same
+  server. The row lands a moment after the run closes, so a state broadcast
+  follows the write and an open panel shows it without a reload.
+
+### Tests
+
+- `selftest_api.py` asserts the last child line is stored, capped at 240
+  characters, and left empty (not `None`) for a silent run; that read-back facts
+  land on the row, survive an empty read-back, and that a missing row is a
+  no-op rather than a traceback.
+
+---
+
 ## 2.3.4 - 2026-11-30
 
 A killed panel left a module running against Discord.

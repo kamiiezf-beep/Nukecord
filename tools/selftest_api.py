@@ -709,11 +709,26 @@ check("--guild= is read too", equals_row["guild"] == "99", repr(equals_row.get("
 A.write_history([])
 row = A.open_run(["nuke_fleet.py", "--bots", "b1,b2", "--guilds", "42"], "nuke")
 A.METRICS["pings"] = 99
-A.close_run(row, 0)
+A.close_run(row, 0, last="[b1] [PURGE] deleted 30/30")
 saved = A.read_history()[-1]
 check("the exit code is stamped", saved["code"] == 0, str(saved.get("code")))
 check("the end time is stamped", saved["ended"] > 0, str(saved.get("ended")))
 check("the pings are stamped", saved["pings"] == 99, str(saved.get("pings")))
+# The detail pane calls this column "verdict". It was never written, so every
+# row opened on the same dash.
+check("the last line the child printed is kept",
+      saved.get("line") == "[b1] [PURGE] deleted 30/30", repr(saved.get("line")))
+row = A.open_run(["nuke_fleet.py", "--guilds", "42"], "nuke")
+A.close_run(row, 0, last="x" * 400)
+check("a long line is capped, not stored whole",
+      len(A.read_history()[-1].get("line") or "") == 240, str(len(A.read_history()[-1].get("line") or "")))
+A.close_run(row, 0, last="")
+check("a silent run keeps the field empty, not None",
+      A.read_history()[-1].get("line") == "", repr(A.read_history()[-1].get("line")))
+A.write_history([])
+row = A.open_run(["nuke_fleet.py", "--bots", "b1,b2", "--guilds", "42"], "nuke")
+A.METRICS["pings"] = 99
+A.close_run(row, 0)
 
 A.open_run(["nuke_fleet.py", "--guilds", "43", "--dry-run"], "nuke")
 check("a dry run is recorded as one", A.read_history()[-1]["dry_run"] is True)
@@ -722,8 +737,28 @@ newest = A.history_snapshot()
 check("newest first", newest[0]["guild"] == "" and newest[-1]["guild"] == "42", str([r["guild"] for r in newest]))
 check("the snapshot is bounded", len(A.history_snapshot(1)) == 1)
 
-print("=== a stopped run is recorded as stopped, not failed ===")
+print("=== a nuke row carries what the read-back found ===")
 A.write_history([])
+row = A.open_run(["nuke_fleet.py", "--guilds", "48"], "nuke")
+A.close_run(row, 0, last="[NUKE] exited code=0")
+FACTS = {"name": "mine", "channels": 46, "text_channels": 46, "roles": 48,
+         "topics": 45, "members": 6, "sampled_pings": 230}
+A.stamp_facts(row, FACTS)
+saved = A.read_history()[-1]
+check("the facts ride on the row", saved.get("facts") == FACTS, str(saved.get("facts")))
+check("a write says so, so the panel can refresh", A.stamp_facts(row, FACTS) is True)
+check("the verdict and the facts coexist",
+      saved.get("line") == "[NUKE] exited code=0", repr(saved.get("line")))
+A.stamp_facts(row, {})
+check("an empty read-back does not erase the row",
+      A.read_history()[-1].get("facts") == FACTS, str(A.read_history()[-1].get("facts")))
+check("an empty read-back is not a write", A.stamp_facts(row, {}) is False)
+A.stamp_facts(None, FACTS)
+check("a missing row is not a write either", A.stamp_facts({"id": "no-such-row"}, FACTS) is False)
+check("a missing row is not an error", len(A.history_snapshot()) == 1, str(len(A.history_snapshot())))
+A.write_history([])
+
+print("=== a stopped run is recorded as stopped, not failed ===")
 row = A.open_run(["run_module.py", "super_nuke", "--guilds", "44"], "super_nuke")
 check("a fresh row is not stopped", row["stopped"] is False, str(row.get("stopped")))
 A.close_run(row, 1, stopped=True)
