@@ -19,6 +19,14 @@ config key, every panel view, every module, the media pool, the HTTP API and
 Discord's measured limits. This file is the architecture behind it.
 [`CHANGELOG.md`](CHANGELOG.md) is what changed and when.
 
+Two sections do most of the work:
+
+- **[§6.2 Modules](GUIDE.md#62-modules)** — every attack as a card under its
+  original name (Nuke, Super Nuke, Loop, Total Purge, Silent Ban, Chaos Mode,
+  Mass DM, Webhook Spam, Clean Exit, Omega), with the server and bot scope bar.
+- **[§6.4 Fleet](GUIDE.md#64-fleet)** — paste a bot token, get the invite URL,
+  accept it in a server. No operator account needed.
+
 ## Quickstart
 
 ```powershell
@@ -57,6 +65,8 @@ functions/loop.py       infinite wipe/rebuild/flood cycle
 functions/clean.py      leave every guild
 functions/media.py      attachment pool, magic-byte sniffing
 functions/settings.py   config + token resolution, speed presets
+tools/modules.py        the module catalogue the panel paints and the launcher runs
+tools/run_module.py     one module, one child per bot — the panel's launcher
 tools/                  sandbox, livetest, module_sweep, verify, selftests
 ```
 
@@ -170,6 +180,20 @@ config, one message per line in the GUI. Omega can override them with
 `omega.channel_messages` etc. Names support `{rand}`, `{i}` and `{n}`.
 
 ## Launching
+
+The window's **Modules** view is the front door: pick a server (or *every
+server*), tick the bots, set the knobs on the card, press **Run**. That posts to
+`/api/module`, which starts `tools/run_module.py` — one child, one process per
+bot, `[b1]`-prefixed output in the log. Stop still kills the whole tree, because
+the launcher is the single child the control plane tracks. The same launcher
+runs from a terminal:
+
+```powershell
+python tools\run_module.py --module super_nuke --bots b1,b2 --guild 123456789
+python tools\run_module.py --module loop --set cycles=1 --dry-run
+```
+
+The legacy Tkinter builder (`gui.py`) keeps its own tabs:
 
 - Multi Bots tab: paste a token, validate, assign a module, press **LAUNCH ALL**.
 - Super Nuke tab: pick 5–10 bots in one guild, one ping message per bot, launch.
