@@ -4,6 +4,40 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.9 — 2026-11-30
+
+A profile had three home directories. Pointing the panel at another one leaked
+the first one's supervisor.
+
+### Fixed
+
+- **state followed the wrong profile.** The supervisor picked its state file
+  from `NUKECORD_DATA` (or the repo's `NukeBotConfig`), tokens from
+  `deploy.CONF`, and runs / verify / media from `config_path().parent`. In the
+  packaged app all three resolve to `%APPDATA%\Nukecord` so nothing showed, but
+  setting `CONFIG_PATH` alone — a second profile, a test fixture, a portable
+  copy — left the supervisor reading the *previous* profile: its guild spec, its
+  bot list, its cycle history and ping totals. That is one customer's run data
+  appearing in another's panel.
+- **`NUKECORD_DATA` did not move the config.** Rebinding `deploy.CONF` at
+  startup left `deploy.CONFIG_PATH` pointing at the old default, so the config
+  could be read and written outside the data directory it had just been told to
+  use. Masked in production because Electron sets both variables to the same
+  path.
+
+All four surfaces now come from one helper, `state_home()`, which is the config
+file's own directory. One profile is one directory.
+
+### Tests
+
+- `selftest_api.py` — a new section repoints `CONFIG_PATH` at a fresh directory
+  and asserts the supervisor, runs, verify and media all land inside it, and
+  that nothing is written beside it. Against the old code the suite dies at
+  that section; against the fix it is green.
+- 12/12 suites on 3.12 and 3.14, panel suite 266 checks.
+
+---
+
 ## 2.2.8 — 2026-11-30
 
 The packaging suite assumed the vendored runtime was checked out. CI is not.

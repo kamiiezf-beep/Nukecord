@@ -54,6 +54,10 @@ if _DATA:
     _home = Path(_DATA)
     _home.mkdir(parents=True, exist_ok=True)
     deploy.CONF = _home
+    # CONFIG_PATH is computed at import from the old CONF, so rebinding CONF
+    # alone leaves the config reads and writes pointing outside the data dir.
+    # Every knob moves together or the panel ends up with two homes.
+    deploy.CONFIG_PATH = _home / "config.json"
     deploy.HARVEST_PATH = _home / "harvest.json"
     deploy.CACHE_DIR = _home / "cache"
 
@@ -109,12 +113,24 @@ def log(text: str, level: str | None = None) -> None:
 SUP: Supervisor | None = None
 
 
+def state_home() -> Path:
+    """The one directory the panel writes beside the config it is bound to.
+
+    There used to be three answers here: NUKECORD_DATA for the supervisor,
+    deploy.CONF for tokens, and config_path().parent for runs, verify and
+    media. In the packaged app they happened to agree; point CONFIG_PATH at
+    another profile and the supervisor came along from the old one, spec and
+    history included.
+    """
+    home = config_path().parent
+    home.mkdir(parents=True, exist_ok=True)
+    return home
+
+
 def supervisor() -> Supervisor:
     global SUP
     if SUP is None:
-        home = Path(os.environ["NUKECORD_DATA"]) if os.environ.get("NUKECORD_DATA") else ROOT / "NukeBotConfig"
-        home.mkdir(parents=True, exist_ok=True)
-        SUP = Supervisor(home / "supervisor.json", emit=log)
+        SUP = Supervisor(state_home() / "supervisor.json", emit=log)
     return SUP
 
 
@@ -183,7 +199,7 @@ BRAND_ASSETS = {
 
 def media_dir() -> Path:
     """Uploads live beside the config, so the engine finds them without a path."""
-    return config_path().parent / "media"
+    return state_home() / "media"
 
 
 def clean_messages(value) -> list[str] | None:
@@ -1184,7 +1200,7 @@ HISTORY_LIMIT = 50
 def history_path() -> Path:
     # Beside the config, not in TEMP: the operator asked what the last runs
     # were after a restart, and a temp sweep would take the answer with it.
-    return config_path().parent / "runs.json"
+    return state_home() / "runs.json"
 
 
 def read_history() -> list[dict]:
@@ -1394,7 +1410,7 @@ VERIFY_TIMEOUT = 45.0
 def verify_path() -> Path:
     # Beside the config, like runs.json: a read-back is an answer about a real
     # server, and it is still the answer after the shell restarts.
-    return config_path().parent / "verify.json"
+    return state_home() / "verify.json"
 
 
 def load_verify() -> None:

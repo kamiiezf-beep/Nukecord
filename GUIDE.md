@@ -133,6 +133,13 @@ Resolution order for a module's token (`settings.get_token`):
 `CONFIG_PATH` is authoritative for the config file. A module never guesses
 where the config lives; the launcher always passes the path.
 
+Everything else the panel writes lives **in the same directory as the config**:
+`supervisor.json`, `runs.json`, `verify.json` and `media/`. Point `CONFIG_PATH`
+at another directory and you get a complete separate profile — no spec, no run
+history, no supervisor state carried across. `NUKECORD_DATA` moves that whole
+directory at once and is what the packaged app uses so state lands in
+`%APPDATA%\Nukecord` rather than beside the read-only install.
+
 ---
 
 ## 5. The config file

@@ -1318,6 +1318,40 @@ finally:
     A.deploy.probe_account = saved_probe
     A.hydrate = saved_hydrate
 
+print("=== one profile is one directory ===")
+# The panel used to answer this question three ways: NUKECORD_DATA for the
+# supervisor, deploy.CONF for tokens, config_path().parent for runs/verify/
+# media. In the packaged app the three agree, so nothing showed. Point
+# CONFIG_PATH at another profile and the supervisor came along from the old
+# one - spec, history, ping counts - which is a data leak between profiles.
+profile = Path(tempfile.mkdtemp(prefix="nuke-profile-"))
+saved_config_env = os.environ.get("CONFIG_PATH")
+saved_data_env = os.environ.pop("NUKECORD_DATA", None)
+saved_sup = A.SUP
+os.environ["CONFIG_PATH"] = str(profile / "config.json")
+A.SUP = None
+try:
+    home = A.state_home()
+    check("the profile dir is the config's dir", home == profile, str(home))
+    check("the supervisor lives in the profile",
+          A.supervisor().path.parent == profile, str(A.supervisor().path))
+    check("runs live in the profile", A.history_path().parent == profile, str(A.history_path()))
+    check("verify lives in the profile", A.verify_path().parent == profile, str(A.verify_path()))
+    check("media lives in the profile", A.media_dir() == profile / "media", str(A.media_dir()))
+    check("the config resolves inside the profile",
+          A.config_path() == profile / "config.json", str(A.config_path()))
+    outside = [p for p in profile.parent.iterdir()
+               if p.name == "supervisor.json" and p.stat().st_mtime > 0]
+    check("nothing was written next to it", not outside, str(outside))
+finally:
+    A.SUP = saved_sup
+    if saved_config_env is None:
+        os.environ.pop("CONFIG_PATH", None)
+    else:
+        os.environ["CONFIG_PATH"] = saved_config_env
+    if saved_data_env is not None:
+        os.environ["NUKECORD_DATA"] = saved_data_env
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)
