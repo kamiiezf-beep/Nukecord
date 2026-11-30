@@ -92,6 +92,9 @@ function startBackend() {
         NUKECORD_DATA: path.dirname(configPath),
         NUKECORD_CONF: path.dirname(configPath),
         CONFIG_PATH: configPath,
+        // The engine watches this pid and exits when it is gone, so a panel
+        // that dies hard cannot leave a backend - and a run - behind.
+        NUKECORD_PANEL_PID: String(process.pid),
       },
       windowsHide: true,
     });

@@ -4,6 +4,37 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.4 - 2026-11-30
+
+A killed panel left a module running against Discord.
+
+### Fixed
+
+- **A hard-killed panel orphaned its run.** `/api/stop` kills the process tree,
+  but a panel that dies without running any code — Task Manager, a crash, an
+  updater replacing files — reaches none of it. A live `omega.py` was found
+  still running two hours after the panel that started it was gone, holding a
+  gateway session with nobody watching it.
+  Every run is now assigned to a Windows job object created with
+  `KILL_ON_JOB_CLOSE`: when the engine process exits, the OS terminates
+  everything still in the job, including the per-bot children the launcher
+  spawned. No handler has to run for it to work.
+- **The engine outlived its window.** Electron kills the backend on a clean
+  quit; a hard kill closes no pipes and sends nothing. The engine now receives
+  the panel's pid in `NUKECORD_PANEL_PID` and exits within three seconds of that
+  pid disappearing, which in turn closes the job handle above. A dev server
+  started by hand has no panel pid and is not watched.
+
+### Tests
+
+- `selftest_api.py` creates the job once and reuses it, adopts a child process
+  and asks the OS whether it joined, refuses a pid that does not exist without a
+  traceback, and runs the watchdog in a child process against a missing panel
+  pid — asserting a clean exit, no invented output, and a decision on the first
+  tick. Without the env value the watchdog stands down.
+
+---
+
 ## 2.3.3 - 2026-11-30
 
 Every module run in History said `guild —`.

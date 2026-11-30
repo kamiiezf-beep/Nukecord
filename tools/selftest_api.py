@@ -1452,6 +1452,75 @@ finally:
     else:
         os.environ["CONFIG_PATH"] = saved_heal_env
 
+print("=== a killed panel cannot leave a run behind ===")
+if sys.platform != "win32":
+    print("  ..   no job objects off Windows")
+else:
+    import subprocess as _sp
+    job = A._kill_on_close_job()
+    check("the job is created once", bool(job) and A._kill_on_close_job() == job, str(job))
+    sleeper = _sp.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0),
+    )
+    try:
+        # Adopted at spawn in app.spawn(); here the child is adopted by hand so
+        # the membership check runs against a process that outlives the call.
+        check("a child starts outside the job", A._in_job(sleeper.pid) is False)
+        check("it is adopted", A._adopt_into_job(sleeper.pid) is True)
+        check("the OS agrees it is a member", A._in_job(sleeper.pid) is True)
+    finally:
+        sleeper.kill()
+        sleeper.wait()
+    # A pid that does not exist is a warn, not a traceback: this runs on every
+    # spawn, including the ones that die before the adoption lands.
+    check("a dead pid is refused, not crashed", A._adopt_into_job(0) is False)
+
+print("=== the engine leaves when its window is gone ===")
+check("a live pid reads as alive", A._pid_alive(os.getpid()) is True)
+check("pid 0 is never alive", A._pid_alive(0) is False)
+if sys.platform == "win32":
+    import subprocess as _spp
+    reaped = _spp.Popen([sys.executable, "-c", "pass"],
+                        creationflags=getattr(_spp, "CREATE_NO_WINDOW", 0))
+    reaped.wait()
+    check("a reaped pid reads as dead", A._pid_alive(reaped.pid) is False)
+    # The real loop, in a child so its os._exit cannot take this suite with it.
+    # 999999 is a pid Windows refuses to open, which is the same answer the
+    # watchdog needs after the panel has gone.
+    WATCHDOG = (
+        "import asyncio, sys\n"
+        f"sys.path.insert(0, {str(ROOT / 'web' / 'server')!r})\n"
+        "import app\n"
+        "asyncio.run(app.panel_watchdog())\n"
+        "print('returned', flush=True)\n"
+    )
+    env = dict(os.environ, NUKECORD_PANEL_PID="999999",
+               CONFIG_PATH=str(CFG), NUKECORD_DATA=str(TMP))
+    started = __import__("time").time()
+    child = _spp.run([sys.executable, "-c", WATCHDOG], env=env, capture_output=True,
+                     text=True, timeout=40)
+    waited = __import__("time").time() - started
+    check("the watchdog exits instead of serving nobody", child.returncode == 0,
+          f"exit {child.returncode} {child.stderr[-300:]}")
+    check("it never printed a made-up line", "returned" not in child.stdout,
+          child.stdout.strip())
+    check("it decides on the first tick, not minutes later", waited < 20, f"{waited:.1f}s")
+    # No env value, no watchdog: a dev server started by hand must not leave.
+    plain = _spp.run(
+        [sys.executable, "-c",
+         "import asyncio, sys\n"
+         f"sys.path.insert(0, {str(ROOT / 'web' / 'server')!r})\n"
+         "import app\n"
+         "asyncio.run(app.panel_watchdog())\n"
+         "print('returned')\n"],
+        env={k: v for k, v in env.items() if k != "NUKECORD_PANEL_PID"},
+        capture_output=True, text=True, timeout=40)
+    check("without a panel pid the watchdog stands down",
+          "returned" in plain.stdout, plain.stdout.strip() + plain.stderr[-200:])
+else:
+    print("  ..   pid watch is Windows-only")
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

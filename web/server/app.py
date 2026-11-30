@@ -1441,6 +1441,158 @@ def child_alive() -> bool:
     return proc is not None and proc.returncode is None
 
 
+# ---------------------------------------------------------------------------
+# process lifetime - a panel that dies must not leave a run behind
+# ---------------------------------------------------------------------------
+JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9
+PROCESS_TERMINATE = 0x0001
+PROCESS_SET_QUOTA = 0x0100
+PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+_JOB_HANDLE = None
+_KERNEL32 = None
+
+
+def _kernel32():
+    """kernel32 with the 64-bit signatures ctypes gets wrong by default."""
+    global _KERNEL32
+    if _KERNEL32 is not None:
+        return _KERNEL32
+    import ctypes
+    from ctypes import wintypes
+
+    lib = ctypes.WinDLL("kernel32", use_last_error=True)
+    lib.CreateJobObjectW.restype = wintypes.HANDLE
+    lib.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    lib.SetInformationJobObject.restype = wintypes.BOOL
+    lib.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int,
+                                            wintypes.LPVOID, wintypes.DWORD]
+    lib.AssignProcessToJobObject.restype = wintypes.BOOL
+    lib.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    lib.OpenProcess.restype = wintypes.HANDLE
+    lib.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    lib.IsProcessInJob.restype = wintypes.BOOL
+    lib.IsProcessInJob.argtypes = [wintypes.HANDLE, wintypes.HANDLE,
+                                   ctypes.POINTER(wintypes.BOOL)]
+    lib.GetExitCodeProcess.restype = wintypes.BOOL
+    lib.GetExitCodeProcess.argtypes = [wintypes.HANDLE,
+                                       ctypes.POINTER(wintypes.DWORD)]
+    lib.CloseHandle.restype = wintypes.BOOL
+    lib.CloseHandle.argtypes = [wintypes.HANDLE]
+    _KERNEL32 = lib
+    return lib
+
+
+def _kill_on_close_job():
+    """A Windows job that takes its members down with this process.
+
+    ``/api/stop`` kills the tree by hand, but a panel that dies without running
+    any code - Task Manager, a crash, the installer replacing files - never
+    reaches that code, and the module keeps a live gateway session against
+    Discord with nobody watching it. A job object created with
+    ``KILL_ON_JOB_CLOSE`` hands that cleanup to the OS: when the last handle to
+    the job closes, which is this process exiting, Windows terminates every
+    process still assigned to it.
+    """
+    global _JOB_HANDLE
+    if os.name != "nt":
+        return None
+    if _JOB_HANDLE is not None:
+        return _JOB_HANDLE
+    import ctypes
+    from ctypes import wintypes
+
+    class _BasicLimits(ctypes.Structure):
+        _fields_ = [
+            ("PerProcessUserTimeLimit", ctypes.c_int64),
+            ("PerJobUserTimeLimit", ctypes.c_int64),
+            ("LimitFlags", wintypes.DWORD),
+            ("MinimumWorkingSetSize", ctypes.c_size_t),
+            ("MaximumWorkingSetSize", ctypes.c_size_t),
+            ("ActiveProcessLimit", wintypes.DWORD),
+            ("Affinity", ctypes.c_size_t),
+            ("PriorityClass", wintypes.DWORD),
+            ("SchedulingClass", wintypes.DWORD),
+        ]
+
+    class _IoCounters(ctypes.Structure):
+        _fields_ = [(name, ctypes.c_uint64) for name in (
+            "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+            "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+    class _ExtendedLimits(ctypes.Structure):
+        _fields_ = [
+            ("BasicLimitInformation", _BasicLimits),
+            ("IoInfo", _IoCounters),
+            ("ProcessMemoryLimit", ctypes.c_size_t),
+            ("JobMemoryLimit", ctypes.c_size_t),
+            ("PeakProcessMemoryUsed", ctypes.c_size_t),
+            ("PeakJobMemoryUsed", ctypes.c_size_t),
+        ]
+
+    lib = _kernel32()
+    job = lib.CreateJobObjectW(None, None)
+    if not job:
+        log(f"[run] no job object: {ctypes.get_last_error()}", "warn")
+        return None
+    limits = _ExtendedLimits()
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    ok = lib.SetInformationJobObject(
+        job, JOB_OBJECT_EXTENDED_LIMIT_INFORMATION,
+        ctypes.byref(limits), ctypes.sizeof(limits))
+    if not ok:
+        # Without the limit the job is decorative, and a decorative handle is
+        # worse than none: it would look like cleanup that never happens.
+        log(f"[run] job limits refused: {ctypes.get_last_error()}", "warn")
+        lib.CloseHandle(job)
+        return None
+    _JOB_HANDLE = job
+    return job
+
+
+def _adopt_into_job(pid: int) -> bool:
+    """Put a spawned child - and everything it spawns - into the job."""
+    job = _kill_on_close_job()
+    if not job:
+        return False
+    import ctypes
+
+    lib = _kernel32()
+    handle = lib.OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, False, int(pid))
+    if not handle:
+        log(f"[run] could not open child {pid}: {ctypes.get_last_error()}", "warn")
+        return False
+    try:
+        if not lib.AssignProcessToJobObject(job, handle):
+            log(f"[run] could not adopt child {pid}: {ctypes.get_last_error()}", "warn")
+            return False
+        return True
+    finally:
+        lib.CloseHandle(handle)
+
+
+def _in_job(pid: int) -> bool:
+    """Whether a process is a member of our job. Windows only; used by tests."""
+    job = _kill_on_close_job()
+    if not job:
+        return False
+    import ctypes
+    from ctypes import wintypes
+
+    lib = _kernel32()
+    handle = lib.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not handle:
+        return False
+    try:
+        member = wintypes.BOOL(False)
+        if not lib.IsProcessInJob(handle, job, ctypes.byref(member)):
+            return False
+        return bool(member.value)
+    finally:
+        lib.CloseHandle(handle)
+
+
 async def kill_tree(proc) -> None:
     if proc is None or proc.returncode is not None:
         return
@@ -1962,6 +2114,9 @@ async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> di
     )
     RUN.update({"proc": proc, "kind": kind, "started": time.time(), "argv": argv,
                 "row": open_run(argv, kind), "stopped": False})
+    # The job is what survives a panel that is killed outright: without it a
+    # hard-closed panel left omega.py running against Discord for hours.
+    _adopt_into_job(proc.pid)
     METRICS.update({"msg_s": 0.0, "pings": 0, "bans": 0, "phase": "", "bot": ""})
     if kind == "autopilot":
         supervisor().note_spawn(supervisor().remaining())
@@ -2974,6 +3129,67 @@ def build_app() -> web.Application:
     return app
 
 
+def _pid_alive(pid: int) -> bool:
+    """Whether a pid belongs to a running process. Never signals it."""
+    if pid <= 0:
+        return False
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True  # it exists, it just is not ours
+    import ctypes
+    from ctypes import wintypes
+
+    lib = _kernel32()
+    handle = lib.OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+    if not handle:
+        # 87 is ERROR_INVALID_PARAMETER, which is how Windows says "no such
+        # process"; anything else (5, access denied) is a live pid.
+        return ctypes.get_last_error() != 87
+    try:
+        code = wintypes.DWORD()
+        if not lib.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return False
+        return code.value == 259  # STILL_ACTIVE
+    finally:
+        lib.CloseHandle(handle)
+
+
+async def panel_watchdog() -> None:
+    """Exit when the window that owns this engine is gone.
+
+    Electron kills the backend on a clean quit. A hard kill - Task Manager, a
+    crash, an updater replacing files - closes no pipes and runs no code, and
+    the engine then sits there serving a window nobody can see, with a module
+    still holding a gateway session. The panel pid comes in through the
+    environment, and the process exit is what closes the job handle that takes
+    the module down with it.
+    """
+    pid = 0
+    try:
+        pid = int(os.environ.get("NUKECORD_PANEL_PID") or 0)
+    except ValueError:
+        pid = 0
+    if not pid:
+        return
+    while True:
+        await asyncio.sleep(3)
+        if _pid_alive(pid):
+            continue
+        log("[panel] the window is gone - shutting the engine down", "warn")
+        try:
+            await kill_tree(RUN.get("proc"))
+        except Exception:  # noqa: BLE001 - leaving is the point
+            pass
+        # _exit, not sys.exit: the point is to be gone before the next tick of
+        # anything that might hold a socket open.
+        os._exit(0)
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0)
@@ -2993,6 +3209,7 @@ async def main() -> None:
     log(f"[api] listening on http://{args.host}:{port}", "good")
     asyncio.create_task(metrics_ticker())
     asyncio.create_task(supervisor_loop())
+    asyncio.create_task(panel_watchdog())
     try:
         await asyncio.Event().wait()
     finally:

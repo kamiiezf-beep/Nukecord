@@ -239,6 +239,10 @@ The main event.
   **stopped**, not as a failure: the exit code is kept because it happened, and
   the history row says who ended it. No read-back follows a stop — a flood you
   ended on purpose is not a mismatch.
+  A run also ends if the panel does: the engine puts every run in a Windows job
+  that is killed when the engine closes, and the engine itself exits when the
+  window that started it disappears. Task Manager, a crash, a stalled updater —
+  nothing is left connected to Discord with nobody watching.
 - **Verify** — one read-back of the picked server: channels, roles, topics,
   icon, and how many recent messages carry `@everyone`. The result is stored in
   `/api/state.verify` and survives a reload.
