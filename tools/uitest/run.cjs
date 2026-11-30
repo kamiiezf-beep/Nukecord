@@ -752,6 +752,17 @@ async function main() {
     String(await count(".mod-bot.on")));
   const scopeNote = await textOf("#mod-scope-note");
   check("the note counts the picks", /4 bot\(s\) picked · 4 live/.test(scopeNote), scopeNote);
+  // The fixture holds two servers with the same name, because the real fleet
+  // does: the range guild and the operator's guild were both called the same
+  // thing and the picker offered two identical rows.
+  const modLabels = await d.evaluate(
+    '[...document.querySelectorAll("#mod-guild option")].map((el) => el.textContent.trim())');
+  check("two servers sharing a name are still two distinct rows",
+    new Set(modLabels).size === modLabels.length, JSON.stringify(modLabels));
+  check("the duplicate row carries its id tail",
+    modLabels.slice(1).every((label) => /· [0-9]{6}/.test(label)), JSON.stringify(modLabels));
+  check("the scope note names the server it is aimed at",
+    /· [0-9]{6}/.test(scopeNote), scopeNote);
 
   console.log("\n=== modules: the field a card shows is the field it sends ===");
   check("super nuke shows its channel budget",

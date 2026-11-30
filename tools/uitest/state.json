@@ -17,7 +17,7 @@
   "accounts": [
     {
       "token": "<redacted>",
-      "masked": "MTE2Njg3MD\u2026l58E",
+      "masked": "MTE2Njg3MD…l58E",
       "label": "vuumm",
       "source": "harvest",
       "ok": true,
@@ -82,7 +82,7 @@
     },
     {
       "id": "1305375229949907004",
-      "name": "KV",
+      "name": "GETFUCKED",
       "icon": null,
       "owner": false,
       "members": 2,
@@ -215,7 +215,7 @@
       "wall": 17,
       "mode": "steady",
       "at": 1795577468.9789984,
-      "detail": "cycle 2 ok \u00b7 guild 'GETFUCKED' \u00b7 46 channels \u00b7 230 pings in sample"
+      "detail": "cycle 2 ok · guild 'GETFUCKED' · 46 channels · 230 pings in sample"
     },
     "live_cycle": {},
     "history": [
@@ -251,11 +251,11 @@
       "target": 2,
       "pct": 100.0,
       "counter": "2/2 cycles",
-      "line": "2/2 cycles \u00b7 100% \u00b7 1,242 pings \u00b7 last 414",
+      "line": "2/2 cycles · 100% · 1,242 pings · last 414",
       "per_cycle": 552,
       "in_cycle": 0,
       "pings_total": 1242,
-      "next_move": "target reached \u2014 raise the cycle target to keep going"
+      "next_move": "target reached — raise the cycle target to keep going"
     }
   },
   "runs": [
@@ -277,7 +277,7 @@
       "bots": "b1,b2",
       "pings": 1440,
       "bans": 0,
-      "line": "GETFUCKED \u00b7 46 channels \u00b7 48 roles \u00b7 45 topics \u00b7 ok",
+      "line": "GETFUCKED · 46 channels · 48 roles · 45 topics · ok",
       "facts": {
         "channels": 46,
         "text_channels": 46,

@@ -1609,11 +1609,23 @@ function renderModules() {
   const grid = $("mod-grid");
   const sel = $("mod-guild");
   const guilds = S.guilds || [];
+  // Two servers can share a name — a fleet in a nuked range guild and the
+  // operator's own guild both called the same thing is the normal case, not a
+  // corner one. Without a suffix the dropdown is two identical rows and the
+  // scope line cannot say which one a run is aimed at.
+  const counts = guilds.reduce((acc, g) => {
+    const key = (g.name || "").toLowerCase();
+    acc[key] = (acc[key] || 0) + 1;
+    return acc;
+  }, {});
+  const guildLabel = (g) => {
+    const dupes = counts[(g.name || "").toLowerCase()] > 1;
+    return `${esc(g.name)}${dupes ? ` · ${esc(String(g.id).slice(-6))}` : ""}`;
+  };
   if (!sel.dataset.built || sel.dataset.built !== guilds.map((g) => g.id).join(",")) {
     sel.innerHTML = [
       `<option value="">every server the fleet is in</option>`,
-      ...guilds.map((g) =>
-        `<option value="${g.id}">${esc(g.name)}${g.operator ? "" : " · bot only"}</option>`),
+      ...guilds.map((g) => `<option value="${g.id}">${guildLabel(g)}${g.operator ? "" : " · bot only"}</option>`),
     ].join("");
     sel.dataset.built = guilds.map((g) => g.id).join(",");
   }
@@ -1635,8 +1647,12 @@ function renderModules() {
 
   const scope = S.modGuild ? guilds.find((g) => g.id === S.modGuild) : null;
   const live = bots.filter((bot) => picked.has(bot.key) && bot.ok).length;
+  // textContent, not innerHTML: the label must stay unescaped here.
+  const scopeName = scope
+    ? `${scope.name}${counts[(scope.name || "").toLowerCase()] > 1 ? ` · ${String(scope.id).slice(-6)}` : ""}`
+    : "all servers";
   const note = bots.length
-    ? `${picked.size} bot(s) picked · ${live} live · ${scope ? esc(scope.name) : "all servers"}`
+    ? `${picked.size} bot(s) picked · ${live} live · ${scopeName}`
     : "Add a bot token in Fleet, then invite it to the server.";
   $("mod-scope-note").textContent = S.modDry ? `${note} · dry run` : note;
   $("mod-dry").classList.toggle("on", !!S.modDry);

@@ -4,6 +4,35 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.1 — 2026-11-30
+
+Two servers with the same name are two servers, and the panel now says so.
+
+### Fixed
+
+- **the module picker offered two identical rows** when the fleet sat in two
+  servers sharing a name — the disposable range guild and the operator's own
+  guild, both called the same thing. The scope line then named the target and
+  could not tell you which one a run was aimed at. Every row now carries the
+  last six digits of its id when the name is not unique, and the scope line
+  uses the same label.
+- **`selftest_core.py` could fail on the probe assertions by one attempt.** The
+  window was 20 ms and `asyncio.sleep` on Windows returns on the 15.6 ms timer
+  tick, so a sleep could come back before its own deadline and the next attempt
+  took the sibling path instead of spending a probe: three attempts on one
+  runner, four on another. The count assertions now run with a zero window; the
+  shared-window behaviour keeps its own block.
+
+### Changed
+
+- **`tools/uitest/state.json`** carries two servers with the same name, so the
+  collision is exercised on every UI run rather than only in production.
+- **`tools/uitest/probe.cjs`** — read a live window over CDP from the command
+  line: `node tools/uitest/probe.cjs 9444 "document.title"`. `@file.js` reads the
+  expression from a file, which is what PowerShell needs to keep its quotes.
+
+---
+
 ## 2.2.0 — 2026-11-30
 
 The 250-channel wall is gone. Every module has now been run against a live
