@@ -12,7 +12,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, all_members, bounded_map, call, log, pick, render
+from core import FAILED, RATELIMIT_WAIT, all_members, bounded_map, call, log, pick, render, target_guilds
 from settings import TOKEN, get_dm_messages, get_speed_preset
 
 TAG = "[DM]"
@@ -63,7 +63,7 @@ async def on_ready() -> None:
         log(TAG, "gateway closed — exiting")
         return
     total = 0
-    for guild in list(bot.guilds):
+    for guild in target_guilds(bot.guilds):
         try:
             total += await blast(guild)
             await asyncio.sleep(speeds.get("guild_spacing", 0.5))

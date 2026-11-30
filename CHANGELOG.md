@@ -4,6 +4,65 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.1.0 — 2026-11-29
+
+Every original module is now reachable from the window, under the name it
+shipped with, and a bot token alone is enough to reach a server.
+
+### Added
+
+- **Modules view** — ten cards, one per original attack: Nuke, Super Nuke, Loop,
+  Total Purge, Silent Ban, Chaos Mode, Mass DM, Webhook Spam, Clean Exit, Omega.
+  Each card shows only the knobs that module reads, with the engine's own
+  bounds, and a scope bar for the server and the bots. `1`–`7` switch views;
+  Modules is `2`.
+- **`tools/modules.py`** — the catalogue the panel paints and the launcher runs.
+  Name, tag, summary, detail, fields, env names, defaults and bounds live in one
+  table, so a card and the process behind it cannot drift.
+- **`tools/run_module.py`** — the launcher: `--module`, `--bots`, `--guild`,
+  `--config`, `--set key=value`, `--dry-run`. One child per bot, `[b1]` prefixed
+  relay, exit 1 if any child fails. It is the single child the control plane
+  tracks, so Stop still kills the whole tree.
+- **`GET /api/modules`**, **`POST /api/module`**, **`POST /api/bots`** — the
+  catalogue, a scoped run, and the token flow.
+- **Command palette** — typing in the box opens a list of every command and
+  every module with its description. Arrow keys move, `Tab` completes, `Enter`
+  runs, `Escape` closes. `purge` now finds **Total Purge** instead of nothing.
+- **Add a bot token from Fleet** — paste, identify, invite. Accept the invite in
+  a server and it appears in Deploy; no operator account involved. `Invite`,
+  `Check` and `Remove` sit on every bot card.
+- **`tools/selftest_modules.py`** — the catalogue against the scripts on disk,
+  plus a dry run of all ten modules through the launcher.
+
+### Changed
+
+- **`core.target_guilds()`** — every module now honours `GUILD_IDS` instead of
+  walking `bot.guilds`, so a run started from the panel cannot escape the server
+  that was picked.
+- **Server rows include bot-only guilds** (`operator: false`, marked *bot only*
+  in the grid). Before this, a config with four tokens and no user session
+  showed zero servers.
+- **`/api/module` requires an explicit scope** — a `guild` or `all: true`.
+  Nothing implicitly means "every guild".
+- **The Autopilot view is titled Loop.** `autopilot` and `auto` stay working
+  commands; the supervisor and its config keys are unchanged.
+
+### Fixed
+
+- **The panel threw on boot.** `renderModules()` ran before the module fetch had
+  answered and read `S.modBots.has(...)` on `null`, so every fresh window showed
+  a `state failed` toast and skipped the rest of the first paint. The set is now
+  initialised and the renderer cannot throw on it.
+- **`/api/modules` returned 500 when hydrate had never succeeded.** The handler
+  read `state.get("accounts")` from an empty placeholder instead of the hydrated
+  document; a fleet that could not be read now answers 200 with no servers.
+- **Verify / Verify all looked broken on a fresh install.** They were disabled
+  with no explanation: a clean config has no operator account and no servers, so
+  there was nothing to read. Both now carry a `title` saying why, and the empty
+  grid points at Fleet and the bot-token path.
+
+---
+
 ## 2.0.0 — 2026-11-28
 
 First packaged release. Download `Nukecord-Setup.exe` from

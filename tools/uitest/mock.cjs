@@ -44,6 +44,58 @@ function record(route, body) {
 }
 
 /* ------------------------------------------------------------------ helpers */
+// Mirrors tools/modules.py. The names are load-bearing: the panel test asserts
+// every original module reaches the DOM under the name it shipped with, so a
+// rename here is a failing test, not a silent drift.
+const MODULES = [
+  { key: "nuke", name: "Nuke", tag: "NUKE", group: "rebuild",
+    summary: "Wipe and rebuild one server: channels, name, icon, then flood.",
+    detail: "Deletes every channel and thread it can, rebuilds the channel budget.",
+    fields: [], phases: false, bounded: true, per_bot: true },
+  { key: "super_nuke", name: "Super Nuke", tag: "SUPER NUKE", group: "rebuild",
+    summary: "Multi-bot channel saturation — the whole fleet builds one range of channels.",
+    detail: "Splits the channel budget across every bot you picked.",
+    fields: [
+      { key: "channels", label: "channels", env: "SN_CHANNELS", kind: "int", default: 250, min: 1, max: 500, help: "Total across the fleet." },
+      { key: "seconds", label: "flood for", env: "SN_SECONDS", kind: "int", default: 60, min: 0, max: 3600, unit: "s", help: "0 means until you press Stop." },
+    ], phases: false, bounded: false, per_bot: true },
+  { key: "loop", name: "Loop", tag: "LOOP MODE", group: "rebuild",
+    summary: "The original endless rebuild loop — delete, create, flood, sleep, again.",
+    detail: "One cycle deletes, creates up to 50 channels and floods them, then repeats.",
+    fields: [{ key: "cycles", label: "cycles", env: "LOOP_CYCLES", kind: "int", default: 0, min: 0, max: 9999, help: "0 means forever." }],
+    phases: false, bounded: false, per_bot: true },
+  { key: "purge", name: "Total Purge", tag: "TOTAL PURGE", group: "destroy",
+    summary: "Wipe, rebrand, ban wave, then lockdown that keeps the server dead.",
+    detail: "Deletes every channel and thread, rewrites the identity, bans, then locks down.",
+    fields: [{ key: "lockdown_cycles", label: "lockdown ticks", env: "LOCKDOWN_CYCLES", kind: "int", default: 0, min: 0, max: 9999, help: "0 means never stops." }],
+    phases: false, bounded: false, per_bot: true },
+  { key: "silent", name: "Silent Ban", tag: "SILENT BAN", group: "destroy",
+    summary: "Mass ban with no channel noise — nobody sees a message.",
+    detail: "Walks the full member list and bans everyone without administrator.",
+    fields: [], phases: false, bounded: true, per_bot: true },
+  { key: "chaos", name: "Chaos Mode", tag: "CHAOS MODE", group: "destroy",
+    summary: "Gives every human member an all-permissions role.",
+    detail: "Creates a role with every permission and grants it to every human.",
+    fields: [], phases: false, bounded: true, per_bot: true },
+  { key: "dm", name: "Mass DM", tag: "MASS DM", group: "reach",
+    summary: "DMs every member from the DM pool, as an embed.",
+    detail: "Reads the DM pool from Content and sends one embed per human member.",
+    fields: [], phases: false, bounded: true, per_bot: true },
+  { key: "webhook", name: "Webhook Spam", tag: "WEBHOOK SPAM", group: "reach",
+    summary: "Creates a webhook per channel and floods through it.",
+    detail: "One webhook identity per channel, posting the webhook message pool.",
+    fields: [], phases: false, bounded: true, per_bot: true },
+  { key: "clean", name: "Clean Exit", tag: "CLEAN EXIT", group: "reach",
+    summary: "Burn the footprint: delete the server if the bot owns it, otherwise leave.",
+    detail: "The last thing you run. Owned guilds are deleted; the rest are left.",
+    fields: [], phases: false, bounded: true, per_bot: true },
+  { key: "omega", name: "Omega", tag: "OMEGA", group: "pipeline",
+    summary: "The full pipeline — every phase in order, with autonuke behind it.",
+    detail: "Rebrand, invites, roles, emoji, purge, create, flood, webhooks, threads, ban, god, DM.",
+    fields: [{ key: "oneshot", label: "one shot", env: "OMEGA_ONESHOT", kind: "bool", default: true, help: "On: run and exit." }],
+    phases: true, bounded: true, per_bot: true },
+];
+
 const MIME = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
@@ -184,6 +236,23 @@ async function route(req, res) {
   }
 
   if (routePath === "/api/health") return sendJson(res, 200, { ok: true, pid: process.pid, version: 1 });
+
+  if (routePath === "/api/modules") {
+    const state = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
+    return sendJson(res, 200, {
+      ok: true,
+      modules: MODULES,
+      bots: (state.bots || []).map((bot) => ({ key: bot.key, name: bot.name })),
+      guilds: (state.guilds || []).map((guild) => ({
+        id: guild.id,
+        name: guild.name,
+        bots: guild.bots || {},
+        operator: guild.operator !== false,
+      })),
+      busy: false,
+      run: state.run,
+    });
+  }
 
   if (routePath === "/api/stream") {
     // EventSource. The page only needs the connection to open; the fixture is
@@ -482,6 +551,39 @@ async function route(req, res) {
     if (routePath === "/api/nuke") {
       record(routePath, body);
       return sendJson(res, 200, { ok: true, pid: 4242 });
+    }
+
+    if (routePath === "/api/module") {
+      record(routePath, body);
+      const mod = MODULES.find((m) => m.key === body.module);
+      if (!mod) return sendJson(res, 400, { ok: false, error: `unknown module ${body.module}` });
+      if (!body.all && !body.guild) {
+        return sendJson(res, 400, { ok: false, error: "pick a server, or pass all: true" });
+      }
+      return sendJson(res, 200, { ok: true, pid: 4343, module: mod.name });
+    }
+
+    if (routePath === "/api/bots") {
+      record(routePath, body);
+      const invite = "https://discord.com/oauth2/authorize?client_id=1506915163704393849"
+        + "&scope=bot%20applications.commands&permissions=8";
+      if (body.action === "add") {
+        if (!String(body.token || "").trim()) {
+          return sendJson(res, 400, { ok: false, error: "empty token" });
+        }
+        return sendJson(res, 200, {
+          ok: true, name: "pasted bot", app_id: "1506915163704393849",
+          invite, guilds: 2, manageable: 2,
+        });
+      }
+      if (body.action === "remove") return sendJson(res, 200, { ok: true, removed: body.key || "bot" });
+      if (body.action === "probe") {
+        return sendJson(res, 200, { ok: true, name: body.key || "bot", guilds: 2, manageable: 2 });
+      }
+      if (body.action === "invite") {
+        return sendJson(res, 200, { ok: true, url: invite, name: body.key || "bot", app_id: "1506915163704393849" });
+      }
+      return sendJson(res, 400, { ok: false, error: "unknown action" });
     }
 
     if (routePath === "/api/verify_all") {

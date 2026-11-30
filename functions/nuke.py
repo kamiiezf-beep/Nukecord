@@ -23,6 +23,7 @@ from core import (
     log,
     render,
     sendable_text_channels,
+    target_guilds,
     undeletable_channel_ids,
 )
 from settings import (
@@ -171,7 +172,7 @@ async def nuke_guild(guild: discord.Guild) -> None:
 async def on_ready() -> None:
     log(TAG, f"ready as {bot.user} — {len(bot.guilds)} guild(s)")
     log(TAG, describe_speed())
-    guilds = list(bot.guilds)
+    guilds = target_guilds(bot.guilds)
     await bounded_map(
         nuke_guild, guilds, concurrency=speed_knob("guild_concurrency", 4), label=f"{TAG} guild", progress_every=0
     )

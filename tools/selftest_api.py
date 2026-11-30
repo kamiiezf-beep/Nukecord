@@ -1079,6 +1079,208 @@ check("a traversal is refused by name",
       raw("../config.json").status in (400, 404), str(raw("../config.json").status))
 check("a ghost is a 404", raw("ghost.png").status == 404)
 
+print("=== GET /api/modules paints the whole catalogue ===")
+# Two ways into a guild, one list: an operator session sees what it manages, a
+# bot token sees what it was invited to. A bot-only guild used to be invisible,
+# which made the panel unusable for anyone holding nothing but a token.
+A.STATE["data"] = {
+    "accounts": {"op": {"manageable": [
+        {"id": "11", "name": "operator guild", "approximate_member_count": 50},
+    ]}},
+    "bots": {
+        "b1": {"guild_ids": {"11", "22"}, "guilds": [{"id": "22", "name": "bot only"}]},
+        "b2": {"guild_ids": {"11"}, "guilds": []},
+    },
+}
+status, payload = call(A.api_modules, {}, method="GET")
+check("200", status == 200, str(status))
+check("ten modules", len(payload["modules"]) == 10, str(len(payload["modules"])))
+check("the original names came through",
+      [row["name"] for row in payload["modules"]]
+      == ["Nuke", "Super Nuke", "Loop", "Total Purge", "Silent Ban",
+          "Chaos Mode", "Mass DM", "Webhook Spam", "Clean Exit", "Omega"],
+      str([row["name"] for row in payload["modules"]]))
+check("no script path leaks to the panel",
+      all("script" not in row for row in payload["modules"]))
+check("the roster is named", [bot["key"] for bot in payload["bots"]] == ["b1", "b2", "b3", "b4"],
+      str([bot["key"] for bot in payload["bots"]]))
+rows = {row["id"]: row for row in payload["guilds"]}
+check("the operator guild is there", "11" in rows, str(sorted(rows)))
+check("the bot-only guild is there too", "22" in rows, str(sorted(rows)))
+check("the bot-only guild is marked as such", rows["22"]["operator"] is False, str(rows["22"]))
+check("presence is per bot", rows["11"]["bots"]["b1"] is True and rows["11"]["bots"]["b2"] is True,
+      str(rows["11"]["bots"]))
+check("a bot outside a guild reads false", rows["22"]["bots"]["b2"] is False, str(rows["22"]["bots"]))
+check("the panel is not busy", payload["busy"] is False, str(payload["busy"]))
+
+print("=== GET /api/modules survives a fleet that cannot be read ===")
+saved_state = A.STATE["data"]
+saved_hydrate = A.hydrate
+
+
+async def _dead_hydrate(force=False):
+    raise RuntimeError("token revoked")
+
+
+A.STATE["data"] = None
+A.hydrate = _dead_hydrate
+try:
+    status, payload = call(A.api_modules, {}, method="GET")
+    check("200 even when hydrate dies", status == 200, str(status))
+    check("the catalogue still paints", len(payload["modules"]) == 10, str(len(payload["modules"])))
+    check("no servers is an empty list, not an error", payload["guilds"] == [], str(payload["guilds"]))
+finally:
+    A.hydrate = saved_hydrate
+    A.STATE["data"] = saved_state
+
+print("=== POST /api/module refuses what it cannot scope ===")
+status, payload = call(A.api_module, {"module": "nonsense"})
+check("an unknown module is a 400", status == 400, str(status))
+check("the error names it", "nonsense" in payload.get("error", ""), payload.get("error", ""))
+check("the known keys come back", payload.get("known") == A.module_catalogue.ORDER,
+      str(payload.get("known")))
+
+status, payload = call(A.api_module, {"module": "nuke"})
+check("no target is a 400", status == 400, str(status))
+check("the error says how to mean every server",
+      "all" in payload.get("error", ""), payload.get("error", ""))
+
+status, payload = call(A.api_module, {"module": "nuke", "guild": "11", "values": ["x"]})
+check("values that are not an object are a 400", status == 400, str(status))
+
+status, payload = call(A.api_module, {"module": "super_nuke", "guild": "11", "values": {"bogus": 1}})
+check("an unknown field is a 400", status == 400, str(status))
+check("the field is named", "bogus" in payload.get("error", ""), payload.get("error", ""))
+
+status, payload = call(A.api_module, {"module": "super_nuke", "guild": "11", "values": {"channels": "lots"}})
+check("a non-numeric field is a 400", status == 400, str(status))
+
+print("=== POST /api/module spawns the launcher, not the module ===")
+module_calls: list[dict] = []
+
+
+async def fake_module_spawn(argv, kind, env_extra=None):
+    module_calls.append({"argv": argv, "kind": kind, "env": env_extra})
+    return {"ok": True, "pid": 5151}
+
+
+real_spawn = A.spawn
+A.spawn = fake_module_spawn
+try:
+    status, payload = call(A.api_module, {
+        "module": "super_nuke", "bots": ["b1", "b2"], "guild": "11",
+        "values": {"channels": 120}, "dry_run": True,
+    })
+    check("200", status == 200, str(status))
+    check("the reply names the module", payload.get("module") == "Super Nuke", str(payload))
+    argv = module_calls[0]["argv"] if module_calls else []
+    check("the child is the launcher", any(str(part).endswith("run_module.py") for part in argv), str(argv))
+    check("the module key is passed", argv[argv.index("--module") + 1] == "super_nuke", str(argv))
+    check("the bots are passed as keys", argv[argv.index("--bots") + 1] == "b1,b2", str(argv))
+    check("the guild is passed", argv[argv.index("--guild") + 1] == "11", str(argv))
+    check("the edited value is passed as a set", "channels=120" in argv, str(argv))
+    check("dry run is passed through", "--dry-run" in argv, str(argv))
+    check("one child for the whole fleet", len(module_calls) == 1, str(len(module_calls)))
+
+    module_calls.clear()
+    status, payload = call(A.api_module, {"module": "silent", "all": True, "bots": ["b2"]})
+    check("a fleet-wide run is allowed", status == 200, str(status))
+    argv = module_calls[0]["argv"] if module_calls else []
+    check("no guild flag when every server was meant", "--guild" not in argv, str(argv))
+    check("a fleet-wide run needs no --set", "--set" not in argv, str(argv))
+
+    module_calls.clear()
+    status, payload = call(A.api_module, {"module": "loop", "guild": "11", "bots": ["b1", "b9"]})
+    check("a stale bot key does not fail the run", status == 200, str(status))
+    check("the stale key is reported", payload.get("skipped") == ["b9"], str(payload))
+    argv = module_calls[0]["argv"] if module_calls else []
+    check("only the live key is passed", argv[argv.index("--bots") + 1] == "b1", str(argv))
+finally:
+    A.spawn = real_spawn
+
+print("=== POST /api/bots: a token is a way in on its own ===")
+saved_probe = A.deploy.probe_account
+
+
+async def _stub_probe(token, label="bot"):
+    _stub_probe.token = token
+    if token == "user-token":
+        return {"ok": True, "label": label, "me": {"id": "9", "bot": False}, "guilds": [], "manageable": []}
+    if token == "dead-token":
+        return {"ok": False, "error": "401: Unauthorized", "me": {}, "guilds": [], "manageable": []}
+    return {
+        "ok": True,
+        "label": "pasted bot",
+        "me": {"id": "555", "bot": True},
+        "guilds": [{"id": "22"}],
+        "manageable": [{"id": "22"}],
+    }
+
+
+async def _stub_bot_hydrate(force=False):
+    return {"guilds": []}
+
+
+A.deploy.probe_account = _stub_probe
+A.hydrate = _stub_bot_hydrate
+try:
+    status, payload = call(A.api_bots, {"action": "add", "token": "   "})
+    check("an empty token is a 400", status == 400, str(status))
+
+    status, payload = call(A.api_bots, {"action": "add", "token": "dead-token"})
+    check("a rejected token is a 400", status == 400, str(status))
+    check("the error is Discord's", "Unauthorized" in payload.get("error", ""), payload.get("error", ""))
+
+    status, payload = call(A.api_bots, {"action": "add", "token": "user-token"})
+    check("a user token is a 400", status == 400, str(status))
+    check("the reason says why", "user token" in payload.get("error", ""), payload.get("error", ""))
+
+    status, payload = call(A.api_bots, {"action": "add", "token": "fresh-bot-token"})
+    check("200", status == 200, str(status))
+    check("the bot was identified", payload.get("name") == "pasted bot", str(payload))
+    check("the invite url is an oauth2 authorize link",
+          payload.get("invite", "").startswith("https://discord.com/oauth2/authorize?client_id=555"),
+          payload.get("invite", ""))
+    check("the invite asks for the bot scope", "scope=bot" in payload.get("invite", ""),
+          payload.get("invite", ""))
+    check("the invite asks for administrator", payload.get("invite", "").endswith("permissions=8"),
+          payload.get("invite", ""))
+    stored = [bot for bot in on_disk()["bots"] if bot.get("token") == "fresh-bot-token"]
+    check("the token reached config.json", len(stored) == 1, str(on_disk()["bots"]))
+    check("the app id was written with it",
+          stored and stored[0].get("application_id") == "555", str(stored))
+
+    status, payload = call(A.api_bots, {"action": "add", "token": "fresh-bot-token"})
+    check("the same token twice is a 409", status == 409, str(status))
+
+    status, payload = call(A.api_bots, {"action": "invite", "key": "b5"})
+    check("invite answers for the new key", status == 200, str(status))
+    check("invite reuses the stored app id", payload.get("app_id") == "555", str(payload))
+
+    status, payload = call(A.api_bots, {"action": "invite", "key": "b9"})
+    check("invite for a ghost key is a 404", status == 404, str(status))
+
+    status, payload = call(A.api_bots, {"action": "probe", "key": "b1"})
+    check("probe answers", status == 200, str(status))
+    check("probe counts the servers it is in", payload.get("guilds") == 1, str(payload))
+    check("probe counts the manageable ones", payload.get("manageable") == 1, str(payload))
+
+    status, payload = call(A.api_bots, {"action": "remove", "key": "b5"})
+    check("remove answers", status == 200, str(status))
+    check("remove names the bot it dropped", payload.get("removed") == "pasted bot", str(payload))
+    check("the token left config.json",
+          not [bot for bot in on_disk()["bots"] if bot.get("token") == "fresh-bot-token"],
+          str(on_disk()["bots"]))
+
+    status, payload = call(A.api_bots, {"action": "remove", "key": "b9"})
+    check("removing a ghost key is a 404", status == 404, str(status))
+
+    status, payload = call(A.api_bots, {"action": "levitate", "key": "b1"})
+    check("an unknown action is a 400", status == 400, str(status))
+finally:
+    A.deploy.probe_account = saved_probe
+    A.hydrate = saved_hydrate
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

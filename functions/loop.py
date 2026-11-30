@@ -22,6 +22,7 @@ from core import (
     log,
     refresh_channels,
     render,
+    target_guilds,
     undeletable_channel_ids,
 )
 from settings import (
@@ -163,7 +164,7 @@ async def nuke_loop(guild: discord.Guild) -> None:
 async def on_ready() -> None:
     log(TAG, describe_speed())
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
-    tasks = [asyncio.create_task(nuke_loop(guild)) for guild in list(bot.guilds)]
+    tasks = [asyncio.create_task(nuke_loop(guild)) for guild in target_guilds(bot.guilds)]
     if CYCLES:
         await asyncio.gather(*tasks)
         await bot.close()

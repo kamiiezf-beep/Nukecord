@@ -140,7 +140,9 @@ async function main() {
   console.log("\n=== boot ===");
   check("page title", (await d.evaluate("document.title")) === "Nukecord", await d.evaluate("document.title"));
   check("connection chip goes live", (await textOf("#conn-text")) === "connected", await textOf("#conn-text"));
-  check("no toast on a clean boot", (await count(".toast")) === 0, String(await count(".toast")));
+  check("no toast on a clean boot", (await count(".toast")) === 0,
+    `${await count(".toast")} · ${JSON.stringify(await toastLog())}`
+    + ` · dom=${JSON.stringify(await d.evaluate('[...document.querySelectorAll(".toast")].map((el) => el.textContent)'))}`);
   check("fleet badge reads 4/4", (await textOf("#nav-fleet")) === "4/4", await textOf("#nav-fleet"));
   check("deploy badge counts the servers", (await textOf("#nav-deploy")) === "2", await textOf("#nav-deploy"));
   check("two server cards", (await count(".server-card")) === 2, String(await count(".server-card")));
@@ -378,7 +380,12 @@ async function main() {
 
   console.log("\n=== keyboard: navigation, the command box, and escape ===");
   await showView("deploy");
-  const KEYMAP = { 1: "deploy", 2: "content", 3: "fleet", 4: "autopilot", 5: "log", 6: "settings" };
+  // Number keys follow the nav order in index.html. Modules sits second, so a
+  // digit that used to reach content now reaches the module grid.
+  const KEYMAP = {
+    1: "deploy", 2: "modules", 3: "content", 4: "fleet",
+    5: "autopilot", 6: "log", 7: "settings",
+  };
   for (const [key, view] of Object.entries(KEYMAP)) {
     await d.press(key);
     await sleep(150);
@@ -708,6 +715,185 @@ async function main() {
   check("a running run leaves the badges alone",
     (await d.evaluate('Object.keys(S.verify.by_guild || {}).length')) === 0,
     String(await d.evaluate('Object.keys(S.verify.by_guild || {}).length')));
+
+  console.log("\n=== modules: every original attack is on the panel, under its own name ===");
+  // The names are the contract. A module that only exists in the CLI is a module
+  // the operator cannot reach, which is the bug this whole view was built for.
+  const ORIGINAL_MODULES = [
+    "Nuke", "Super Nuke", "Loop", "Total Purge", "Silent Ban",
+    "Chaos Mode", "Mass DM", "Webhook Spam", "Clean Exit", "Omega",
+  ];
+  check("modules view opens", (await showView("modules")) === true);
+  const cardNames = await d.evaluate(
+    '[...document.querySelectorAll(".mod-card .mod-name")].map((el) => el.textContent.trim())');
+  check("ten module cards rendered", cardNames.length === 10, String(cardNames.length));
+  check("the cards carry the original names",
+    JSON.stringify(cardNames) === JSON.stringify(ORIGINAL_MODULES), JSON.stringify(cardNames));
+  check("every card has a summary",
+    (await d.evaluate('[...document.querySelectorAll(".mod-card .mod-sum")]'
+      + '.every((el) => el.textContent.trim().length > 20)')) === true);
+  check("every card has a run button",
+    (await count(".mod-card [data-run]")) === 10, String(await count(".mod-card [data-run]")));
+  check("the head explains the module on hover",
+    (await d.evaluate('document.querySelector(\'[data-mod-card="omega"] .mod-head\').title.length > 30')) === true);
+  check("a bounded module says so", /one pass/.test(
+    await d.evaluate('document.querySelector(\'[data-mod-card="silent"] .mod-note\').textContent')));
+  check("an endless module says so", /until stopped/.test(
+    await d.evaluate('document.querySelector(\'[data-mod-card="loop"] .mod-note\').textContent')));
+
+  console.log("\n=== modules: the scope bar knows the servers and the bots ===");
+  const modGuild = await value("#mod-guild");
+  check("the scope defaults to a server", Boolean(modGuild), modGuild);
+  const modOptions = await d.evaluate(
+    '[...document.querySelectorAll("#mod-guild option")].map((el) => el.value)');
+  check("the picker offers every server plus a fleet-wide option",
+    modOptions.length === 3 && modOptions[0] === "", JSON.stringify(modOptions));
+  check("four bot chips, all ticked by default", (await count(".mod-bot.on")) === 4,
+    String(await count(".mod-bot.on")));
+  const scopeNote = await textOf("#mod-scope-note");
+  check("the note counts the picks", /4 bot\(s\) picked · 4 live/.test(scopeNote), scopeNote);
+
+  console.log("\n=== modules: the field a card shows is the field it sends ===");
+  check("super nuke shows its channel budget",
+    (await value('[data-mod="super_nuke"][data-field="channels"]')) === "250",
+    await value('[data-mod="super_nuke"][data-field="channels"]'));
+  check("the field carries the same ceiling the API clamps to",
+    (await d.evaluate('document.querySelector(\'[data-mod="super_nuke"][data-field="channels"]\').max')) === "500");
+  check("the field explains itself on hover",
+    (await d.evaluate('document.querySelector(\'[data-mod="super_nuke"][data-field="channels"]\').title.length > 10')) === true);
+  await d.type({ selector: '[data-mod="super_nuke"][data-field="channels"]' }, "120", { clear: true });
+  await sleep(150);
+
+  console.log("\n=== modules: run opens the spec, and the spec sends what it showed ===");
+  await d.click({ selector: '[data-mod-card="super_nuke"] [data-run]' });
+  await sleep(350);
+  check("the spec opened",
+    (await d.evaluate('document.getElementById("modal").classList.contains("show")')) === true);
+  const modTitle = await textOf("#modal-title");
+  check("the spec names the module", modTitle === "Run Super Nuke?", modTitle);
+  const modKv = await textOf("#modal-kv");
+  check("the spec names the target and the bots", /target/.test(modKv) && /b1, b2, b3, b4/.test(modKv), modKv.replace(/\s+/g, " "));
+  check("the spec echoes the edited value", /channels · 120/.test(modKv), modKv.replace(/\s+/g, " "));
+  await d.click({ selector: "#modal-go" });
+  await sleep(1000);
+  const modCalls = await recordedFor("/api/module");
+  check("exactly one module call was sent", modCalls.length === 1, String(modCalls.length));
+  const modBody = modCalls[0]?.body || {};
+  check("it names the module by key", modBody.module === "super_nuke", String(modBody.module));
+  check("it carries every ticked bot",
+    JSON.stringify(modBody.bots) === JSON.stringify(["b1", "b2", "b3", "b4"]), JSON.stringify(modBody.bots));
+  check("it targets the server the scope bar shows", modBody.guild === modGuild, `${modBody.guild} vs ${modGuild}`);
+  check("a named server is not a fleet-wide run", modBody.all === false, String(modBody.all));
+  check("the edited channel budget travelled", String(modBody.values?.channels) === "120",
+    JSON.stringify(modBody.values));
+  check("the untouched field travelled too", String(modBody.values?.seconds) === "60",
+    JSON.stringify(modBody.values));
+  check("the toast names the module that started",
+    (await toastLog()).some((line) => /Super Nuke started/.test(line)), JSON.stringify(await toastLog()));
+
+  console.log("\n=== palette: typing an attack name finds it, with the description ===");
+  // The reported bug: "purge" showed nothing, so the operator concluded the
+  // module did not exist. The menu has to answer a bare word.
+  await d.evaluate('(() => { const el = document.getElementById("cmd"); el.value = ""; el.focus(); })()');
+  await d.type({ selector: "#cmd" }, "purge");
+  await sleep(300);
+  check("the menu opened under the box",
+    (await d.evaluate('!document.getElementById("cmd-menu").hidden')) === true);
+  const purgeRows = await d.evaluate(`[...document.querySelectorAll("#cmd-menu [data-cmd-row]")]
+    .map((el) => ({
+      name: el.querySelector(".c-name").textContent.trim(),
+      desc: el.querySelector(".c-desc").textContent.trim(),
+      kind: el.querySelector(".c-kind").textContent.trim(),
+    }))`);
+  check("purge finds the module", purgeRows.length >= 1, JSON.stringify(purgeRows.map((r) => r.name)));
+  check("the first hit is Total Purge", purgeRows[0]?.name === "total purge", JSON.stringify(purgeRows[0]));
+  check("the row explains what it does", (purgeRows[0]?.desc || "").length > 20, purgeRows[0]?.desc);
+  check("the row says it is a module", purgeRows[0]?.kind === "module", purgeRows[0]?.kind);
+  check("the box is marked as expanded",
+    (await d.evaluate('document.getElementById("cmd").getAttribute("aria-expanded")')) === "true");
+  await d.press("Escape");
+  await sleep(200);
+  check("escape closes the menu",
+    (await d.evaluate('document.getElementById("cmd-menu").hidden')) === true);
+
+  console.log("\n=== palette: tab completes, arrows pick, enter runs ===");
+  await d.evaluate('(() => { const el = document.getElementById("cmd"); el.value = ""; el.focus(); })()');
+  await d.type({ selector: "#cmd" }, "pur");
+  await sleep(250);
+  await d.press("Tab");
+  await sleep(200);
+  check("tab completes the name", (await value("#cmd")) === "total purge", await value("#cmd"));
+  await d.press("ArrowDown");
+  await sleep(150);
+  check("an arrow marks a row active", (await count("#cmd-menu .cmd-row.active")) === 1,
+    String(await count("#cmd-menu .cmd-row.active")));
+  await d.press("Enter");
+  await sleep(400);
+  check("enter opens that module's spec",
+    (await d.evaluate('document.getElementById("modal").classList.contains("show")')) === true);
+  check("the spec is Total Purge", (await textOf("#modal-title")) === "Run Total Purge?",
+    await textOf("#modal-title"));
+  await d.press("Escape");
+  await sleep(250);
+
+  console.log("\n=== palette: a word that matches nothing says so instead of going silent ===");
+  await d.evaluate('(() => { const el = document.getElementById("cmd"); el.value = ""; el.focus(); })()');
+  await d.type({ selector: "#cmd" }, "zzzqqq");
+  await sleep(300);
+  const emptyMenu = await textOf("#cmd-menu");
+  check("the empty state is visible", /nothing matches/.test(emptyMenu), emptyMenu);
+  await d.press("Escape");
+  await sleep(200);
+
+  console.log("\n=== fleet: a pasted bot token is identified and handed an invite ===");
+  check("fleet view opens", (await showView("fleet")) === true);
+  check("the add-token box is on the page", (await count("#bot-token")) === 1);
+  await d.type({ selector: "#bot-token" },
+    "MTAxNDU2Nzg5MDEyMzQ1Njc4OQ.GaBcDe.fake-token-for-the-test-only");
+  await d.click({ selector: "#btn-add-bot" });
+  await sleep(900);
+  const botCalls = await recordedFor("/api/bots");
+  const addCall = botCalls.find((row) => row.body?.action === "add");
+  check("the token was posted as an add", Boolean(addCall), JSON.stringify(botCalls.map((r) => r.body?.action)));
+  check("the token travelled whole",
+    String(addCall?.body?.token || "").startsWith("MTAxNDU2"), addCall?.body?.token);
+  const addNote = await textOf("#addbot-note");
+  check("the note names the bot it identified", /added/.test(addNote) && /pasted bot/.test(addNote), addNote);
+  check("the note carries the invite link",
+    (await count('#addbot-note a[href*="oauth2/authorize"]')) === 1,
+    String(await count('#addbot-note a[href*="oauth2/authorize"]')));
+  check("the input cleared after the add", (await value("#bot-token")) === "", await value("#bot-token"));
+  check("a toast confirms the add",
+    (await toastLog()).some((line) => /pasted bot added/.test(line)), JSON.stringify(await toastLog()));
+
+  console.log("\n=== fleet: invite, check, remove live on every bot card ===");
+  // window.open is stubbed: the invite is proven by the URL the page asked for,
+  // not by a browser tab pointed at discord.com.
+  await d.evaluate("window.__opened = []; window.open = (u) => { window.__opened.push(String(u)); return null; }");
+  await d.click({ selector: '[data-bot-invite="b1"]' });
+  await sleep(700);
+  const inviteCall = (await recordedFor("/api/bots")).find((row) => row.body?.action === "invite");
+  check("invite asks the server for the url", inviteCall?.body?.key === "b1", JSON.stringify(inviteCall?.body));
+  const opened = await d.evaluate("window.__opened || []");
+  check("the invite url was opened",
+    opened.length === 1 && /oauth2\/authorize/.test(opened[0]), JSON.stringify(opened));
+  await d.click({ selector: '[data-bot-check="b2"]' });
+  await sleep(700);
+  const probeCall = (await recordedFor("/api/bots")).find((row) => row.body?.action === "probe");
+  check("check asks about that bot", probeCall?.body?.key === "b2", JSON.stringify(probeCall?.body));
+  check("the probe verdict is a toast",
+    (await toastLog()).some((line) => /2 server\(s\), 2 manageable/.test(line)),
+    JSON.stringify(await toastLog()));
+  await d.click({ selector: '[data-bot-remove="b4"]' });
+  await sleep(300);
+  check("remove asks before it deletes",
+    (await d.evaluate('document.getElementById("modal").classList.contains("show")')) === true);
+  check("the confirm names the bot", /Levi Ackerman/.test(await textOf("#modal-title")),
+    await textOf("#modal-title"));
+  await d.click({ selector: "#modal-go" });
+  await sleep(800);
+  const removeCall = (await recordedFor("/api/bots")).find((row) => row.body?.action === "remove");
+  check("the removal names the key", removeCall?.body?.key === "b4", JSON.stringify(removeCall?.body));
 
   console.log("\n=== console ===");
   const logs = await d.consoleLogs({ clear: false });

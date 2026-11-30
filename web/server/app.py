@@ -40,6 +40,7 @@ for entry in (str(TOOLS), str(FUNCTIONS), str(ROOT)):
 from aiohttp import web  # noqa: E402
 
 import deploy  # noqa: E402
+import modules as module_catalogue  # noqa: E402
 from settings import SPEED_PRESETS  # noqa: E402
 from supervisor import Supervisor  # noqa: E402
 
@@ -1010,7 +1011,15 @@ async def api_media_fetch(request: web.Request) -> web.Response:
 
 
 def _guild_rows(state: dict) -> list[dict]:
-    """Flatten every manageable guild with per-bot presence, deduped by id."""
+    """Flatten every guild the fleet can reach, with per-bot presence.
+
+    Two sources, because a bot token is a first-class way in: an operator
+    session sees the guilds it can manage, and a bot sees the guilds it has
+    been invited to. Before this only the operator half existed, so a config
+    with four bot tokens and no user session showed zero servers - and the
+    Deploy view could not be used at all. A row keeps ``operator`` so the panel
+    can say which half found it instead of pretending they are the same.
+    """
     rows: dict[str, dict] = {}
     for record in (state.get("accounts") or {}).values():
         for guild in record.get("manageable") or []:
@@ -1023,13 +1032,35 @@ def _guild_rows(state: dict) -> list[dict]:
                     "icon": guild.get("icon"),
                     "owner": bool(guild.get("owner")),
                     "members": guild.get("approximate_member_count") or 0,
+                    "operator": True,
                     "bots": {},
                 },
             )
+            row["operator"] = True
             if guild.get("approximate_member_count"):
                 row["members"] = guild["approximate_member_count"]
     for key, bot in (state.get("bots") or {}).items():
         ids = bot.get("guild_ids") or set()
+        for guild in bot.get("guilds") or []:
+            gid = str(guild.get("id") or "")
+            if not gid:
+                continue
+            row = rows.setdefault(
+                gid,
+                {
+                    "id": gid,
+                    "name": guild.get("name") or gid,
+                    "icon": guild.get("icon"),
+                    "owner": bool(guild.get("owner")),
+                    "members": guild.get("approximate_member_count") or 0,
+                    "operator": False,
+                    "bots": {},
+                },
+            )
+            if not row.get("name") or row["name"] == gid:
+                row["name"] = guild.get("name") or row["name"]
+            if not row.get("icon"):
+                row["icon"] = guild.get("icon")
         for gid, row in rows.items():
             row["bots"][key] = gid in ids
     return sorted(rows.values(), key=lambda row: (-row["members"], row["name"].lower()))
@@ -1978,6 +2009,245 @@ async def api_nuke(request: web.Request) -> web.Response:
     return web.json_response(result)
 
 
+INVITE_PERMS = 8  # administrator: every attack module needs it, so ask once
+
+
+def invite_url(app_id: str) -> str:
+    """The OAuth2 URL that puts a bot in a server it has never seen.
+
+    ``bot_id`` and ``application_id`` are the same value for every bot made in
+    the developer portal, which is why the probe can fill it from ``/users/@me``
+    without a second call.
+    """
+    return (
+        "https://discord.com/oauth2/authorize"
+        f"?client_id={app_id}&scope=bot%20applications.commands&permissions={INVITE_PERMS}"
+    )
+
+
+def write_cfg(cfg: dict) -> bool:
+    """Persist config.json. Same file, same encoding, as every other writer."""
+    try:
+        config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        return True
+    except OSError as exc:
+        log(f"[api] could not write {config_path()}: {exc}", "bad")
+        return False
+
+
+def bot_by_key(cfg: dict, key: str) -> dict | None:
+    if not key:
+        return None
+    return next((bot for bot in deploy.bot_roster(cfg) if bot["key"] == key), None)
+
+
+async def api_modules(request: web.Request) -> web.Response:
+    """The ten original attacks, as the panel paints them.
+
+    One source of truth: the catalogue in ``tools/modules.py`` is what
+    ``tools/run_module.py`` runs, so a card and the process it starts cannot
+    disagree about a field name or a default.
+    """
+    state = STATE.get("data")
+    if state is None:
+        try:
+            await hydrate()
+        except Exception as exc:  # noqa: BLE001 - a dead token is not a dead panel
+            log(f"[api] modules: fleet unavailable ({type(exc).__name__}: {exc})", "warn")
+        state = STATE.get("data") or {}
+    roster = deploy.bot_roster(read_cfg())
+    return web.json_response(
+        {
+            "ok": True,
+            "modules": module_catalogue.public(),
+            "bots": [{"key": bot["key"], "name": bot["name"]} for bot in roster],
+            "guilds": [
+                {"id": row["id"], "name": row["name"], "bots": row["bots"], "operator": row["operator"]}
+                for row in _guild_rows(state)
+            ],
+            "busy": child_alive(),
+            "run": run_snapshot(),
+        }
+    )
+
+
+async def api_module(request: web.Request) -> web.Response:
+    """Run one module. The launcher is the single child, it owns the fleet.
+
+    Fanning out here would mean N processes to track and N ways to orphan one;
+    ``tools/run_module.py`` keeps the control plane's one-child contract while
+    still giving every bot its own process and its own token.
+    """
+    body = await request.json()
+    module = module_catalogue.get(str(body.get("module") or ""))
+    if module is None:
+        return web.json_response(
+            {
+                "ok": False,
+                "error": f"unknown module {body.get('module')!r}",
+                "known": module_catalogue.ORDER,
+            },
+            status=400,
+        )
+
+    selected, unknown = resolve_bots(body.get("bots"))
+    if unknown:
+        log(f"[api] dropping unknown bot key(s): {', '.join(unknown)}", "warn")
+    if not selected and not deploy.bot_roster(read_cfg()):
+        return web.json_response({"ok": False, "error": _no_bots_error(unknown)}, status=400)
+
+    guild = str(body.get("guild") or "").strip()
+    if not guild and not body.get("all"):
+        # Every module honours GUILD_IDS, so an empty scope is "all the fleet's
+        # guilds" - which is only ever what the caller meant if they said so.
+        return web.json_response(
+            {"ok": False, "error": "pick a server, or pass all: true"}, status=400
+        )
+
+    values = body.get("values") or {}
+    if not isinstance(values, dict):
+        return web.json_response({"ok": False, "error": "values must be an object"}, status=400)
+    try:
+        # Validated here so a typo is a 400 the panel can show, not a child that
+        # starts and then reports it through the log ring.
+        module_catalogue.env_for(module, values)
+    except ValueError as exc:
+        return web.json_response({"ok": False, "error": str(exc)}, status=400)
+
+    argv = child_cmd("run_module.py") + [
+        "--module", module["key"],
+        "--config", str(config_path()),
+    ]
+    if selected:
+        argv += ["--bots", ",".join(selected)]
+    if guild:
+        argv += ["--guild", guild]
+    for key, value in values.items():
+        argv += ["--set", f"{key}={value}"]
+    if body.get("dry_run"):
+        argv.append("--dry-run")
+
+    result = await spawn(argv, module["key"])
+    if unknown and result.get("ok"):
+        result["skipped"] = unknown
+    if result.get("ok"):
+        result["module"] = module["name"]
+    return web.json_response(result)
+
+
+async def api_bots(request: web.Request) -> web.Response:
+    """Add, remove, probe and invite the fleet's bot tokens.
+
+    A bot token is a way in on its own: paste it, take the invite URL, accept it
+    in the server, and the guild shows up in Deploy without any user session
+    involved. That is the whole point of holding a bot token, so the panel does
+    it end to end instead of asking for an operator account first.
+    """
+    body = await request.json()
+    action = str(body.get("action") or "").strip().lower()
+    cfg = read_cfg()
+    bots = [bot for bot in (cfg.get("bots") or []) if isinstance(bot, dict)]
+
+    if action == "add":
+        token = (body.get("token") or "").strip()
+        if not token:
+            return web.json_response({"ok": False, "error": "empty token"}, status=400)
+        if any((bot.get("token") or "").strip() == token for bot in bots):
+            return web.json_response({"ok": False, "error": "that token is already in the fleet"}, status=409)
+        log("[api] probing pasted bot token…")
+        record = await deploy.probe_account(token, "pasted bot")
+        if not record.get("ok"):
+            return web.json_response(
+                {"ok": False, "error": record.get("error") or "token rejected"}, status=400
+            )
+        me = record.get("me") or {}
+        if not me.get("bot"):
+            # A user token in bots[] makes every module fail on identify, so it
+            # is refused here with the reason instead of dying inside a child.
+            return web.json_response(
+                {"ok": False, "error": "that is a user token, not a bot token"}, status=400
+            )
+        app_id = str(me.get("id") or "")
+        entry = {
+            "token": token,
+            "name": record.get("label") or "bot",
+            "application_id": app_id,
+            "bot_id": app_id,
+        }
+        bots.append(entry)
+        cfg["bots"] = bots
+        if not write_cfg(cfg):
+            return web.json_response({"ok": False, "error": "could not write config.json"}, status=500)
+        STATE["data"] = None
+        await hydrate(force=True)
+        log(f"[api] bot added: {entry['name']} · {len(record.get('manageable') or [])} server(s)", "good")
+        return web.json_response(
+            {
+                "ok": True,
+                "name": entry["name"],
+                "app_id": app_id,
+                "invite": invite_url(app_id) if app_id else "",
+                "guilds": len(record.get("guilds") or []),
+                "manageable": len(record.get("manageable") or []),
+            }
+        )
+
+    if action == "remove":
+        target = bot_by_key(cfg, str(body.get("key") or ""))
+        if target is None:
+            token = (body.get("token") or "").strip()
+            target = next((b for b in deploy.bot_roster(cfg) if b["token"] == token), None)
+        if target is None:
+            return web.json_response({"ok": False, "error": "no such bot"}, status=404)
+        cfg["bots"] = [bot for bot in bots if (bot.get("token") or "").strip() != target["token"]]
+        if not write_cfg(cfg):
+            return web.json_response({"ok": False, "error": "could not write config.json"}, status=500)
+        # The panel's saved selection is positional, so a removal shifts every
+        # key after it. Heal it now or the next run targets the wrong bots.
+        panel = _live_panel(deploy.read_panel(config_path()), deploy.bot_roster(cfg))
+        deploy.write_panel(panel, config_path())
+        STATE["data"] = None
+        await hydrate(force=True)
+        log(f"[api] bot removed: {target['name']}", "warn")
+        return web.json_response({"ok": True, "removed": target["name"]})
+
+    if action in ("invite", "probe"):
+        target = bot_by_key(cfg, str(body.get("key") or ""))
+        if target is None:
+            return web.json_response({"ok": False, "error": "no such bot"}, status=404)
+        app_id = target.get("app_id") or ""
+        if not app_id:
+            # Configs written before the panel managed bots have no app id.
+            record = await deploy.probe_account(target["token"], target["name"])
+            me = record.get("me") or {}
+            app_id = str(me.get("id") or "")
+            if app_id:
+                for bot in bots:
+                    if (bot.get("token") or "").strip() == target["token"]:
+                        bot["application_id"] = app_id
+                        bot["bot_id"] = app_id
+                cfg["bots"] = bots
+                write_cfg(cfg)
+        if action == "probe":
+            record = await deploy.probe_account(target["token"], target["name"])
+            return web.json_response(
+                {
+                    "ok": bool(record.get("ok")),
+                    "error": record.get("error") or "",
+                    "name": record.get("label") or target["name"],
+                    "guilds": len(record.get("guilds") or []),
+                    "manageable": len(record.get("manageable") or []),
+                }
+            )
+        if not app_id:
+            return web.json_response(
+                {"ok": False, "error": "could not resolve the application id for that token"}, status=502
+            )
+        return web.json_response({"ok": True, "url": invite_url(app_id), "name": target["name"], "app_id": app_id})
+
+    return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+
+
 async def start_autopilot(spec: dict) -> dict:
     """Build the autopilot argv from a spec and spawn it. One code path for the
     button and for the supervisor's own restarts."""
@@ -2539,6 +2809,9 @@ def build_app() -> web.Application:
             web.get("/api/settings/guild", api_guild_settings),
             web.post("/api/settings/guild", api_guild_settings),
             web.post("/api/nuke", api_nuke),
+            web.get("/api/modules", api_modules),
+            web.post("/api/module", api_module),
+            web.post("/api/bots", api_bots),
             web.post("/api/autopilot", api_autopilot),
             web.post("/api/supervisor", api_supervisor),
             web.post("/api/spec", api_spec),

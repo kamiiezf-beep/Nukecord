@@ -44,6 +44,7 @@ __all__ = [
     "pick",
     "render",
     "sendable_text_channels",
+    "target_guilds",
 ]
 
 
@@ -410,6 +411,25 @@ async def all_members(guild: discord.Guild) -> list[discord.Member]:
         return [member async for member in guild.fetch_members(limit=None)]
     except (discord.Forbidden, discord.HTTPException, discord.ClientException):
         return list(guild.members)
+
+
+def target_guilds(guilds: Iterable[discord.Guild]) -> list[discord.Guild]:
+    """The guilds this process was told to touch.
+
+    ``GUILD_IDS`` is how a launcher scopes a module. Empty means every guild the
+    token is in, which is what a bare ``python functions/nuke.py`` has always
+    done. The panel always sets it, so one click can never escape the server
+    that was picked - before this, a module launched from a GUI ran on every
+    guild the bot happened to be in.
+    """
+    wanted = {
+        part.strip()
+        for part in os.environ.get("GUILD_IDS", "").split(",")
+        if part.strip()
+    }
+    if not wanted:
+        return list(guilds)
+    return [guild for guild in guilds if str(guild.id) in wanted]
 
 
 def client_proxy() -> str | None:

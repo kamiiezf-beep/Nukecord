@@ -196,7 +196,7 @@ last speed preset. **Settings → Forget** clears it.
 
 ## 6. The panel, view by view
 
-Keyboard: `1`–`6` switch views, `/` focuses the command box, `n` nukes, `v`
+Keyboard: `1`–`7` switch views, `/` focuses the command box, `n` nukes, `v`
 verifies.
 
 ### 6.1 Deploy
@@ -223,7 +223,28 @@ A clean single-guild Nuke triggers an automatic read-back when the child exits,
 so a green exit code is never the last word. The manual button is the same
 check on demand; the automatic one is the claim.
 
-### 6.2 Content
+### 6.2 Modules
+
+Every original attack, one card each, under the name it shipped with: **Nuke**,
+**Super Nuke**, **Loop**, **Total Purge**, **Silent Ban**, **Chaos Mode**,
+**Mass DM**, **Webhook Spam**, **Clean Exit**, **Omega**. Hover a card head or a
+field for the full description.
+
+- **Server** — scope the run to one server, or leave it on *every server the
+  fleet is in*. The picked id is passed to the launcher as `GUILD_IDS`, so a
+  click can never escape the server you picked.
+- **Bots** — the chips under the scope bar. All ticked by default; untick one
+  and it sits the run out.
+- **Fields** — each card shows only the knobs that module reads, with the
+  engine's own bounds (`min` / `max` in the input). A value past the ceiling is
+  clamped before it reaches the child, never after.
+- **Run** — opens the spec (`target`, `bots`, every field), then starts
+  `tools/run_module.py`, which spawns one child per bot. Stop still kills the
+  whole tree, because the launcher is the single child the control plane owns.
+- The note under each card says whether it is `one pass` or `until stopped`;
+  Omega adds `phases in Settings`.
+
+### 6.3 Content
 
 Everything a run says, wears, and attaches.
 
@@ -247,17 +268,26 @@ Everything a run says, wears, and attaches.
 - **Save content** — writes to `config.json`. Nothing here takes effect until
   saved, except **Apply now** and **Send test**, which are immediate by design.
 
-### 6.3 Fleet
+### 6.4 Fleet
 
 One card per bot: avatar, name, application ID, guild count, health dot.
 
+- **Add a bot token** — paste a token, **Add bot** identifies it against
+  `/users/@me`, writes it to `config.json` with its application id, and hands
+  you the invite URL. Accept that link in the server and the guild appears in
+  Deploy on the next hydrate — no operator account needed. A user token is
+  refused here with the reason, because every module identifies as a bot.
+- **Invite / Check / Remove** on every card — open the invite URL, re-validate
+  the token and count its servers, or delete it from `config.json` (with a
+  confirm; nothing is sent to Discord, the bot stays in the server).
 - **Re-check tokens** — validates every token against `/users/@me` and reads
   back the bot's name, ID and guild list.
 - **Speed preset** — four cards, see section 7.
 
-### 6.4 Autopilot
+### 6.5 Loop
 
-Nuke → verify → heal → sleep → repeat.
+Nuke → verify → heal → sleep → repeat. The view is titled **Loop**; `autopilot`
+stays a working command and the supervisor's own name in the config.
 
 - **Arm / stop** — the big switch. While armed the supervisor keeps the loop
   alive across a crash, a quota wall, or a backend restart.
@@ -275,7 +305,7 @@ guild does not match the config, a heal pass (rebrand + purge + create + flood)
 and a second verify. Threads are skipped by default — every cycle purges them at
 the top, so creating them buys nothing.
 
-### 6.5 Log
+### 6.6 Log
 
 Live stream of everything the engine prints.
 
@@ -285,7 +315,7 @@ Live stream of everything the engine prints.
 - **Export** — download every line this session printed.
 - **Clear** — clears the view, not the file on disk.
 
-### 6.6 Settings
+### 6.7 Settings
 
 - **Accounts** — operator user tokens. Add, switch, remove. The account chip in
   the top bar is the same list.
@@ -297,12 +327,17 @@ Live stream of everything the engine prints.
   **Apply settings** pushes them and grades each field by read-back.
 - **Remembered state** — what is persisted, the config path, and **Forget**.
 
-### 6.7 Command box
+### 6.8 Command box
 
-Top bar, `›`. Known words run immediately:
+Top bar, `›`. Typing opens a dropdown under the box: every command and every
+module, with its description on the right. `Up`/`Down` moves, `Tab` completes
+the name, `Enter` runs the highlighted row, `Escape` closes it. Typing `purge`
+finds **Total Purge**; typing a module name opens its card and its spec.
+
+Known words run immediately:
 
 ```
-nuke  verify  auto  autopilot  stop  refresh  log  deploy  content
+nuke  verify  auto  autopilot  stop  refresh  log  deploy  modules  content
 media  fleet  settings  clear  export  filter <text>
 ```
 
@@ -379,8 +414,19 @@ is pacing; your number is the budget.
 ## 8. Modules
 
 Each module is a standalone process. The launcher passes `BOT_TOKEN`,
-`CONFIG_PATH`, `BOT_INDEX` and `BOT_COUNT`; the module imports `core` and
-`settings` and runs its own gateway client.
+`CONFIG_PATH`, `GUILD_IDS`, `BOT_INDEX` and `BOT_COUNT`; the module imports
+`core` and `settings` and runs its own gateway client.
+
+The panel does not spawn modules directly. **Modules** posts to `/api/module`,
+which starts `tools/run_module.py` — one child, one process per bot, `[b1]`
+prefixed output relayed into the log. That keeps the control plane's
+one-child-per-run rule and its tree-kill, while every bot still gets its own
+token and its own index. The same launcher runs from a terminal:
+
+```powershell
+python tools\run_module.py --module super_nuke --bots b1,b2 --guild 123456789
+python tools\run_module.py --module loop --set cycles=1 --dry-run
+```
 
 | module | file | what it does | key knobs |
 |---|---|---|---|
@@ -388,7 +434,7 @@ Each module is a standalone process. The launcher passes `BOT_TOKEN`,
 | `nuke` | `functions/nuke.py` | wipe, rebuild, flood | `channel_count`, `messages_per_channel` |
 | `super_nuke` | `functions/super_nuke.py` | multi-bot channel saturation | `SN_*` env, `BOT_COUNT` |
 | `purge` | `functions/purge.py` | wipe, rebrand, ban wave, lockdown | `LOCKDOWN_CYCLES` |
-| `silent` | `functions/silent.py` | mass ban, no channel noise | `LOCKDOWN_CYCLES` |
+| `silent` | `functions/silent.py` | mass ban, no channel noise | — |
 | `dm` | `functions/dm.py` | mass DM with embed rotation | `dm_messages` |
 | `webhook` | `functions/webhook.py` | webhook create / spam / delete | `webhook_burst` |
 | `chaos` | `functions/chaos.py` | all-permissions role injection | `chaos_concurrency` |
@@ -625,6 +671,9 @@ The backend binds `127.0.0.1` only. Every route is JSON in, JSON out.
 | GET | `/api/brand` | read the picked guild's brand |
 | POST | `/api/brand` | apply brand now, graded |
 | POST | `/api/nuke` | launch a fleet run |
+| GET | `/api/modules` | the module catalogue, the roster, and every reachable server |
+| POST | `/api/module` | run one module — `{module, bots, guild \| all: true, values, dry_run}` |
+| POST | `/api/bots` | `add` / `remove` / `probe` / `invite` a bot token |
 | POST | `/api/autopilot` | arm / disarm the loop |
 | POST | `/api/supervisor` | cycle target, reset counters |
 | POST | `/api/spec` | turn free text into a run spec |

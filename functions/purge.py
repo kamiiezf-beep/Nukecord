@@ -22,6 +22,7 @@ from core import (
     channel_snapshot,
     log,
     refresh_channels,
+    target_guilds,
     undeletable_channel_ids,
 )
 from settings import (
@@ -170,7 +171,7 @@ async def on_member_join(member: discord.Member) -> None:
 async def on_ready() -> None:
     log(TAG, f"{bot.user} | name={SERVER_NAME!r} | {len(bot.guilds)} guild(s)")
     log(TAG, describe_speed())
-    for guild in list(bot.guilds):
+    for guild in target_guilds(bot.guilds):
         try:
             await wipe(guild)
             await rebrand(guild)
@@ -188,7 +189,7 @@ async def on_ready() -> None:
 
 
 async def lockdown_loop() -> None:
-    await asyncio.gather(*(lockdown(guild) for guild in list(bot.guilds)))
+    await asyncio.gather(*(lockdown(guild) for guild in target_guilds(bot.guilds)))
 
 
 if __name__ == "__main__":

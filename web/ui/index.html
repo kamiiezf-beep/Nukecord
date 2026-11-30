@@ -22,14 +22,17 @@
   <button class="nav-item active" data-view="deploy">
     <span class="nav-glyph">▦</span> Deploy <span class="nav-badge" id="nav-deploy"></span>
   </button>
+  <button class="nav-item" data-view="modules" title="Every original attack module, one button each">
+    <span class="nav-glyph">⌗</span> Modules <span class="nav-badge" id="nav-modules"></span>
+  </button>
   <button class="nav-item" data-view="content">
     <span class="nav-glyph">▤</span> Content <span class="nav-badge" id="nav-content"></span>
   </button>
   <button class="nav-item" data-view="fleet">
     <span class="nav-glyph">◈</span> Fleet <span class="nav-badge" id="nav-fleet"></span>
   </button>
-  <button class="nav-item" data-view="autopilot">
-    <span class="nav-glyph">∞</span> Autopilot <span class="nav-badge" id="nav-auto"></span>
+  <button class="nav-item" data-view="autopilot" title="Loop — the original endless rebuild, verified and healed">
+    <span class="nav-glyph">∞</span> Loop <span class="nav-badge" id="nav-auto"></span>
   </button>
   <button class="nav-item" data-view="log">
     <span class="nav-glyph">›_</span> Log
@@ -41,7 +44,7 @@
   <div class="rail-foot">
     <div class="k">engine</div>
     <div class="v" id="rail-engine">idle</div>
-    <div class="rail-keys">1-6 views · / cmd · n nuke · v verify</div>
+    <div class="rail-keys">1-7 views · / cmd · n nuke · v verify</div>
   </div>
 </aside>
 
@@ -58,9 +61,13 @@
       <span id="conn-text">connecting</span>
     </div>
 
-    <div class="cmd">
-      <span class="prompt">›</span>
-      <input id="cmd" placeholder="command — nuke, auto, stop, refresh, log" spellcheck="false" autocomplete="off">
+    <div class="cmd-wrap">
+      <div class="cmd">
+        <span class="prompt">›</span>
+        <input id="cmd" placeholder="command — nuke, super nuke, purge, loop, stop, refresh, log" spellcheck="false" autocomplete="off"
+               aria-autocomplete="list" aria-controls="cmd-menu" aria-expanded="false">
+      </div>
+      <div class="cmd-menu" id="cmd-menu" role="listbox" hidden></div>
     </div>
   </header>
 
@@ -118,6 +125,33 @@
         <button class="verify-btn all" id="btn-verify-all" disabled
                 title="Read every server back, one at a time">Verify all</button>
         <button class="nuke-btn" id="btn-nuke" disabled>Nuke</button>
+      </div>
+    </section>
+
+    <!-- --------------------------------------------------------- modules -->
+    <section class="view" id="view-modules">
+      <div class="view-head">
+        <div>
+          <div class="view-title">Modules</div>
+          <div class="view-sub">Every attack the original build had, under its original name. Hover a card for what it actually does.</div>
+        </div>
+        <div class="spacer"></div>
+        <button class="btn ghost" id="btn-modules-refresh" title="Re-read the fleet and the module catalogue">Refresh</button>
+      </div>
+
+      <div class="mod-scope">
+        <label class="lbl" style="max-width:280px">target server
+          <select class="field" id="mod-guild"></select>
+        </label>
+        <div class="mod-scope-bots">
+          <div class="k">bots</div>
+          <div class="mod-bots" id="mod-bots"></div>
+        </div>
+        <div class="mod-scope-note" id="mod-scope-note">—</div>
+      </div>
+
+      <div class="body-scroll">
+        <div class="mod-grid" id="mod-grid"></div>
       </div>
     </section>
 
@@ -250,6 +284,18 @@
         <button class="btn ghost" id="btn-fleet-refresh">Re-check tokens</button>
       </div>
       <div class="body-scroll">
+        <div class="addbot">
+          <div class="addbot-head">
+            <div class="name">Add a bot token</div>
+            <div class="sub">Paste it, we identify it, then hand you the invite link. No user account needed.</div>
+          </div>
+          <div class="addbot-row">
+            <input class="field grow" id="bot-token" placeholder="bot token from the developer portal" autocomplete="off" spellcheck="false">
+            <button class="btn" id="btn-add-bot">Add bot</button>
+          </div>
+          <div class="addbot-note" id="addbot-note" hidden></div>
+        </div>
+
         <div class="bot-grid" id="bot-grid"></div>
 
         <div class="section" style="margin-top:28px">
@@ -266,8 +312,8 @@
     <section class="view" id="view-autopilot">
       <div class="view-head">
         <div>
-          <div class="view-title">Autopilot</div>
-          <div class="view-sub">Nuke, verify, heal, repeat — until you stop it.</div>
+          <div class="view-title">Loop</div>
+          <div class="view-sub">The original endless loop, with read-back verify and heal. Autopilot, done properly.</div>
         </div>
       </div>
       <div class="body-scroll">

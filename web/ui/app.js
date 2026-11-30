@@ -34,6 +34,12 @@ const S = {
   connected: false,
   presets: {},
   content: { channel_messages: [], webhook_messages: [], media: [], files: [], attach_every: 0 },
+  modules: [],
+  modGuild: "",
+  modBots: new Set(),
+  modValues: {},
+  cmdRows: [],
+  cmdIndex: -1,
 };
 
 /* ------------------------------------------------------------------ util */
@@ -54,7 +60,7 @@ function toast(text, bad = false) {
 }
 
 /* ------------------------------------------------------------------ nav */
-const VIEWS = ["deploy", "content", "fleet", "autopilot", "log", "settings"];
+const VIEWS = ["deploy", "modules", "content", "fleet", "autopilot", "log", "settings"];
 function show(view) {
   VIEWS.forEach((name) => {
     const el = $("view-" + name);
@@ -65,6 +71,7 @@ function show(view) {
   document.querySelectorAll(".nav-item").forEach((btn) =>
     btn.classList.toggle("active", btn.dataset.view === view));
   if (view === "autopilot") drawSpark();
+  if (view === "modules" && !S.modules.length) loadModules();
 }
 document.querySelectorAll(".nav-item").forEach((btn) =>
   btn.addEventListener("click", () => show(btn.dataset.view)));
@@ -115,6 +122,7 @@ function render() {
   renderEngine();
   renderPulse();
   renderRuns();
+  renderModules();
 }
 
 function renderToggles() {
@@ -224,6 +232,8 @@ function renderNav() {
   $("nav-deploy").textContent = S.guilds.length ? String(S.guilds.length) : "";
   $("nav-fleet").textContent = S.bots.length ? `${S.bots.filter((b) => b.ok).length}/${S.bots.length}` : "";
   $("nav-auto").textContent = S.run.active && S.run.kind === "autopilot" ? "live" : "";
+  const navMod = $("nav-modules");
+  if (navMod) navMod.textContent = S.modules.length ? String(S.modules.length) : "";
 }
 
 function renderEngine() {
@@ -251,7 +261,11 @@ function renderGuilds() {
   const query = S.search.toLowerCase();
   const rows = S.guilds.filter((g) => !query || g.name.toLowerCase().includes(query));
   if (!rows.length) {
-    grid.innerHTML = `<div class="empty">${S.guilds.length ? "No server matches that search." : "No manageable servers. Add an operator account in Settings."}</div>`;
+    grid.innerHTML = `<div class="empty">${
+      S.guilds.length
+        ? "No server matches that search."
+        : "No servers yet. Add a bot token in Fleet, take its invite link, and accept it in the server — no operator account needed."
+    }</div>`;
   } else {
     grid.innerHTML = rows.map((guild) => {
       const picked = guild.id === S.picked;
@@ -275,7 +289,7 @@ function renderGuilds() {
             <div class="server-icon">${icon}</div>
             <div class="server-meta">
               <div class="server-name">${esc(guild.name)}</div>
-              <div class="server-sub">${fmt(guild.members)} members${guild.owner ? " · owner" : ""}</div>
+              <div class="server-sub">${fmt(guild.members)} members${guild.owner ? " · owner" : ""}${guild.operator === false ? " · bot only" : ""}</div>
             </div>
           </div>
           <div class="server-foot">
@@ -309,11 +323,20 @@ function renderActionBar() {
   vbtn.disabled = running || !!verify.busy || !guild;
   vbtn.classList.toggle("busy", !!verify.busy);
   vbtn.textContent = verify.busy ? "Reading…" : "Verify";
+  // A disabled button with no reason reads as broken. Every branch says why.
+  vbtn.title = running ? "a run is active — verify after it exits"
+    : verify.busy ? "a read-back is already running"
+    : !guild ? "pick a server first"
+    : "Ask Discord what is actually in this server";
   const vall = $("btn-verify-all");
   if (vall) {
     // The sweep asks about every server the panel shows, so it needs at least
     // one and it is just as blocked by a running child as the single read.
     vall.disabled = running || !!verify.busy || !S.guilds.length;
+    vall.title = running ? "a run is active — verify after it exits"
+      : verify.busy ? "a read-back is already running"
+      : !S.guilds.length ? "no servers yet — add a bot token in Fleet, then invite it"
+      : "Read every server back, one at a time";
     // A sweep is a queue, not one call: name where it is, not just that it is
     // busy. One guild can take 45s and "Reading all…" for a minute reads as a
     // hang.
@@ -349,21 +372,43 @@ function renderActionBar() {
 function renderBots() {
   const grid = $("bot-grid");
   if (!S.bots.length) {
-    grid.innerHTML = `<div class="empty">No bot tokens in config.json.</div>`;
+    grid.innerHTML = `<div class="empty">No bot tokens yet. Paste one above — it does not need an operator account.</div>`;
   } else {
     grid.innerHTML = S.bots.map((bot) => {
       const avatar = bot.avatar ? `<img src="${bot.avatar}" alt="">` : esc(bot.name[0] || "?");
       const state = bot.ok ? `<span class="bot-state ok">live</span>` : `<span class="bot-state bad">dead</span>`;
+      // The whole token flow lives on the card: invite it somewhere, ask Discord
+      // whether it is still alive, or take it out of the fleet.
       return `
         <div class="bot-card ${bot.ok ? "" : "off"}">
           <div class="bot-avatar">${avatar}</div>
           <div class="bot-meta">
-            <div class="bot-name">${esc(bot.name)}</div>
+            <div class="bot-name" title="${esc(bot.error || bot.name)}">${esc(bot.name)}</div>
             <div class="bot-sub"><span>${bot.guilds} server(s)</span><span>${esc(bot.key)}</span></div>
+          </div>
+          <div class="bot-acts">
+            <button class="bot-act" data-bot-invite="${bot.key}" title="Open the invite URL for this bot">Invite</button>
+            <button class="bot-act" data-bot-check="${bot.key}" title="Identify the token and count its servers">Check</button>
+            <button class="bot-act danger" data-bot-remove="${bot.key}" title="Remove this token from config.json">Remove</button>
           </div>
           ${state}
         </div>`;
     }).join("");
+    grid.querySelectorAll("[data-bot-invite]").forEach((el) =>
+      el.addEventListener("click", () => botAction(el.dataset.botInvite, "invite")));
+    grid.querySelectorAll("[data-bot-check]").forEach((el) =>
+      el.addEventListener("click", () => botAction(el.dataset.botCheck, "probe")));
+    grid.querySelectorAll("[data-bot-remove]").forEach((el) =>
+      el.addEventListener("click", () => {
+        const bot = S.bots.find((b) => b.key === el.dataset.botRemove);
+        openModal({
+          title: `Remove ${bot ? bot.name : el.dataset.botRemove}?`,
+          body: "The token is deleted from config.json. Nothing is sent to Discord — the bot stays in every server it is in.",
+          kv: `<div>bot · <b>${esc(bot ? bot.name : el.dataset.botRemove)}</b></div>`,
+          label: "Remove",
+          go: () => botAction(el.dataset.botRemove, "remove"),
+        });
+      }));
   }
 
   // A preset is "picked" when the panel remembers it, or when the stored
@@ -1173,6 +1218,7 @@ async function boot(force = false) {
     render();
     renderMeters();
     setConn("live", "connected");
+    if (!S.modules.length) loadModules();
   } catch (err) {
     setConn("dead", "offline");
     toast("state failed: " + err.message, true);
@@ -1233,7 +1279,7 @@ $("btn-export-log").addEventListener("click", () => {
 /* -------------------------------------------------------- key bindings */
 // One-key navigation, the way a terminal-driven hand expects. Never fires
 // while typing: the command box and every field keep their own keys.
-const VIEW_KEYS = { 1: "deploy", 2: "content", 3: "fleet", 4: "autopilot", 5: "log", 6: "settings" };
+const VIEW_KEYS = { 1: "deploy", 2: "modules", 3: "content", 4: "fleet", 5: "autopilot", 6: "log", 7: "settings" };
 
 function typingIn(event) {
   const el = event.target;
@@ -1532,32 +1578,361 @@ $("account-chip").addEventListener("click", () => {
   toast(`switched to ${next.label}`);
 });
 
+/* ---------------------------------------------------------------- modules */
+// The ten original attacks. Names, summaries, fields and defaults all come from
+// tools/modules.py, so a card here and the process it starts cannot disagree.
+async function loadModules() {
+  try {
+    const res = await api("/api/modules");
+    S.modules = res.modules || [];
+    const known = new Set((res.bots || []).map((bot) => bot.key));
+    const kept = [...(S.modBots || [])].filter((key) => known.has(key));
+    S.modBots = new Set(kept.length ? kept : known);
+    if (!res.busy && !S.modGuild) S.modGuild = S.picked || "";
+    if (!S.modGuild && (res.guilds || []).length) S.modGuild = res.guilds[0].id;
+    renderModules();
+  } catch (err) {
+    toast("modules failed: " + err.message, true);
+  }
+}
+
+function renderModules() {
+  const grid = $("mod-grid");
+  const sel = $("mod-guild");
+  const guilds = S.guilds || [];
+  if (!sel.dataset.built || sel.dataset.built !== guilds.map((g) => g.id).join(",")) {
+    sel.innerHTML = [
+      `<option value="">every server the fleet is in</option>`,
+      ...guilds.map((g) =>
+        `<option value="${g.id}">${esc(g.name)}${g.operator ? "" : " · bot only"}</option>`),
+    ].join("");
+    sel.dataset.built = guilds.map((g) => g.id).join(",");
+  }
+  if (S.modGuild && !guilds.some((g) => g.id === S.modGuild)) S.modGuild = "";
+  sel.value = S.modGuild || "";
+
+  const bots = S.bots || [];
+  // The first paint runs before loadModules has answered, so this set can still
+  // be empty on boot. Never let that be a throw: a card grid is not worth a toast.
+  const picked = S.modBots instanceof Set ? S.modBots : (S.modBots = new Set());
+  $("mod-bots").innerHTML = bots.length
+    ? bots.map((bot) => `
+      <button class="mod-bot ${picked.has(bot.key) ? "on" : ""} ${bot.ok ? "" : "dead"}"
+              data-mod-bot="${bot.key}"
+              title="${esc(bot.name)}${bot.ok ? "" : " — token is dead"}">
+        ${esc(bot.name)} <span style="opacity:.55">${esc(bot.key)}</span>
+      </button>`).join("")
+    : `<span class="mod-scope-note" style="margin:0">no bot tokens — add one in Fleet</span>`;
+
+  const scope = S.modGuild ? guilds.find((g) => g.id === S.modGuild) : null;
+  const live = bots.filter((bot) => picked.has(bot.key) && bot.ok).length;
+  $("mod-scope-note").textContent = bots.length
+    ? `${picked.size} bot(s) picked · ${live} live · ${scope ? esc(scope.name) : "all servers"}`
+    : "Add a bot token in Fleet, then invite it to the server.";
+
+  if (!S.modules.length) {
+    grid.innerHTML = `<div class="empty">Reading the module catalogue…</div>`;
+    return;
+  }
+
+  grid.innerHTML = S.modules.map((mod) => {
+    const running = S.run.active && S.run.kind === mod.key;
+    const values = S.modValues[mod.key] || {};
+    const fields = (mod.fields || []).map((field) => {
+      const value = values[field.key] != null ? values[field.key] : field.default;
+      if (field.kind === "bool") {
+        return `<label class="mod-field bool" title="${esc(field.help || "")}">
+          <input type="checkbox" data-mod="${mod.key}" data-field="${field.key}"
+                 ${value ? "checked" : ""}> ${esc(field.label)}</label>`;
+      }
+      const type = field.kind === "int" ? "number" : "text";
+      const range = field.kind === "int" ? `min="${field.min}" max="${field.max}"` : "";
+      return `<label class="mod-field" title="${esc(field.help || "")}">${esc(field.label)}
+        <input class="field" type="${type}" ${range}
+               data-mod="${mod.key}" data-field="${field.key}"
+               value="${esc(value)}" title="${esc(field.help || "")}"></label>`;
+    }).join("");
+    return `
+      <div class="mod-card ${running ? "running" : ""}" data-mod-card="${mod.key}">
+        <div class="mod-head" title="${esc(mod.detail)}">
+          <div class="mod-name">${esc(mod.name)}</div>
+          <span class="mod-tag">${esc(mod.tag)}</span>
+        </div>
+        <div class="mod-sum" title="${esc(mod.detail)}">${esc(mod.summary)}</div>
+        ${fields ? `<div class="mod-fields">${fields}</div>` : ""}
+        <div class="mod-foot">
+          <button class="mod-run" data-run="${mod.key}" ${S.run.active ? "disabled" : ""}>
+            ${running ? "Running…" : "Run"}</button>
+          <span class="mod-note">${mod.bounded ? "one pass" : "until stopped"}${mod.phases ? " · phases in Settings" : ""}</span>
+        </div>
+      </div>`;
+  }).join("");
+
+  $("mod-bots").querySelectorAll("[data-mod-bot]").forEach((el) =>
+    el.addEventListener("click", () => {
+      const key = el.dataset.modBot;
+      if (picked.has(key)) picked.delete(key);
+      else picked.add(key);
+      renderModules();
+    }));
+  grid.querySelectorAll("[data-run]").forEach((el) =>
+    el.addEventListener("click", () => runModule(el.dataset.run)));
+  grid.querySelectorAll("[data-field]").forEach((el) =>
+    el.addEventListener("input", () => {
+      const key = el.dataset.mod;
+      S.modValues[key] = S.modValues[key] || {};
+      S.modValues[key][el.dataset.field] = el.type === "checkbox" ? el.checked : el.value;
+    }));
+}
+
+function moduleValues(key) {
+  const mod = S.modules.find((m) => m.key === key);
+  if (!mod) return {};
+  const values = {};
+  document.querySelectorAll(`[data-mod="${key}"][data-field]`).forEach((el) => {
+    const field = (mod.fields || []).find((f) => f.key === el.dataset.field);
+    if (!field) return;
+    values[field.key] = field.kind === "bool" ? el.checked : el.value;
+  });
+  return values;
+}
+
+function runModule(key) {
+  const mod = S.modules.find((m) => m.key === key);
+  if (!mod) return toast("unknown module", true);
+  if (S.run.active) return toast("a run is already active — stop it first", true);
+  const bots = [...(S.modBots instanceof Set ? S.modBots : [])];
+  if (!bots.length) return toast("tick at least one bot", true);
+  const guild = (S.guilds || []).find((g) => g.id === S.modGuild);
+  const values = moduleValues(key);
+  openModal({
+    title: `Run ${mod.name}?`,
+    body: mod.detail || mod.summary,
+    kv: [
+      `<div>target · <b>${esc(guild ? guild.name : "every server the fleet is in")}</b></div>`,
+      `<div>bots · <b>${bots.join(", ")}</b></div>`,
+      ...Object.entries(values).map(([k, v]) => `<div>${esc(k)} · <b>${esc(v)}</b></div>`),
+    ].join(""),
+    label: `Run ${mod.name}`,
+    go: () => dispatchModule(key, bots, guild ? guild.id : "", values),
+  });
+}
+
+async function dispatchModule(key, bots, guild, values) {
+  const res = await api("/api/module", { module: key, bots, guild, all: !guild, values });
+  if (!res.ok) return toast(res.error || "module refused", true);
+  toast(`${res.module || key} started`);
+  setTimeout(() => boot(), 500);
+}
+
+/* ------------------------------------------------------------ add bot token */
+$("btn-add-bot").addEventListener("click", async () => {
+  const input = $("bot-token");
+  const token = input.value.trim();
+  const note = $("addbot-note");
+  if (!token) {
+    note.hidden = false;
+    note.innerHTML = `<span class="bad">paste a token first</span>`;
+    return;
+  }
+  const btn = $("btn-add-bot");
+  btn.disabled = true;
+  note.hidden = false;
+  note.textContent = "identifying…";
+  try {
+    const res = await api("/api/bots", { action: "add", token });
+    input.value = "";
+    note.innerHTML =
+      `<span>added <b>${esc(res.name)}</b> · ${res.guilds} server(s) it is already in</span>` +
+      (res.invite
+        ? `<a href="${esc(res.invite)}" target="_blank" rel="noreferrer">Invite it to a server</a>`
+        : "");
+    toast(`${res.name} added`);
+    await boot(true);
+    await loadModules();
+  } catch (err) {
+    note.innerHTML = `<span class="bad">${esc(err.message)}</span>`;
+    toast(err.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$("bot-token").addEventListener("keydown", (event) => {
+  if (event.key === "Enter") $("btn-add-bot").click();
+});
+
+async function botAction(key, action) {
+  try {
+    const res = await api("/api/bots", { action, key });
+    if (action === "invite") {
+      window.open(res.url, "_blank");
+      toast(`invite link for ${res.name} opened`);
+      return;
+    }
+    if (action === "probe") {
+      toast(res.ok
+        ? `${res.name} · ${res.guilds} server(s), ${res.manageable} manageable`
+        : `${res.name} · ${res.error || "token rejected"}`, !res.ok);
+      return;
+    }
+    if (action === "remove") {
+      toast(`${res.removed} removed`, true);
+      await boot(true);
+      await loadModules();
+    }
+  } catch (err) { toast(err.message, true); }
+}
+
 /* ----------------------------------------------------------- command box */
+// One table for the palette and for exact Enter matches, so the thing a row
+// describes is the thing the row runs.
 const COMMANDS = {
-  nuke: () => $("btn-nuke").click(),
-  verify: () => $("btn-verify").click(),
-  auto: () => $("btn-arm").click(),
-  autopilot: () => $("btn-arm").click(),
-  stop: () => stopRun(),
-  refresh: () => boot(true),
-  log: () => show("log"),
-  deploy: () => show("deploy"),
-  content: () => show("content"),
-  media: () => show("content"),
-  fleet: () => show("fleet"),
-  settings: () => show("settings"),
-  clear: () => $("btn-clear-log").click(),
-  export: () => $("btn-export-log").click(),
+  nuke: { desc: "One pass over the picked server with the whole fleet.", go: () => $("btn-nuke").click() },
+  verify: { desc: "Ask Discord what is actually in the picked server.", go: () => $("btn-verify").click() },
+  "verify all": { desc: "Read every server back, one at a time.", go: () => $("btn-verify-all").click() },
+  auto: { desc: "Arm or stop the supervised loop.", go: () => $("btn-arm").click() },
+  autopilot: { desc: "Alias for auto — the supervised loop.", go: () => $("btn-arm").click() },
+  stop: { desc: "Kill the running child and its whole tree.", go: () => stopRun() },
+  refresh: { desc: "Re-read the fleet and the config.", go: () => boot(true) },
+  deploy: { desc: "Pick a server, pick the bots, send it.", go: () => show("deploy") },
+  modules: { desc: "Every attack under its original name.", go: () => show("modules") },
+  content: { desc: "Messages, media, and the webhook name.", go: () => show("content") },
+  media: { desc: "Alias for content.", go: () => show("content") },
+  fleet: { desc: "Bot tokens, their health, and the speed preset.", go: () => show("fleet") },
+  log: { desc: "Show the live output ring.", go: () => show("log") },
+  settings: { desc: "Accounts, phases, and counts.", go: () => show("settings") },
+  clear: { desc: "Empty the log view.", go: () => $("btn-clear-log").click() },
+  export: { desc: "Download the log as a file.", go: () => $("btn-export-log").click() },
 };
 
+// What Olivia types instead of the display name. A module is reachable by the
+// name it shipped under, not just the label on the card.
+const MODULE_ALIASES = {
+  nuke: ["wipe", "rebuild"],
+  super_nuke: ["super", "snuke", "supernuke", "multi"],
+  loop: ["cycle", "repeat", "endless"],
+  purge: ["total purge", "lockdown", "burn"],
+  silent: ["ban", "mass ban", "banwave", "quiet"],
+  chaos: ["god", "god role", "admin role"],
+  dm: ["dms", "mass dm", "message"],
+  webhook: ["hooks", "hook spam"],
+  clean: ["leave", "exit", "footprint"],
+  omega: ["pipeline", "full", "everything"],
+};
+
+function paletteEntries() {
+  const out = [];
+  for (const [name, cmd] of Object.entries(COMMANDS)) {
+    out.push({ name, alias: "", desc: cmd.desc, kind: "command", go: cmd.go });
+  }
+  for (const mod of S.modules) {
+    const name = mod.name.toLowerCase();
+    // A module whose name is already a command is not repeated: "nuke" is the
+    // Deploy path, and the card is one click away in Modules.
+    if (COMMANDS[name]) continue;
+    out.push({
+      name,
+      alias: [mod.key.replace(/_/g, " "), ...(MODULE_ALIASES[mod.key] || [])].join(" "),
+      desc: mod.summary,
+      kind: "module",
+      go: () => { show("modules"); runModule(mod.key); },
+    });
+  }
+  return out;
+}
+
+function paletteMatch(entry, query) {
+  if (!query) return true;
+  const hay = `${entry.name} ${entry.alias} ${entry.desc}`.toLowerCase();
+  return query.split(/\s+/).filter(Boolean).every((word) => hay.includes(word));
+}
+
+function renderPalette(query) {
+  const menu = $("cmd-menu");
+  const input = $("cmd");
+  if (!query) return closePalette();
+  const rows = paletteEntries().filter((entry) => paletteMatch(entry, query)).slice(0, 14);
+  S.cmdRows = rows;
+  if (S.cmdIndex >= rows.length) S.cmdIndex = rows.length - 1;
+  menu.hidden = false;
+  input.setAttribute("aria-expanded", "true");
+  if (!rows.length) {
+    S.cmdIndex = -1;
+    menu.innerHTML = `<div class="cmd-empty">nothing matches “${esc(query)}” — Enter sends it as a rough spec</div>`;
+    return;
+  }
+  menu.innerHTML = rows.map((entry, index) => `
+    <div class="cmd-row ${index === S.cmdIndex ? "active" : ""}" data-cmd-row="${index}" role="option">
+      <span class="c-name">${esc(entry.name)}</span>
+      <span class="c-desc">${esc(entry.desc)}</span>
+      <span class="c-kind">${entry.kind}</span>
+    </div>`).join("");
+  menu.querySelectorAll("[data-cmd-row]").forEach((el) =>
+    el.addEventListener("mousedown", (event) => {
+      // mousedown, not click: the input would blur first and the row would be
+      // gone by the time the click landed.
+      event.preventDefault();
+      pickPalette(Number(el.dataset.cmdRow));
+    }));
+}
+
+function closePalette() {
+  const menu = $("cmd-menu");
+  if (!menu.hidden) menu.hidden = true;
+  S.cmdRows = [];
+  S.cmdIndex = -1;
+  $("cmd").setAttribute("aria-expanded", "false");
+}
+
+function pickPalette(index) {
+  const entry = S.cmdRows[index];
+  const input = $("cmd");
+  closePalette();
+  input.value = "";
+  if (entry) entry.go();
+}
+
+$("cmd").addEventListener("input", (event) => {
+  S.cmdIndex = -1;
+  renderPalette(event.target.value.trim().toLowerCase());
+});
+
+$("cmd").addEventListener("blur", () => setTimeout(closePalette, 140));
+
 $("cmd").addEventListener("keydown", async (event) => {
+  const open = !$("cmd-menu").hidden;
+  if (open && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
+    event.preventDefault();
+    const count = S.cmdRows.length;
+    if (!count) return;
+    S.cmdIndex = event.key === "ArrowDown"
+      ? (S.cmdIndex + 1) % count
+      : (S.cmdIndex <= 0 ? count - 1 : S.cmdIndex - 1);
+    renderPalette(event.target.value.trim().toLowerCase());
+    return;
+  }
+  if (open && event.key === "Tab" && S.cmdRows.length) {
+    event.preventDefault();
+    const entry = S.cmdRows[Math.max(0, S.cmdIndex)];
+    if (entry) event.target.value = entry.name;
+    return;
+  }
+  if (event.key === "Escape") { closePalette(); return; }
   if (event.key !== "Enter") return;
+
+  if (open && S.cmdIndex >= 0 && S.cmdRows[S.cmdIndex]) {
+    event.preventDefault();
+    pickPalette(S.cmdIndex);
+    return;
+  }
   const text = event.target.value.trim();
   if (!text) return;
   event.target.value = "";
+  closePalette();
   const raw = text.toLowerCase();
-  const run = COMMANDS[raw];
-  if (run) { run(); return; }
+  const hit = COMMANDS[raw];
+  if (hit) { hit.go(); return; }
   if (raw.startsWith("filter ")) {
     S.logFilter = raw.slice(7);
     $("log-search").value = S.logFilter;

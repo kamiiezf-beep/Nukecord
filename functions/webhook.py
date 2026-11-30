@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log, pick, render
+from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log, pick, render, target_guilds
 from settings import (
     TOKEN,
     format_webhook_name,
@@ -120,7 +120,7 @@ async def on_ready() -> None:
         log(TAG, "gateway closed — exiting")
         return
     total = 0
-    for guild in list(bot.guilds):
+    for guild in target_guilds(bot.guilds):
         try:
             total += await flood_guild(guild)
             await asyncio.sleep(1.0)

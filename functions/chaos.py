@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log
+from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log, target_guilds
 from settings import TOKEN, describe_speed, speed_knob
 
 TAG = "[CHAOS]"
@@ -83,7 +83,7 @@ async def inject(guild: discord.Guild) -> int:
 async def on_ready() -> None:
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
     log(TAG, describe_speed())
-    for guild in list(bot.guilds):
+    for guild in target_guilds(bot.guilds):
         try:
             await inject(guild)
         except asyncio.CancelledError:

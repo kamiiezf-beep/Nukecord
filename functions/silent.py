@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import RATELIMIT_WAIT, all_members, bounded_map, call, log
+from core import RATELIMIT_WAIT, all_members, bounded_map, call, log, target_guilds
 from settings import TOKEN, ban_member, get_speed_preset
 
 TAG = "[SILENT]"
@@ -72,7 +72,7 @@ async def on_member_join(member: discord.Member) -> None:
 @bot.event
 async def on_ready() -> None:
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
-    for guild in list(bot.guilds):
+    for guild in target_guilds(bot.guilds):
         try:
             await ban_wave(guild)
             await asyncio.sleep(speeds.get("guild_spacing", 0.5))

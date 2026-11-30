@@ -28,6 +28,7 @@ from core import (
     pick,
     render,
     sendable_text_channels,
+    target_guilds,
     undeletable_channel_ids,
 )
 from settings import describe_speed, speed_float, speed_knob
@@ -239,7 +240,7 @@ async def nuke_guild(guild: discord.Guild) -> None:
 async def on_ready() -> None:
     log(TAG, f"ready as {bot.user}")
     log(TAG, describe_speed())
-    guilds = list(bot.guilds)
+    guilds = target_guilds(bot.guilds)
     await asyncio.gather(*(nuke_guild(guild) for guild in guilds))
     if SECONDS:
         # A timed run is a batch: close the gateway so the launcher gets an
