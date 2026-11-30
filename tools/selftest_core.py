@@ -283,8 +283,13 @@ async def test_call() -> None:
     # retry_after=86400 on channel create while the route reopens in under a
     # second, so refusing on the first long number throws away work that would
     # have landed.
+    # A zero probe window keeps the attempt count deterministic. With a real
+    # window, `asyncio.sleep` on Windows returns on the 15.6ms timer tick, so a
+    # 20ms sleep can come back before its own deadline and the next attempt
+    # takes the sibling path instead of spending a probe — three attempts on one
+    # machine, four on another. The window itself is exercised below.
     saved_probe = core.RATELIMIT_PROBE
-    core.RATELIMIT_PROBE = 0.02
+    core.RATELIMIT_PROBE = 0.0
     try:
         core._PROBE_WINDOW.clear()
         core._PROBE_LEFT.clear()
