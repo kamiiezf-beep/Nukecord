@@ -231,7 +231,7 @@ async function main() {
 
   console.log("\n=== history: recent runs render from state ===");
   check("autopilot view opens", await showView("autopilot"));
-  check("two runs are listed", (await count(".run-row:not(.head)")) === 2,
+  check("three runs are listed", (await count(".run-row:not(.head)")) === 3,
     String(await count(".run-row:not(.head)")));
   const firstRun = await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[0].textContent');
   const secondRun = await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[1].textContent');
@@ -242,6 +242,10 @@ async function main() {
     String(await count(".run-row .ok")));
   check("a failed run is marked bad", (await count(".run-row .bad")) === 1,
     String(await count(".run-row .bad")));
+  // A stop is an ending the operator asked for. It exited 1 because it was
+  // killed, and painting that red is the panel telling you off for using Stop.
+  check("a stopped run says stopped, not bad", (await count(".run-row .stopped")) === 1,
+    String(await count(".run-row .stopped")));
 
   console.log("\n=== history: a row opens and says what it ran ===");
   check("no detail is open yet", (await count(".run-detail")) === 0,
@@ -258,7 +262,7 @@ async function main() {
     /46 channels · 48 roles · 45 topics · 6 members · 230 pings sampled/.test(detail), detail);
   check("the detail names the guild and the id",
     /1574582874718609468/.test(detail) && /fixture-a/.test(detail), detail);
-  check("the row under it did not move", (await count(".run-row:not(.head)")) === 2,
+  check("the row under it did not move", (await count(".run-row:not(.head)")) === 3,
     String(await count(".run-row:not(.head)")));
   await d.click({ selector: ".run-row:not(.head)" });
   await sleep(250);
@@ -270,6 +274,16 @@ async function main() {
   await sleep(250);
   check("escape closes the detail", (await count(".run-detail")) === 0,
     String(await count(".run-detail")));
+
+  // The row is honest about the ending too: the exit code is still on it,
+  // because it happened, and the reason sits beside it.
+  await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[2].click()');
+  await sleep(250);
+  const stoppedDetail = await d.evaluate('document.querySelector(".run-detail").textContent');
+  check("the stopped row explains the ending",
+    /you pressed Stop/.test(stoppedDetail) && /exit 1/.test(stoppedDetail), stoppedDetail);
+  await d.press("Escape");
+  await sleep(200);
 
   console.log("\n=== settings: the HTML ceiling matches the API ceiling ===");
   check("channels input caps at 500",

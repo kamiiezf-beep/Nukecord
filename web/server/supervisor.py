@@ -325,10 +325,21 @@ class Supervisor:
         else:
             self.emit("[SUP] spawning — open-ended run", "info")
 
-    def note_exit(self, code: int) -> None:
+    def note_exit(self, code: int, stopped: bool = False) -> None:
         self.state["last_exit"] = int(code)
         interval = float((self.state.get("spec") or {}).get("interval") or 120)
         now = _now()
+
+        if stopped:
+            # Pressing Stop is an answer, not a crash. It must not burn an
+            # attempt, arm a backoff, or promise a cycle the operator just ended.
+            self.state["attempts"] = 0
+            self.state["backoff_s"] = 0.0
+            self.state["next_at"] = 0.0
+            self.state["last_error"] = ""
+            self.save()
+            self.emit("[SUP] stopped by hand — supervisor idle", "warn")
+            return
 
         if self.state.get("restart_pending"):
             # We killed it on purpose to apply a corrected budget. That is not a

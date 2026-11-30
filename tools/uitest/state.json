@@ -305,6 +305,31 @@
       "bots": "b1",
       "pings": 0,
       "bans": 0
+    },
+    {
+      "id": "fixture-c",
+      "kind": "super_nuke",
+      "argv": [
+        "run_module.py",
+        "super_nuke",
+        "--guilds",
+        "1574582874718609468",
+        "--bots",
+        "b1,b2",
+        "--set",
+        "channels=250",
+        "--set",
+        "seconds=0"
+      ],
+      "started": 1795685000.0,
+      "ended": 1795685028.5,
+      "code": 1,
+      "stopped": true,
+      "guild": "1574582874718609468",
+      "dry_run": false,
+      "bots": "b1,b2",
+      "pings": 0,
+      "bans": 0
     }
   ]
 }

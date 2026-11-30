@@ -1,10 +1,10 @@
 ﻿"""
-selftest_core.py â€” offline assertions for the shared runtime.
+selftest_core.py — offline assertions for the shared runtime.
 
 No network, no tokens, no guild: every check here is about the parts of
 `functions/core.py` that decide *how fast* and *how safely* the modules fan
-out. Those are the parts a live run cannot isolate â€” a bad governor still
-sends messages, it just sends them slowly â€” so they get their own harness.
+out. Those are the parts a live run cannot isolate — a bad governor still
+sends messages, it just sends them slowly — so they get their own harness.
 
     python tools/selftest_core.py
 
@@ -53,7 +53,7 @@ def check(label: str, condition: bool, detail: str = "") -> None:
         print(f"  ok   {label}")
     else:
         FAILED_CHECKS += 1
-        print(f"  FAIL {label}{(' â€” ' + detail) if detail else ''}")
+        print(f"  FAIL {label}{(' — ' + detail) if detail else ''}")
 
 
 def _http(status: int, retry_after: float | None = None):
@@ -409,7 +409,7 @@ class FakeText(FakeChannel):
 
 
 class FakeVoice(FakeChannel):
-    """Stands in for discord.VoiceChannel â€” must be filtered out."""
+    """Stands in for discord.VoiceChannel — must be filtered out."""
 
 
 class FakeGuild:

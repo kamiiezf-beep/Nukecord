@@ -1168,7 +1168,8 @@ async def hydrate(force: bool = False) -> dict:
 # ---------------------------------------------------------------------------
 # child processes
 # ---------------------------------------------------------------------------
-RUN: dict = {"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [], "row": None}
+RUN: dict = {"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [], "row": None,
+             "stopped": False}
 METRICS: dict = {"msg_s": 0.0, "pings": 0, "bans": 0, "rps": 48.0, "phase": "", "bot": ""}
 
 # ---------------------------------------------------------------------------
@@ -1218,6 +1219,9 @@ def open_run(argv: list[str], kind: str) -> dict:
         "bots": next((argv[i + 1] for i, a in enumerate(argv) if a == "--bots"), ""),
         "pings": 0,
         "bans": 0,
+        # A stop is an ending the operator asked for. It rides on the row so the
+        # panel can say "stopped" instead of painting a chosen exit as a crash.
+        "stopped": False,
     }
     rows = read_history() + [row]
     write_history(rows)
@@ -1261,7 +1265,7 @@ def record_verify_history(guild: str, result: dict, started: float) -> None:
     write_history(rows)
 
 
-def close_run(row: dict | None, code: int) -> None:
+def close_run(row: dict | None, code: int, stopped: bool = False) -> None:
     """Stamp the row open_run wrote. Missing row is not an error."""
     if not row:
         return
@@ -1271,6 +1275,7 @@ def close_run(row: dict | None, code: int) -> None:
             candidate.update({
                 "ended": time.time(),
                 "code": int(code),
+                "stopped": bool(stopped),
                 "pings": int(METRICS.get("pings") or 0),
                 "bans": int(METRICS.get("bans") or 0),
             })
@@ -1779,19 +1784,33 @@ async def pump(proc, label: str) -> None:
         parse_metrics(line)
         log(line)
     code = await proc.wait()
-    log(f"[{label}] exited code={code}", "good" if code == 0 else "bad")
-    argv = list(RUN["argv"]) if RUN["proc"] is proc else []
-    row = RUN.get("row") if RUN["proc"] is proc else None
-    if RUN["proc"] is proc:
-        RUN.update({"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [], "row": None})
-        supervisor().note_exit(code)
-    close_run(row, code)
+    mine = RUN["proc"] is proc
+    stopped = bool(RUN.get("stopped")) if mine else False
+    elapsed = (time.time() - RUN["started"]) if mine and RUN["started"] else 0.0
+    argv = list(RUN["argv"]) if mine else []
+    row = RUN.get("row") if mine else None
+    if mine:
+        RUN.update({"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [],
+                    "row": None, "stopped": False})
+        supervisor().note_exit(code, stopped=stopped)
+    if stopped:
+        # The operator pressed Stop. That is the ending they asked for, so the
+        # line is neutral and the code is not painted red — a chosen stop is not
+        # a failure, and the history row says so too.
+        log(f"[{label}] stopped by operator after {elapsed:.1f}s", "warn")
+    else:
+        log(f"[{label}] exited code={code}", "good" if code == 0 else "bad")
+    close_run(row, code, stopped=stopped)
     # Every badge on the panel is a read of a room a finished run just rewrote.
     # Keeping them would let the deploy card claim "46 ch · ok" for a guild
     # holding one channel — the run's own read-back below fills in the truth,
     # and anything it does not cover goes back to "unverified".
     clear_stale_badges()
     await broadcast_state()
+    if stopped:
+        # A stopped flood leaves the guild half-built on purpose. Reading it back
+        # would report the operator's own choice as a mismatch.
+        return
     # The run said it was done; now ask Discord whether it was. A clean fleet
     # run reads back on its own so the panel never shows a green run that
     # landed nothing, and a bad one reads back too — the problems are the
@@ -1827,7 +1846,7 @@ async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> di
         creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0),
     )
     RUN.update({"proc": proc, "kind": kind, "started": time.time(), "argv": argv,
-                "row": open_run(argv, kind)})
+                "row": open_run(argv, kind), "stopped": False})
     METRICS.update({"msg_s": 0.0, "pings": 0, "bans": 0, "phase": "", "bot": ""})
     if kind == "autopilot":
         supervisor().note_spawn(supervisor().remaining())
@@ -2310,6 +2329,7 @@ async def api_autopilot(request: web.Request) -> web.Response:
         supervisor().disarm("stopped by hand")
         if not child_alive():
             return web.json_response({"ok": True, "note": "nothing running"})
+        RUN["stopped"] = True
         log("[auto] stop requested — killing the process tree", "warn")
         await kill_tree(RUN["proc"])
         return web.json_response({"ok": True})
@@ -2708,6 +2728,7 @@ async def api_stop(request: web.Request) -> web.Response:
     supervisor().disarm("stop pressed")
     if not child_alive():
         return web.json_response({"ok": True, "note": "nothing running"})
+    RUN["stopped"] = True
     log("[run] stop requested — killing the process tree", "warn")
     await kill_tree(RUN["proc"])
     return web.json_response({"ok": True})

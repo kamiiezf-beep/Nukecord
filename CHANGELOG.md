@@ -4,6 +4,43 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.4 — 2026-11-30
+
+Pressing Stop is not a failure, and the panel no longer says it is.
+
+### Fixed
+
+- **a stopped run was recorded and painted as a crash.** `/api/stop` kills the
+  process tree, so the launcher exits `1` — and `pump()` logged that as `bad`
+  and stamped `code: 1` on the history row. The supervisor counted it too:
+  attempts, backoff, and a `last_error` of `exit 1`, from the operator pressing
+  a button. Now `RUN["stopped"]` is set by `/api/stop` (and the Autopilot stop
+  path), `pump()` logs `stopped by operator after Ns` at warn level, the row is
+  stamped `stopped: true` with the exit code kept for the record, and the
+  supervisor's `note_exit(..., stopped=True)` clears attempts/backoff instead of
+  arming a retry. The UI renders `stopped` in place of the red code, and the
+  row detail says `you pressed Stop · exit 1`.
+- **no read-back after a stop.** A flood ended on purpose leaves the guild
+  half-built; verifying it reported the operator's own choice as a mismatch.
+  A stopped run now skips the automatic read-back and still clears stale badges.
+
+### Also
+
+- **`GUIDE.md` and `tools/selftest_core.py` had mojibake** — every em dash was
+  `â€”`, from a UTF-8 file being read as cp1252 and written back. Repaired to the
+  original characters; the diff against v2.2.0 is only the intended edits again.
+
+### Tests
+
+- `selftest_api.py`: a stopped row is stamped, keeps its exit code, and a plain
+  `exit 1` is still not a stop.
+- `selftest_supervisor.py`: a stopped exit records no crash, clears attempts,
+  backoff and `last_error`, and schedules nothing.
+- UI suite: **263 checks**, including a stopped row rendering `stopped` and not
+  counting as bad, and its detail explaining the ending.
+
+---
+
 ## 2.2.3 — 2026-11-30
 
 Every button in the window now has a handler, and the suite can prove it.

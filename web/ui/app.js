@@ -163,6 +163,7 @@ function renderRuns() {
     <div class="run-detail">
       <div><b>argv</b><code>${esc((row.argv || []).join(" ")) || "—"}</code></div>
       <div><b>verdict</b>${esc(row.line || "—")}</div>
+      ${row.stopped ? `<div><b>ending</b>you pressed Stop${row.code == null ? "" : ` · exit ${row.code}`}</div>` : ""}
       ${numbers ? `<div><b>facts</b>${esc(numbers)}</div>` : ""}
       <div><b>guild</b>${esc(row.guild || "—")} <b>bots</b>${esc(row.bots || "—")}`
       + ` <b>id</b>${esc(row.id || "—")}</div>
@@ -173,7 +174,8 @@ function renderRuns() {
       { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }) : "—";
     const took = row.ended && row.started ? fmtDuration(row.ended - row.started)
       : (row.started ? "running" : "—");
-    const code = row.code == null ? `<span class="warn">—</span>`
+    const code = row.stopped ? `<span class="warn stopped" title="you pressed Stop">stopped</span>`
+      : row.code == null ? `<span class="warn">—</span>`
       : row.code === 0 ? `<span class="ok">0</span>` : `<span class="bad">${row.code}</span>`;
     const label = row.dry_run ? "dry run" : (row.kind || "run");
     const target = row.guild ? `guild ${esc(row.guild)}` : (row.bots ? `bots ${esc(row.bots)}` : "");

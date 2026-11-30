@@ -681,6 +681,20 @@ newest = A.history_snapshot()
 check("newest first", newest[0]["guild"] == "" and newest[-1]["guild"] == "42", str([r["guild"] for r in newest]))
 check("the snapshot is bounded", len(A.history_snapshot(1)) == 1)
 
+print("=== a stopped run is recorded as stopped, not failed ===")
+A.write_history([])
+row = A.open_run(["run_module.py", "super_nuke", "--guilds", "44"], "super_nuke")
+check("a fresh row is not stopped", row["stopped"] is False, str(row.get("stopped")))
+A.close_run(row, 1, stopped=True)
+saved = A.read_history()[-1]
+check("the stop is stamped", saved["stopped"] is True, str(saved.get("stopped")))
+check("the exit code is still recorded", saved["code"] == 1, str(saved.get("code")))
+row = A.open_run(["nuke_fleet.py", "--guilds", "45"], "nuke")
+A.close_run(row, 1)
+check("a plain exit 1 is not a stop", A.read_history()[-1]["stopped"] is False,
+      str(A.read_history()[-1].get("stopped")))
+A.write_history([])
+
 for index in range(60):
     A.open_run(["nuke_fleet.py", "--guilds", str(index)], "nuke")
 check("the file is capped at the limit", len(A.read_history()) == A.HISTORY_LIMIT,

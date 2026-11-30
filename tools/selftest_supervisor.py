@@ -111,6 +111,20 @@ with tempfile.TemporaryDirectory() as td:
     check("next_at cleared", sup.state["next_at"] == 0.0)
     check("flag consumed", sup.state["restart_pending"] is False)
 
+    print("=== a hand-pressed stop is not a crash ===")
+    sup, lines = fresh(tmp, "stopped.json")
+    sup.arm({"bots": ["b1"], "interval": 60})
+    sup.note_exit(1)
+    check("a real exit 1 arms a retry", sup.state["next_at"] > 0, str(sup.state["next_at"]))
+    before = sup.state["crashes"]
+    sup.note_exit(1, stopped=True)
+    check("a stopped exit records no crash", sup.state["crashes"] == before, str(sup.state["crashes"]))
+    check("a stopped exit clears attempts", sup.state["attempts"] == 0, str(sup.state["attempts"]))
+    check("a stopped exit clears the backoff", sup.state["backoff_s"] == 0.0, str(sup.state["backoff_s"]))
+    check("a stopped exit schedules nothing", sup.state["next_at"] == 0.0, str(sup.state["next_at"]))
+    check("a stopped exit clears last_error", sup.state["last_error"] == "", sup.state["last_error"])
+    check("the log says it was by hand", any("stopped by hand" in t for _, t in lines), str(lines[-2:]))
+
     print("=== quota wall rotates egress ===")
     sup, lines = fresh(tmp, "wall.json")
     sup.arm({"bots": ["b1"], "interval": 60, "egress": ["10.0.0.1", "10.0.0.2", "10.0.0.3"]})
