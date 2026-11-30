@@ -285,6 +285,33 @@ check("bot count matches the live keys", spec["bot_count"] == 2, str(spec["bot_c
 spec = A.spec_from({"bots": ["b9"], "guild": "1"})
 check("stale keys are dropped at arm time", spec["bots"] == [], str(spec["bots"]))
 
+print("=== the retry budget is part of the spec ===")
+spec = A.spec_from({"bots": ["b1"], "guild": "1"})
+check("no retries in the body means twenty", spec["retries"] == 20, str(spec["retries"]))
+check("an explicit budget is kept", A.spec_from({"bots": ["b1"], "guild": "1", "retries": 7})["retries"] == 7,
+      str(A.spec_from({"bots": ["b1"], "guild": "1", "retries": 7})["retries"]))
+check("a negative budget floors at zero",
+      A.spec_from({"bots": ["b1"], "guild": "1", "retries": -5})["retries"] == 0, "0")
+check("an absurd budget caps",
+      A.spec_from({"bots": ["b1"], "guild": "1", "retries": 10 ** 6})["retries"] == A.clamp_retries(10 ** 6),
+      str(A.clamp_retries(10 ** 6)))
+check("junk falls back to the default",
+      A.spec_from({"bots": ["b1"], "guild": "1", "retries": "lots"})["retries"] == 20, "20")
+
+print("=== POST /api/supervisor can move the budget while armed ===")
+A.supervisor().arm(A.spec_from({"bots": ["b1"], "guild": "1", "retries": 4}))
+status, payload = call(A.api_supervisor, {"action": "retries", "retries": 9})
+check("200", status == 200, str(status))
+check("the snapshot carries the new budget", payload["supervisor"]["retries"] == 9,
+      str(payload["supervisor"].get("retries")))
+check("the spec carries it too", A.supervisor().state["spec"]["retries"] == 9,
+      str(A.supervisor().state["spec"].get("retries")))
+check("arming again did not reset the counters", payload["supervisor"]["enabled"] is True)
+status, payload = call(A.api_supervisor, {"action": "retries", "retries": -1})
+check("a negative budget floors at zero", payload["supervisor"]["retries"] == 0,
+      str(payload["supervisor"].get("retries")))
+A.supervisor().disarm("test")
+
 print("=== POST /api/spec uses the same bounds as the sliders ===")
 status, payload = call(A.api_spec, {"text": "nuke 9000 channels 400 messages every 1 seconds"})
 check("200", status == 200, str(status))

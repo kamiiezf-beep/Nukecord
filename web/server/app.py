@@ -43,7 +43,7 @@ from aiohttp import web  # noqa: E402
 import deploy  # noqa: E402
 import modules as module_catalogue  # noqa: E402
 from settings import SPEED_PRESETS  # noqa: E402
-from supervisor import Supervisor  # noqa: E402
+from supervisor import Supervisor, clamp_retries  # noqa: E402
 
 # Packaged runs keep their mutable state in the user's app-data directory: the
 # install directory is read-only for a portable exe, and harvest.json is user
@@ -2398,6 +2398,7 @@ def spec_from(body: dict) -> dict:
         "messages": clamp_or("messages_per_channel", body.get("messages"), omega.get("messages_per_channel")),
         "interval": clamp_interval(body.get("interval")),
         "cycles": max(0, _int_or(body.get("cycles"))),
+        "retries": clamp_retries(body.get("retries")),
         "expect_name": body.get("expect_name") or "",
         "expect_icon": bool(body.get("expect_icon", True)),
         "expect_topics": bool(body.get("expect_topics", True)),
@@ -2441,6 +2442,11 @@ async def api_supervisor(request: web.Request) -> web.Response:
 
     if action == "target":
         sup.set_target(int(body.get("cycles") or 0))
+        await broadcast_state()
+        return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
+
+    if action == "retries":
+        sup.set_retries(clamp_retries(body.get("retries")))
         await broadcast_state()
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 

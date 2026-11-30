@@ -233,6 +233,108 @@ with tempfile.TemporaryDirectory() as td:
     sup = S.Supervisor(bad)
     check("blank on garbage", sup.state["enabled"] is False and sup.state["cycles_target"] == 0)
 
+    print("=== retries: the default budget is twenty ===")
+    sup, lines = fresh(tmp, "retries.json")
+    sup.arm({"bots": ["b1"], "cycles": 0})
+    check("an armed spec with no retries field reads as 20", sup.retries() == 20, str(sup.retries()))
+    check("attempts start at zero", sup.state["attempts"] == 0)
+
+    print("=== retries: a crash costs one and schedules the next ===")
+    sup.note_exit(1)
+    check("attempt counted", sup.state["attempts"] == 1, str(sup.state["attempts"]))
+    check("still armed", sup.state["enabled"] is True)
+    check("the log names the budget", any("retry 1/20" in t for _, t in lines),
+          str([t for _, t in lines][-1:]))
+    check("next_move shows the budget", "1/20" in sup.next_move(), sup.next_move())
+
+    print("=== retries: a clean exit forgives the whole budget ===")
+    sup.note_exit(0)
+    check("attempts forgiven", sup.state["attempts"] == 0, str(sup.state["attempts"]))
+
+    print("=== retries: a custom budget stops the loop ===")
+    sup, lines = fresh(tmp, "retry-stop.json")
+    sup.arm({"bots": ["b1"], "cycles": 0, "retries": 3})
+    check("the spec's budget is used", sup.retries() == 3, str(sup.retries()))
+    for _ in range(2):
+        sup.note_exit(1)
+        FIXED[0] += 3600  # step past each backoff so the next crash is allowed
+    check("two retries still armed", sup.state["enabled"] is True and sup.state["attempts"] == 2,
+          f"enabled={sup.state['enabled']} attempts={sup.state['attempts']}")
+    FIXED[0] += 3600
+    sup.note_exit(1)
+    check("the third retry is still allowed", sup.state["attempts"] == 3)
+    FIXED[0] += 3600
+    sup.note_exit(1)
+    check("the fourth crash stops the run", sup.state["enabled"] is False)
+    check("no retry is promised", sup.state["next_at"] == 0.0, str(sup.state["next_at"]))
+    check("the error names the budget", "3 retries spent" in sup.state["last_error"],
+          sup.state["last_error"])
+    check("one line says it gave up", any("giving up after 3 retries" in t for _, t in lines),
+          str([t for _, t in lines][-1:]))
+    check("next_move says how to recover", "re-arm" in sup.next_move(), sup.next_move())
+
+    print("=== retries: one retry is singular, and a killed process is a real code ===")
+    sup, lines = fresh(tmp, "retry-one.json")
+    sup.arm({"bots": ["b1"], "cycles": 0, "retries": 1})
+    sup.note_exit(1)
+    check("the first crash is retried", sup.state["enabled"] is True, str(sup.state["enabled"]))
+    FIXED[0] += 3600
+    # Windows reports a killed process as unsigned 4294967295.
+    sup.note_exit(4294967295)
+    check("an unsigned kill normalises to -1", sup.state["last_exit"] == -1, str(sup.state["last_exit"]))
+    check("the budget is spent", sup.state["enabled"] is False)
+    check("one retry reads singular", "1 retry spent" in sup.state["last_error"],
+          sup.state["last_error"])
+    check("next_move is singular too", "1 retry spent" in sup.next_move(), sup.next_move())
+
+    print("=== reset clears the crash, not just the counters ===")
+    sup, _ = fresh(tmp, "reset-clean.json")
+    sup.arm({"bots": ["b1"], "cycles": 0, "retries": 3})
+    sup.note_exit(9)
+    check("a crash is on the record", sup.state["last_error"] == "exit 9", sup.state["last_error"])
+    sup.reset_counters()
+    check("the counters are zero", (sup.state["attempts"], sup.state["crashes"]) == (0, 0),
+          f'{sup.state["attempts"]}/{sup.state["crashes"]}')
+    check("the error is gone", sup.state["last_error"] == "", repr(sup.state["last_error"]))
+    check("the backoff is gone", sup.state["backoff_s"] == 0.0, str(sup.state["backoff_s"]))
+    check("the last exit is gone", sup.state["last_exit"] is None, str(sup.state["last_exit"]))
+    check("the budget survives a reset", sup.retries() == 3, str(sup.retries()))
+    check("reset does not re-arm", sup.state["enabled"] is True)
+
+    print("=== retries: zero means no retry at all ===")
+    sup, lines = fresh(tmp, "retry-zero.json")
+    sup.arm({"bots": ["b1"], "cycles": 0, "retries": 0})
+    sup.note_exit(1)
+    check("the first crash stops", sup.state["enabled"] is False)
+    check("it is phrased as no retries", any("giving up after 0 retries" in t for _, t in lines),
+          str([t for _, t in lines][-1:]))
+
+    print("=== retries: the budget can move while armed ===")
+    sup, lines = fresh(tmp, "retry-live.json")
+    sup.arm({"bots": ["b1"], "cycles": 0})
+    sup.set_retries(5)
+    check("the spec carries it", sup.state["spec"]["retries"] == 5, str(sup.state["spec"].get("retries")))
+    check("still armed", sup.state["enabled"] is True)
+    check("the change is announced", any("retry budget set to 5" in t for _, t in lines),
+          str([t for _, t in lines][-1:]))
+    sup.set_retries(-3)
+    check("a negative budget floors at 0", sup.retries() == 0, str(sup.retries()))
+    sup.set_retries(9999)
+    check("an absurd budget caps", sup.retries() == S.RETRY_MAX, str(sup.retries()))
+    sup.set_retries("lots")
+    check("junk falls back to the default", sup.retries() == S.DEFAULT_RETRIES, str(sup.retries()))
+
+    print("=== retries: pressing Stop is not a crash ===")
+    sup, _ = fresh(tmp, "retry-stop-hand.json")
+    sup.arm({"bots": ["b1"], "cycles": 0, "retries": 2})
+    sup.note_exit(1)
+    spent = sup.state["attempts"]
+    sup.note_exit(1, stopped=True)
+    check("stopping does not spend an attempt", sup.state["attempts"] == 0,
+          f"{spent} -> {sup.state['attempts']}")
+    check("stopping does not arm a backoff", sup.state["next_at"] == 0.0, str(sup.state["next_at"]))
+    check("stopping does not clear the budget", sup.retries() == 2, str(sup.retries()))
+
     print("=== next_move ===")
     sup, _ = fresh(tmp, "move.json")
     check("disarmed asks to arm", "arm the supervisor" in sup.next_move() or "pick a server" in sup.next_move(), sup.next_move())

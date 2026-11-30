@@ -648,6 +648,15 @@ async function route(req, res) {
       const state = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
       const supervisor = { ...state.supervisor };
       if (body.action === "arm" || body.action === "disarm") supervisor.enabled = body.action === "arm";
+      // The server clamps these; the mock only has to echo what it was told so
+      // the panel can prove it sent the number it showed.
+      if (body.action === "target") supervisor.cycles_target = Math.max(0, Number(body.cycles) || 0);
+      if (body.action === "retries") supervisor.retries = Math.max(0, Number(body.retries) || 0);
+      if (body.action === "reset") {
+        supervisor.attempts = 0;
+        supervisor.crashes = 0;
+        supervisor.history = [];
+      }
       return sendJson(res, 200, { ok: true, supervisor });
     }
 

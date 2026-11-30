@@ -4,6 +4,57 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.0 — 2026-11-30
+
+The retry ladder was a constant. Now it is a dial, twenty by default.
+
+### Added
+
+- **Crash retries are configurable.** A crashed cycle used to be retried
+  forever: `attempts` incremented on every non-zero exit and the backoff pinned
+  at ten minutes, with no ceiling and no way to see the number. Twenty is now
+  the default budget, `0` means the first crash ends the loop, and the limit
+  caps at 200 so a typo cannot park a guild overnight.
+- **Loop view: a `Crash retries` field and a `Set retries` button.** The budget
+  can be changed on a loop that is already armed — the next crash uses the new
+  number without re-arming. An empty field is refused rather than sent as `0`,
+  because zero is a decision, not a typo. The `retry in` stat reads
+  `12s · 4/20` so the operator can see the budget being spent.
+- **`POST /api/supervisor {"action": "retries", "retries": N}`.**
+
+### Fixed
+
+- The supervisor could crash-loop a guild indefinitely. It now stops after the
+  budget, disarms, writes `exit N · 20 retries spent` into `last_error`, logs
+  one line, and `next_move` says how to recover.
+- The log line reads `retry 7/20` instead of a bare `retry 7`, and a budget of
+  one reads `1 retry spent`, not `1 retries spent`.
+- **A killed child reported `exit 4294967295`.** Windows returns the unsigned
+  form of `-1`; the supervisor now normalises it, so the panel and the log say
+  `exit -1`.
+- **Reset counters left the crash on the record.** The counters went back to
+  zero while `last_error`, `backoff_s` and `last_exit` kept the old failure, so
+  a cleared run still read as broken. Reset now clears all four and leaves the
+  retry budget alone.
+
+A clean cycle still forgives the whole budget, and pressing **Stop** still costs
+no attempt.
+
+### Tests
+
+- `selftest_supervisor.py` — default is twenty; a crash spends one and names the
+  budget; a clean exit forgives it; a custom budget of three stops on the
+  fourth crash with no retry promised; zero stops on the first; the budget can
+  move while armed; negative floors, junk falls back to twenty, absurd caps; an
+  unsigned kill normalises to `-1`; a budget of one reads singular; and Reset
+  clears the crash, the backoff and the last exit without touching the budget.
+- `selftest_api.py` — the budget is part of the spec, clamped the same way, and
+  the route moves it on a live supervisor.
+- Panel suite: **276 checks**, including that `Set retries` sends the number the
+  field shows and that an empty field is refused.
+
+---
+
 ## 2.2.9 — 2026-11-30
 
 A profile had three home directories. Pointing the panel at another one leaked

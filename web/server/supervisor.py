@@ -60,6 +60,23 @@ MAX_HISTORY = 60
 # the supervisor stops rather than burning a guild it cannot read back.
 MAX_FAILS = 6
 
+# Crashes get retried, not abandoned: a shell restart, a socket that dies mid
+# write, a token rotated under the fleet - none of those are the operator saying
+# stop. Twenty attempts is the default because it covers a bad night without
+# parking the bench forever; the spec can set another number, and 0 means one
+# attempt with no retry at all.
+DEFAULT_RETRIES = 20
+RETRY_MAX = 200
+
+
+def clamp_retries(value, default: int = DEFAULT_RETRIES) -> int:
+    """Retries are counted in attempts and never negative."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(0, min(RETRY_MAX, number))
+
 
 def _now() -> float:
     return time.time()
@@ -179,6 +196,19 @@ class Supervisor:
         self.save()
         return self.snapshot()
 
+    def retries(self) -> int:
+        """How many crash retries before the bench gives up on this spec."""
+        return clamp_retries((self.state.get("spec") or {}).get("retries"))
+
+    def set_retries(self, count: int) -> dict:
+        """Change the retry budget without re-arming the run."""
+        spec = dict(self.state.get("spec") or {})
+        spec["retries"] = clamp_retries(count)
+        self.state["spec"] = spec
+        self.save()
+        self.emit(f"[SUP] retry budget set to {spec['retries']}", "info")
+        return self.snapshot()
+
     def reset_counters(self) -> dict:
         self.state.update(
             {
@@ -190,6 +220,12 @@ class Supervisor:
                 "run_pings": 0,
                 "crashes": 0,
                 "attempts": 0,
+                # A counter block that keeps the last crash message reads as
+                # "this run is still broken" after the operator cleared it.
+                "last_error": "",
+                "backoff_s": 0.0,
+                "last_exit": None,
+                "quota_hits": 0,
             }
         )
         self.state["history"] = []
@@ -326,6 +362,12 @@ class Supervisor:
             self.emit("[SUP] spawning — open-ended run", "info")
 
     def note_exit(self, code: int, stopped: bool = False) -> None:
+        # Windows reports a killed process as unsigned 4294967295. Stored raw it
+        # reads as a nonsense exit code in the panel, so normalise to the signed
+        # value the process actually died with.
+        code = int(code)
+        if code > 2 ** 31 - 1:
+            code -= 2 ** 32
         self.state["last_exit"] = int(code)
         interval = float((self.state.get("spec") or {}).get("interval") or 120)
         now = _now()
@@ -368,9 +410,29 @@ class Supervisor:
             return
 
         attempts = int(self.state.get("attempts") or 0) + 1
-        backoff = BACKOFF[min(attempts, len(BACKOFF) - 1)]
         self.state["attempts"] = attempts
         self.state["crashes"] = int(self.state.get("crashes") or 0) + 1
+        budget = self.retries()
+
+        if attempts > budget:
+            # The bench stops here rather than crash-looping a guild forever.
+            # One line, the exit code, and the count - the traceback is already
+            # in the log above it.
+            self.state["backoff_s"] = 0.0
+            self.state["next_at"] = 0.0
+            self.state["last_error"] = (
+                f"exit {code} · {budget} retr{'y' if budget == 1 else 'ies'} spent"
+            )
+            self.state["enabled"] = False
+            self.save()
+            self.emit(
+                f"[SUP] giving up after {budget} retr{'y' if budget == 1 else 'ies'}"
+                f" — exit {code}, last error in the log",
+                "bad",
+            )
+            return
+
+        backoff = BACKOFF[min(attempts, len(BACKOFF) - 1)]
         self.state["backoff_s"] = backoff
         self.state["next_at"] = now + backoff
         self.state["last_error"] = f"exit {code}"
@@ -387,7 +449,7 @@ class Supervisor:
             return
         self.save()
         self.emit(
-            f"[SUP] exit {code} — retry {attempts} in {backoff:.0f}s"
+            f"[SUP] exit {code} — retry {attempts}/{budget} in {backoff:.0f}s"
             + (" after rotating egress" if wall else ""),
             "warn",
         )
@@ -489,6 +551,11 @@ class Supervisor:
 
         if not enabled:
             target = int(self.state.get("cycles_target") or 0)
+            error = self.state.get("last_error") or ""
+            if "retries spent" in error or "retry spent" in error:
+                budget = self.retries()
+                return (f"{budget} retr{'y' if budget == 1 else 'ies'} spent"
+                        " — fix the crash, then re-arm")
             if target and int(self.state.get("cycles_ok") or 0) >= target:
                 return "target reached — raise the cycle target to keep going"
             if int(self.state.get("fails") or 0) >= MAX_FAILS:
@@ -507,7 +574,8 @@ class Supervisor:
             wait = max(0.0, float(self.state.get("next_at") or 0) - now)
             if wait > 0:
                 attempt = int(self.state.get("attempts") or 0)
-                return f"waiting {wait:.0f}s, retry {attempt} — {self.state.get('last_error')}"
+                return (f"waiting {wait:.0f}s, retry {attempt}/{self.retries()}"
+                        f" — {self.state.get('last_error')}")
             if int(self.state.get("attempts") or 0) >= len(BACKOFF) - 1:
                 return "repeated crashes — read the first traceback in the log"
 
@@ -548,6 +616,7 @@ class Supervisor:
             "remaining": self.remaining(),
             "attempts": int(self.state.get("attempts") or 0),
             "crashes": int(self.state.get("crashes") or 0),
+            "retries": self.retries(),
             "backoff_s": float(self.state.get("backoff_s") or 0),
             "retry_in": max(0.0, float(self.state.get("next_at") or 0) - now),
             "last_exit": self.state.get("last_exit"),

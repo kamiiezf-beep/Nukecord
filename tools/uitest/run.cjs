@@ -1011,6 +1011,68 @@ async function main() {
   const removeCall = (await recordedFor("/api/bots")).find((row) => row.body?.action === "remove");
   check("the removal names the key", removeCall?.body?.key === "b4", JSON.stringify(removeCall?.body));
 
+  console.log("\n=== autopilot: the retry budget is a dial, not a constant ===");
+  // Retries used to top out at the length of the backoff ladder with no way to
+  // see or set the number. The default is twenty; the operator can move it.
+  await showView("autopilot");
+  await sleep(250);
+  check("the retry field shows the supervisor's budget", (await value("#sup-retries")) === "20",
+    await value("#sup-retries"));
+
+  await d.evaluate(`(() => {
+    const el = document.getElementById("sup-retries");
+    el.value = "3";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await d.click({ selector: "#btn-set-retries" });
+  await sleep(800);
+  const retryCalls = await recordedFor("/api/supervisor");
+  const retryCall = retryCalls.filter((row) => row.body?.action === "retries").pop();
+  check("Set retries sends the number the field shows", retryCall?.body?.retries === 3,
+    JSON.stringify(retryCall?.body));
+  check("the field adopts the answer", (await value("#sup-retries")) === "3", await value("#sup-retries"));
+  check("the toast names the budget", /3 attempt/i.test((await toastLog()).join(" ")),
+    (await toastLog()).join(" | ").slice(0, 120));
+
+  // An empty field is a question with no answer in it; it must not be sent as 0,
+  // because 0 means "never retry" and that is a decision, not a typo.
+  const beforeEmpty = (await recordedFor("/api/supervisor")).length;
+  await d.evaluate(`(() => {
+    const el = document.getElementById("sup-retries");
+    el.value = "";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await d.click({ selector: "#btn-set-retries" });
+  await sleep(600);
+  check("an empty retry field is refused, not sent as zero",
+    (await recordedFor("/api/supervisor")).length === beforeEmpty,
+    String((await recordedFor("/api/supervisor")).length - beforeEmpty));
+  check("the refusal says what to type", /type a retry count/i.test((await toastLog()).join(" ")),
+    (await toastLog()).join(" | ").slice(0, 140));
+
+  // Zero is a real setting: one crash ends the loop.
+  await d.evaluate(`(() => {
+    const el = document.getElementById("sup-retries");
+    el.value = "0";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await d.click({ selector: "#btn-set-retries" });
+  await sleep(800);
+  const zeroCall = (await recordedFor("/api/supervisor")).filter((row) => row.body?.action === "retries").pop();
+  check("zero is sent as zero", zeroCall?.body?.retries === 0, JSON.stringify(zeroCall?.body));
+  check("zero is explained, not just accepted", /retries off/i.test((await toastLog()).join(" ")),
+    (await toastLog()).join(" | ").slice(0, 140));
+
+  // The stat cell has to show progress against the budget, not a bare number.
+  await d.evaluate(`applySup({ ...S.sup, enabled: true, retries: 20, attempts: 4, retry_in: 12 })`);
+  await sleep(250);
+  check("the retry cell shows attempt over budget", /4\/20/.test(await textOf("#a-retry")),
+    await textOf("#a-retry"));
+  await d.evaluate(`applySup({ ...S.sup, enabled: true, retry_in: 0 })`);
+  await sleep(200);
+  check("no pending retry reads as a dash", (await textOf("#a-retry")).trim() === "—",
+    await textOf("#a-retry"));
+
   console.log("\n=== no control is painted without a listener ===");
   // The 2.2.2 bug and the Refresh button beside it were the same defect: static
   // markup with no handler at all. Nothing in the suite could see it, because

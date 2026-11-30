@@ -313,6 +313,13 @@ stays a working command and the supervisor's own name in the config.
   cycles verified clean, seconds until the next cycle, egress mode.
 - **Cycle target** — `0` means run until stopped. Any other number stops after
   that many cycles.
+- **Crash retries** — how many times the supervisor restarts a crashed cycle
+  before it gives up. **20 by default.** `0` means the first crash ends the
+  loop. The ladder is 15s, 30s, 60s, 120s, 300s, then 10 minutes for every
+  attempt after that, so twenty retries ride out a bad night without hammering
+  the API. A clean cycle forgives the whole budget; pressing **Stop** costs
+  nothing. **Set retries** changes the budget on a loop that is already armed —
+  the next crash uses the new number.
 - **Reset counters** — clears the displayed stats, not the run.
 - **Pings per cycle** — sparkline of the last cycles.
 - **Recent runs** — newest first, persisted to disk, survives a restart. Each
@@ -725,7 +732,7 @@ The backend binds `127.0.0.1` only. Every route is JSON in, JSON out.
 | POST | `/api/module` | run one module — `{module, bots, guild \| all: true, values, dry_run}` |
 | POST | `/api/bots` | `add` / `remove` / `probe` / `invite` a bot token |
 | POST | `/api/autopilot` | arm / disarm the loop |
-| POST | `/api/supervisor` | cycle target, reset counters |
+| POST | `/api/supervisor` | cycle target, crash retries, reset counters |
 | POST | `/api/spec` | turn free text into a run spec |
 | POST | `/api/verify` | one read-back (409 if busy) |
 | POST | `/api/verify_all` | every guild, sequentially |

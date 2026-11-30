@@ -346,6 +346,10 @@
             <input class="field" id="sup-target" type="number" min="0" max="9999" placeholder="0 = until stopped">
           </label>
           <button class="btn" id="btn-set-target">Set target</button>
+          <label class="lbl" style="max-width:170px">crash retries
+            <input class="field" id="sup-retries" type="number" min="0" max="200" placeholder="20 = default">
+          </label>
+          <button class="btn" id="btn-set-retries">Set retries</button>
           <button class="btn ghost" id="btn-reset-sup">Reset counters</button>
           <div class="sup-note" id="sup-note">the supervisor restarts the loop after a crash, a quota wall, or a shell restart</div>
         </div>

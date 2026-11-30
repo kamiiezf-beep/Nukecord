@@ -476,7 +476,9 @@ function renderAuto() {
   const last = sup.last_cycle || {};
   $("a-last").textContent = last.wall ? `${last.wall}s` : "—";
   $("a-pings").textContent = last.pings != null ? fmt(last.pings) : "—";
-  $("a-retry").textContent = (sup.retry_in || 0) > 0 ? `${Math.ceil(sup.retry_in)}s` : "—";
+  $("a-retry").textContent = (sup.retry_in || 0) > 0
+    ? `${Math.ceil(sup.retry_in)}s${sup.retries !== undefined ? ` · ${sup.attempts || 0}/${sup.retries}` : ""}`
+    : "—";
   const egress = sup.egress || {};
   $("a-egress").textContent = !egress.pool || egress.route === "direct"
     ? "direct"
@@ -485,6 +487,9 @@ function renderAuto() {
 
   if (document.activeElement !== $("sup-target")) {
     $("sup-target").value = target || "";
+  }
+  if ($("sup-retries") && document.activeElement !== $("sup-retries")) {
+    $("sup-retries").value = sup.retries === undefined ? "" : sup.retries;
   }
 }
 
@@ -1500,6 +1505,8 @@ $("btn-arm").addEventListener("click", async () => {
       messages: S.omega.messages_per_channel,
       interval: 120,
       cycles: Number($("sup-target").value) || 0,
+      retries: $("sup-retries") && $("sup-retries").value !== ""
+        ? Number($("sup-retries").value) : undefined,
     };
     if (!spec.guild && !spec.all) return toast("pick a server first", true);
     await armSpec(spec);
@@ -1516,6 +1523,21 @@ $("btn-set-target").addEventListener("click", async () => {
     toast(res.supervisor.cycles_target
       ? `target set — ${res.supervisor.cycles_target} cycles`
       : "target cleared — runs until stopped");
+  } catch (err) { toast(err.message, true); }
+});
+
+$("btn-set-retries").addEventListener("click", async () => {
+  try {
+    const raw = $("sup-retries").value;
+    if (raw === "") return toast("type a retry count, or 0 for no retries", true);
+    const res = await api("/api/supervisor", {
+      action: "retries",
+      retries: Number(raw),
+    });
+    applySup(res.supervisor);
+    const n = res.supervisor.retries;
+    toast(n === 0 ? "retries off — a crash stops the loop"
+      : `retry budget set — ${n} attempt${n === 1 ? "" : "s"} after a crash`);
   } catch (err) { toast(err.message, true); }
 });
 

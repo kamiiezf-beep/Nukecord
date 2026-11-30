@@ -151,24 +151,24 @@
       "server_splash_path": ""
     }
   },
-  "hydrated_at": 1800000000.0,
+  "hydrated_at": 1800000000,
   "run": {
     "active": false,
     "kind": "",
-    "started": 0.0,
-    "elapsed": 0.0
+    "started": 0,
+    "elapsed": 0
   },
   "metrics": {
-    "msg_s": 0.0,
+    "msg_s": 0,
     "pings": 0,
     "bans": 0,
-    "rps": 48.0,
+    "rps": 48,
     "phase": "",
     "bot": ""
   },
   "verify": {
     "busy": false,
-    "at": 0.0,
+    "at": 0,
     "guild": "",
     "ok": false,
     "line": "",
@@ -190,12 +190,13 @@
       "bot_count": 4,
       "channels": 46,
       "messages": 3,
-      "interval": 10.0,
+      "interval": 10,
       "cycles": 2,
       "expect_name": "",
       "expect_icon": true,
       "expect_topics": true,
-      "egress": []
+      "egress": [],
+      "retries": 20
     },
     "cycles_done": 3,
     "cycles_ok": 2,
@@ -204,8 +205,8 @@
     "remaining": 0,
     "attempts": 0,
     "crashes": 0,
-    "backoff_s": 0.0,
-    "retry_in": 0.0,
+    "backoff_s": 0,
+    "retry_in": 0,
     "last_exit": 0,
     "last_error": "",
     "last_cycle": {
@@ -249,14 +250,15 @@
       "attempts": 3,
       "fails": 0,
       "target": 2,
-      "pct": 100.0,
+      "pct": 100,
       "counter": "2/2 cycles",
       "line": "2/2 cycles · 100% · 1,242 pings · last 414",
       "per_cycle": 552,
       "in_cycle": 0,
       "pings_total": 1242,
       "next_move": "target reached — raise the cycle target to keep going"
-    }
+    },
+    "retries": 20
   },
   "runs": [
     {
@@ -269,8 +271,8 @@
         "--guilds",
         "1574582874718609468"
       ],
-      "started": 1795687000.0,
-      "ended": 1795687042.0,
+      "started": 1795687000,
+      "ended": 1795687042,
       "code": 0,
       "guild": "1574582874718609468",
       "dry_run": false,
@@ -297,8 +299,8 @@
         "--guilds",
         "1"
       ],
-      "started": 1795686000.0,
-      "ended": 1795686015.0,
+      "started": 1795686000,
+      "ended": 1795686015,
       "code": 1,
       "guild": "1",
       "dry_run": false,
@@ -321,7 +323,7 @@
         "--set",
         "seconds=0"
       ],
-      "started": 1795685000.0,
+      "started": 1795685000,
       "ended": 1795685028.5,
       "code": 1,
       "stopped": true,
@@ -339,8 +341,8 @@
         "--guilds",
         "1574582874718609468"
       ],
-      "started": 1795684000.0,
-      "ended": 1795684000.0,
+      "started": 1795684000,
+      "ended": 1795684000,
       "interrupted": true,
       "code": null,
       "guild": "1574582874718609468",
