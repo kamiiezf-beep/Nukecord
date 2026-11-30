@@ -81,7 +81,11 @@ npm run dist            # electron-builder --win nsis -> web/dist-web/Nukecord-S
 
 The frozen Python runtime and the `functions/`, `tools/`, `server/`, `ui/`
 directories are bundled as resources. No Python install is required on the
-target machine.
+target machine. Every one of those directories is packaged with a filter that
+drops `__pycache__` and `*.pyc`, so the installer carries source and the frozen
+interpreter — not the bytecode of whoever last ran the suites. The bundled
+runtime is Python 3.14; the suites are green on 3.12, 3.13 and 3.14, and
+`tools/selftest_package.py` guards the packaging rules.
 
 ---
 

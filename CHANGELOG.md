@@ -4,6 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.7 — 2026-11-30
+
+The installer carries source, not the bytecode of whoever last ran the tests.
+
+### Fixed
+
+- **`__pycache__` rode into the installer.** `extraResources` copies `tools/`,
+  `functions/`, `server/`, `ui/` and the frozen runtime wholesale, so every
+  `.pyc` a local suite run left behind was packaged: stale bytecode compiled by
+  a Python the customer may not have, with absolute build paths inside, and
+  roughly 185 KB of growth per test session. All five source entries now carry
+  a filter — `["**/*", "!**/__pycache__", "!**/__pycache__/**", "!**/*.pyc"]`.
+
+### Added
+
+- **`tools/selftest_package.py`** — asserts every packaged source path resolves,
+  every source directory is filtered, and the bundled runtime has its
+  interpreter and `Lib/site-packages`. Run by `selftest_all.py` like every other
+  suite.
+
+### Also
+
+- The guide now states the bundled runtime is Python 3.14, and that the
+  installer is filtered source rather than source plus caches.
+
+---
+
 ## 2.2.6 — 2026-11-30
 
 Two runs opened in the same millisecond were the same row. CI caught it.

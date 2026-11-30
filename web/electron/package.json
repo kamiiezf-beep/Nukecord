@@ -1,6 +1,6 @@
 {
   "name": "nukecord",
-  "version": "2.2.6",
+  "version": "2.2.7",
   "description": "Nukecord control surface",
   "author": "kamiiezf-beep",
   "homepage": "https://github.com/kamiiezf-beep/Nukecord",
@@ -25,23 +25,28 @@
     "extraResources": [
       {
         "from": "runtime",
-        "to": "runtime"
+        "to": "runtime",
+        "filter": ["**/*", "!**/__pycache__", "!**/__pycache__/**", "!**/*.pyc"]
       },
       {
         "from": "../server",
-        "to": "server"
+        "to": "server",
+        "filter": ["**/*", "!**/__pycache__", "!**/__pycache__/**", "!**/*.pyc"]
       },
       {
         "from": "../ui",
-        "to": "ui"
+        "to": "ui",
+        "filter": ["**/*", "!**/__pycache__", "!**/__pycache__/**", "!**/*.pyc"]
       },
       {
         "from": "../../tools",
-        "to": "tools"
+        "to": "tools",
+        "filter": ["**/*", "!**/__pycache__", "!**/__pycache__/**", "!**/*.pyc"]
       },
       {
         "from": "../../functions",
-        "to": "functions"
+        "to": "functions",
+        "filter": ["**/*", "!**/__pycache__", "!**/__pycache__/**", "!**/*.pyc"]
       },
       {
         "from": "seed/config.json",
