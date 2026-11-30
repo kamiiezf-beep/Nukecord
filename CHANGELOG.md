@@ -4,6 +4,35 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.8 - 2026-11-30
+
+A live webhook run sent 120 messages and the panel recorded zero.
+
+### Fixed
+
+- **The webhook and loop reports use an em dash, not a hyphen.** The modules
+  print `done — 120 webhook messages` and `cycle done — 3 channels, 12
+  messages`. Both the panel's parser and the launcher's counter matched only
+  `-`, so a webhook run recorded `pings: 0` on a live run that sent 120 and the
+  loop module was not counted at all. Both accept `-`, `–` and `—` now.
+- **Loop reports per cycle, so its run was the biggest cycle.** The launcher
+  keeps one high-water mark per bot for cumulative totals, and a loop cycle is
+  not cumulative. Cycle counts are now summed per bot and compared with the
+  bot's best running total, so three cycles of 12 read 36.
+- **`release.ps1` could ship the previous installer under a new tag.** A build
+  that stops halfway leaves `Nukecord-Setup.exe` on disk under the same name.
+  The script now checks the setup's own version resource against the tag and
+  refuses before creating anything.
+
+### Tests
+
+- `selftest_api.py` feeds both dash forms for a webhook report and the loop's
+  cycle wording.
+- `selftest_modules.py` asserts an em-dash webhook report counts, that two loop
+  cycles add up per bot, and that the module's stop line changes nothing.
+
+---
+
 ## 2.3.7 - 2026-11-30
 
 A two-bot run that sent 14 messages reported 8.

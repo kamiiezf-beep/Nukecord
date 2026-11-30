@@ -61,6 +61,19 @@ try {
         if (-not (Test-Path $asset)) { throw "missing asset: $asset (run npm run dist first)" }
     }
 
+    # A build that stops halfway leaves the previous installer on disk under the
+    # same name. electron-builder stamps the app version into the setup's version
+    # resource, so the tag is checked against it here - before anything is
+    # created - instead of shipping last version's bytes under this one's name.
+    $setup = $Assets | Where-Object { $_ -like "*.exe" } | Select-Object -First 1
+    if ($setup -and $Tag -match '^v(\d+\.\d+\.\d+)') {
+        $want = $Matches[1]
+        $have = (Get-Item $setup).VersionInfo.ProductVersion
+        if ($have -ne $want) {
+            throw "installer is $have but the tag is $want - rebuild before releasing"
+        }
+    }
+
     # Release notes are markdown with newlines and non-ASCII punctuation. Passing
     # them as a bare string lets PowerShell mangle the request body, and the API
     # answers 404 rather than saying so. Encode the payload as UTF-8 bytes and

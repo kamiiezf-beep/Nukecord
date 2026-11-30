@@ -1434,7 +1434,15 @@ PINGS_RE = re.compile(r"(\d[\d,]*)\s+pings\b")
 # dict. Matching only the word "pings" left the headline stat at 0 after a live
 # nuke that sent 20.
 SENT_RE = re.compile(r"\bsent\s+(\d[\d,]*)\s+messages\b")
-WEBHOOK_SENT_RE = re.compile(r"\bdone\s*-\s*(\d[\d,]*)\s+webhook messages\b")
+# The modules separate the word from the count with an em dash, not a hyphen:
+# "done — 120 webhook messages". A hyphen-only pattern matched nothing and the
+# webhook module recorded zero on a live run that sent 120.
+DASH = "-\u2013\u2014"
+WEBHOOK_SENT_RE = re.compile(rf"\bdone\s*[{DASH}]\s*(\d[\d,]*)\s+webhook messages\b")
+# Loop prints its count per cycle as "cycle done — 3 channels, 12 messages".
+# The launcher sums the cycles and prints the total; this keeps the panel's own
+# count honest when it reads a standalone stream.
+MESSAGES_RE = re.compile(r"\b(\d[\d,]*)\s+messages\b")
 # The fleet launcher prints one table row per bot and then the sum. The rows
 # match "<n> pings", so the high-water mark below would stop at the busiest
 # single bot: ten bots that each sent 20 would read 20, not 200. The summary is
@@ -1487,6 +1495,9 @@ def parse_metrics(line: str) -> None:
     webhook = WEBHOOK_SENT_RE.search(line)
     if webhook:
         _bump("pings", _count(webhook.group(1)))
+    messages = MESSAGES_RE.search(line)
+    if messages:
+        _bump("pings", _count(messages.group(1)))
     total = TOTAL_PINGS_RE.search(line)
     if total:
         _bump("pings", _count(total.group(1)))

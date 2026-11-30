@@ -48,24 +48,35 @@ def parse_sets(pairs: list[str]) -> dict[str, str]:
 
 
 # The shapes the modules use to report what they sent. One line can match more
-# than one, so the maximum on the line is the count - never the sum.
+# than one, so the maximum on the line is the count - never the sum. The dash
+# is an em dash in the modules' own output ("done — 120 webhook messages").
+DASH = "-\u2013\u2014"
 COUNT_SHAPES = (
     re.compile(r"'pings':\s*(\d+)"),
     re.compile(r"'messages':\s*(\d+)"),
     re.compile(r"\bsent\s+(\d[\d,]*)\s+messages\b"),
-    re.compile(r"\bdone\s*-\s*(\d[\d,]*)\s+webhook messages\b"),
+    re.compile(rf"\bdone\s*[{DASH}]\s*(\d[\d,]*)\s+webhook messages\b"),
     re.compile(r"(\d[\d,]*)\s+pings\b"),
     re.compile(r"(\d[\d,]*)\s+messages\b"),
 )
+
+# Loop reports per cycle, not a running total: "cycle done — 3 channels, 12
+# messages". Summing those is the only way the total is the whole run.
+CYCLE_RE = re.compile(rf"\bcycle done\s*[{DASH}]\s*\d+\s+channels?,\s*(\d[\d,]*)\s+messages\b")
 
 # One high-water mark per bot. A bot reports its running total more than once
 # (a phase dict per step, a summary at the end), and only the last one is the
 # whole truth; summing every report would multiply the count by the lines.
 STATS: dict[str, int] = {}
+CYCLES: dict[str, int] = {}
 STATS_LOCK = threading.Lock()
 
 
 def note_counts(name: str, line: str) -> None:
+    cycle = CYCLE_RE.search(line)
+    if cycle:
+        with STATS_LOCK:
+            CYCLES[name] = CYCLES.get(name, 0) + int(cycle.group(1).replace(",", ""))
     best = 0
     for shape in COUNT_SHAPES:
         for raw in shape.findall(line):
@@ -75,6 +86,12 @@ def note_counts(name: str, line: str) -> None:
     with STATS_LOCK:
         if best > STATS.get(name, 0):
             STATS[name] = best
+
+
+def bot_totals() -> dict[str, int]:
+    """What each bot sent: its best running total, or the sum of its cycles."""
+    keys = set(STATS) | set(CYCLES)
+    return {key: max(STATS.get(key, 0), CYCLES.get(key, 0)) for key in sorted(keys)}
 
 
 def relay(name: str, proc: subprocess.Popen) -> None:
@@ -203,11 +220,12 @@ def main() -> int:
     # The panel's headline stat is a fleet number. Per-bot lines only give it
     # the busiest bot, so the launcher prints the sum the same way nuke_fleet
     # does and the parser reads it as the authoritative value.
-    if STATS:
+    totals = bot_totals()
+    if totals:
         print("", flush=True)
-        for key in sorted(STATS):
-            print(f"  {key:<20} {STATS[key]:>6,} pings", flush=True)
-        print(f"  total pings       : {sum(STATS.values()):,}", flush=True)
+        for key, value in totals.items():
+            print(f"  {key:<20} {value:>6,} pings", flush=True)
+        print(f"  total pings       : {sum(totals.values()):,}", flush=True)
     failed = [key for key, code in codes if code != 0]
     if failed:
         print(f"failed: {', '.join(failed)}", flush=True)

@@ -832,15 +832,18 @@ A.METRICS.update({"pings": 0, "bans": 0})
 for text, want in (
     ("[b1] [NUKE] sent 20 messages", 20),
     ("[b1] [WEBHOOK] done - 480 webhook messages", 480),
+    ("[b1] [WEBHOOK] done \u2014 120 webhook messages", 120),
     ("[b1] [OMEGA] flood: {'messages': 512, 'pings': 400, 'files': 4, 'failed': 0}", 512),
     ("[b1] [SUPER_NUKE] done - 240 pings, 0 failed", 240),
     ("[b1] [NUKE] sent 1,200 messages", 1200),
+    ("[b1] [LOOP] cycle done \u2014 3 channels, 12 messages", 12),
 ):
     A.METRICS["pings"] = 0
     A.parse_metrics(text)
     check(f"counted: {text[12:60]}", A.METRICS["pings"] == want, str(A.METRICS["pings"]))
 # The chip is a running high-water mark. A later phase that sent nothing must
 # not wipe the total a previous phase reported.
+A.METRICS["pings"] = 1200
 A.parse_metrics("[b1] [OMEGA] invites: {'invites': 0, 'deleted': 0}")
 A.parse_metrics("[b1] [OMEGA] purge: {'channels': 0, 'deleted': 0, 'failed': 0}")
 check("a smaller later count never lowers the chip", A.METRICS["pings"] == 1200,
