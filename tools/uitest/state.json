@@ -330,6 +330,24 @@
       "bots": "b1,b2",
       "pings": 0,
       "bans": 0
+    },
+    {
+      "id": "fixture-d",
+      "kind": "omega",
+      "argv": [
+        "nuke_fleet.py",
+        "--guilds",
+        "1574582874718609468"
+      ],
+      "started": 1795684000.0,
+      "ended": 1795684000.0,
+      "interrupted": true,
+      "code": null,
+      "guild": "1574582874718609468",
+      "dry_run": false,
+      "bots": "",
+      "pings": 0,
+      "bans": 0
     }
   ]
 }

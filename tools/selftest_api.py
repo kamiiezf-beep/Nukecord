@@ -695,6 +695,21 @@ check("a plain exit 1 is not a stop", A.read_history()[-1]["stopped"] is False,
       str(A.read_history()[-1].get("stopped")))
 A.write_history([])
 
+print("=== a row left open by a dead panel is marked interrupted ===")
+A.open_run(["nuke_fleet.py", "--guilds", "46"], "nuke")
+done = A.open_run(["nuke_fleet.py", "--guilds", "47"], "nuke")
+A.close_run(done, 0)
+check("one open row to repair", A.mark_interrupted_runs() == 1,
+      "repaired")
+saved = A.read_history()[-2]
+check("the open row is interrupted", saved.get("interrupted") is True, str(saved.get("interrupted")))
+check("it gets an end time", saved["ended"] >= saved["started"], str(saved.get("ended")))
+check("the finished row is untouched", A.read_history()[-1].get("interrupted") is None,
+      str(A.read_history()[-1].get("interrupted")))
+check("a second pass changes nothing", A.mark_interrupted_runs() == 0,
+      str(A.mark_interrupted_runs()))
+A.write_history([])
+
 for index in range(60):
     A.open_run(["nuke_fleet.py", "--guilds", str(index)], "nuke")
 check("the file is capped at the limit", len(A.read_history()) == A.HISTORY_LIMIT,

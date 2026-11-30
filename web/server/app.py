@@ -1285,6 +1285,28 @@ def close_run(row: dict | None, code: int, stopped: bool = False) -> None:
     write_history(rows)
 
 
+def mark_interrupted_runs() -> int:
+    """Stamp rows a dead panel left open.
+
+    The server owns every child it spawns, so a fresh process cannot have a
+    live run. A row with no end time is a panel that went away mid-run — left
+    alone it would paint "running" forever, which is the one thing it is not.
+    """
+    rows = read_history()
+    changed = 0
+    for row in rows:
+        if row.get("ended"):
+            continue
+        row.update({
+            "ended": float(row.get("started") or time.time()),
+            "interrupted": True,
+        })
+        changed += 1
+    if changed:
+        write_history(rows)
+    return changed
+
+
 def history_snapshot(limit: int = 12) -> list[dict]:
     rows = read_history()[-limit:]
     rows.reverse()
@@ -2859,6 +2881,9 @@ async def main() -> None:
     ap.add_argument("--host", default="127.0.0.1")
     args = ap.parse_args()
 
+    interrupted = mark_interrupted_runs()
+    if interrupted:
+        log(f"[history] {interrupted} run(s) interrupted by a restart", "warn")
     runner = web.AppRunner(build_app(), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, args.host, args.port)

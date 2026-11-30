@@ -231,7 +231,7 @@ async function main() {
 
   console.log("\n=== history: recent runs render from state ===");
   check("autopilot view opens", await showView("autopilot"));
-  check("three runs are listed", (await count(".run-row:not(.head)")) === 3,
+  check("four runs are listed", (await count(".run-row:not(.head)")) === 4,
     String(await count(".run-row:not(.head)")));
   const firstRun = await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[0].textContent');
   const secondRun = await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[1].textContent');
@@ -262,7 +262,7 @@ async function main() {
     /46 channels · 48 roles · 45 topics · 6 members · 230 pings sampled/.test(detail), detail);
   check("the detail names the guild and the id",
     /1574582874718609468/.test(detail) && /fixture-a/.test(detail), detail);
-  check("the row under it did not move", (await count(".run-row:not(.head)")) === 3,
+  check("the row under it did not move", (await count(".run-row:not(.head)")) === 4,
     String(await count(".run-row:not(.head)")));
   await d.click({ selector: ".run-row:not(.head)" });
   await sleep(250);
@@ -282,6 +282,21 @@ async function main() {
   const stoppedDetail = await d.evaluate('document.querySelector(".run-detail").textContent');
   check("the stopped row explains the ending",
     /you pressed Stop/.test(stoppedDetail) && /exit 1/.test(stoppedDetail), stoppedDetail);
+  await d.press("Escape");
+  await sleep(200);
+
+  // A panel that died mid-run leaves a row with no end. It must not claim to
+  // still be running — nothing is.
+  await d.evaluate('document.querySelectorAll(".run-row:not(.head)")[3].click()');
+  await sleep(250);
+  check("an interrupted run says interrupted", (await count(".run-row .interrupted")) === 1,
+    String(await count(".run-row .interrupted")));
+  const interruptedDetail = await d.evaluate('document.querySelector(".run-detail").textContent');
+  check("the interrupted row explains the ending",
+    /the panel closed before this run finished/.test(interruptedDetail), interruptedDetail);
+  check("an interrupted run never claims to be running",
+    !(await d.evaluate('document.querySelector("#run-history").textContent')).includes("running"),
+    await d.evaluate('document.querySelector("#run-history").textContent'));
   await d.press("Escape");
   await sleep(200);
 

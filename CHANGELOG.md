@@ -4,6 +4,28 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.5 — 2026-11-30
+
+A run the panel did not get to finish no longer claims to still be running.
+
+### Fixed
+
+- **a run left open by a dead panel showed "running" forever.** The server owns
+  every child it spawns, so a fresh process cannot have a live run. On startup,
+  `mark_interrupted_runs()` stamps any row with no end time as `interrupted`
+  and gives it an end, and the panel renders `interrupted` instead of a
+  duration and a code that never arrive. The detail says `the panel closed
+  before this run finished`. One log line names how many rows were repaired.
+
+### Tests
+
+- `selftest_api.py`: an open row is repaired once, gets an end time, a finished
+  row is untouched, and a second pass changes nothing.
+- UI suite: **266 checks**, including an interrupted row rendering `interrupted`
+  and the history never saying `running`.
+
+---
+
 ## 2.2.4 — 2026-11-30
 
 Pressing Stop is not a failure, and the panel no longer says it is.

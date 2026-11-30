@@ -306,7 +306,9 @@ stays a working command and the supervisor's own name in the config.
 - **Pings per cycle** — sparkline of the last cycles.
 - **Recent runs** — newest first, persisted to disk, survives a restart. Each
   row carries the exit code, and a run you stopped carries `stopped` instead of
-  a red code; open a row to see the argv and the ending.
+  a red code; open a row to see the argv and the ending. A row the panel never
+  finished writing is stamped `interrupted` on the next start, not left saying
+  `running`.
 
 Each cycle: `nuke_fleet.py` against the selected guilds, parse every
 `[OMEGA] <phase>: {...}` report, `verify.py` with a separate bot, and if the
