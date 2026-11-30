@@ -794,6 +794,13 @@ async function main() {
   check("and switching back sticks too",
     (await value("#mod-guild")) === modGuild, `${await value("#mod-guild")} vs ${modGuild}`);
 
+  // Refresh promised to re-read the fleet and the catalogue and had no handler.
+  await d.click({ selector: "#btn-modules-refresh" });
+  await sleep(700);
+  check("Refresh re-reads the fleet and says so",
+    (await toastLog()).some((line) => /fleet and catalogue re-read/.test(line)),
+    JSON.stringify(await toastLog()));
+
   console.log("\n=== modules: the field a card shows is the field it sends ===");
   check("super nuke shows its channel budget",
     (await value('[data-mod="super_nuke"][data-field="channels"]')) === "250",
@@ -974,6 +981,35 @@ async function main() {
   await sleep(800);
   const removeCall = (await recordedFor("/api/bots")).find((row) => row.body?.action === "remove");
   check("the removal names the key", removeCall?.body?.key === "b4", JSON.stringify(removeCall?.body));
+
+  console.log("\n=== no control is painted without a listener ===");
+  // The 2.2.2 bug and the Refresh button beside it were the same defect: static
+  // markup with no handler at all. Nothing in the suite could see it, because
+  // every check drove a control that worked. Ask the page directly.
+  const deadButtons = await d.evaluate(`(() => {
+    const listenersOf = (node, type) => {
+      try { return getEventListeners(node)[type] || []; } catch { return []; }
+    };
+    const wired = (node, type) => {
+      for (let cur = node; cur; cur = cur.parentNode) {
+        if (cur.nodeType !== 1) continue;
+        if (listenersOf(cur, type).length) return true;
+      }
+      return false;
+    };
+    const out = [];
+    for (const root of document.querySelectorAll(".view")) {
+      for (const el of root.querySelectorAll("button")) {
+        if (el.disabled) continue;
+        if (!wired(el, "click")) {
+          out.push(root.id.replace(/^view-/, "") + " " + (el.id ? "#" + el.id : el.textContent.replace(/\\s+/g, " ").trim().slice(0, 30)));
+        }
+      }
+    }
+    return JSON.stringify(out);
+  })()`, 30000, { commandLineAPI: true });
+  const dead = JSON.parse(deadButtons || "[]");
+  check("every button in every view has a click handler", dead.length === 0, dead.join(", "));
 
   console.log("\n=== console ===");
   const logs = await d.consoleLogs({ clear: false });

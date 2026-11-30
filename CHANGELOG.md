@@ -4,6 +4,39 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.3 — 2026-11-30
+
+Every button in the window now has a handler, and the suite can prove it.
+
+### Fixed
+
+- **the Refresh button in the Modules header did nothing.** It promised to
+  re-read the fleet and the module catalogue and had no `click` listener at all.
+  It now re-reads with `?force=1` and says so.
+- **`tools/brave-bridge/cdp-driver.cjs`** takes an options argument on
+  `evaluate()`, so a check can ask for the DevTools command-line API when it
+  needs `getEventListeners()`. Off by default — the page is driven like a hand
+  drives it, not like a debugger inspects it.
+
+### Added
+
+- **`tools/uitest/audit.cjs`** — walks every view and reports controls with no
+  listener on any ancestor. Buttons are strict (a dead button fails the audit);
+  inputs and selects are listed as advisory, because most are read when a button
+  in the same panel is pressed. Current state: **no dead buttons**, 22 advisory
+  fields.
+- **`tools/uitest/console-watch.cjs`** — reload the page and print every
+  exception. A top-level throw in `app.js` stops every binding after it, so the
+  symptom is always "the button does nothing" and never "the page is broken".
+- **`tools/uitest/eval-cmd.cjs`** — one expression with the command-line API on,
+  which is what `getEventListeners()` needs.
+- **the UI suite fails on a dead button.** It asks the page for every `button`
+  in every view and asserts each one has a click handler on itself or an
+  ancestor. That is the regression guard for the whole class, not just the two
+  that were found.
+
+---
+
 ## 2.2.2 — 2026-11-30
 
 The target picker in the Modules view now picks a target.

@@ -1597,6 +1597,14 @@ $("mod-guild").addEventListener("change", (event) => {
   renderModules();
 });
 
+// The Refresh button in the modules header had no handler either: it promised to
+// re-read the fleet and the catalogue and did nothing at all.
+$("btn-modules-refresh").addEventListener("click", async () => {
+  await boot(true);
+  await loadModules();
+  toast("fleet and catalogue re-read");
+});
+
 // The ten original attacks. Names, summaries, fields and defaults all come from
 // tools/modules.py, so a card here and the process it starts cannot disagree.
 async function loadModules() {

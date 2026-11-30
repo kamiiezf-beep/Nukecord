@@ -1,8 +1,8 @@
-# Nukecord — operator guide
+# Nukecord â€” operator guide
 
 This is the practical guide: install it, wire it to tokens, understand every
 field the panel shows, and know what each module does before you press the
-button. The architecture — governor, worker pool, omega pipeline internals — is
+button. The architecture â€” governor, worker pool, omega pipeline internals â€” is
 in `README.md`. This file is the tutorial that sits in front of it.
 
 ---
@@ -38,7 +38,7 @@ On first launch the app creates its home and seeds it:
 
 ```
 %APPDATA%\Nukecord\
-  config.json        live config — this is the file everything reads
+  config.json        live config â€” this is the file everything reads
   media\             attachment pool (seeded with the shipped files)
   cache\             guild icon cache
   harvest.json       operator (user) tokens
@@ -47,7 +47,7 @@ On first launch the app creates its home and seeds it:
 The installer ships a **clean seed**: empty tokens, empty bot cards, empty panel
 account, no file paths. Your credentials never leave your machine. If you built
 the installer yourself from a working checkout, `tools/selftest_seed.py` fails
-the build when the seed stops being clean — run it before you publish.
+the build when the seed stops being clean â€” run it before you publish.
 
 Replace the empty tokens (section 4).
 
@@ -87,17 +87,17 @@ target machine.
 
 ## 3. First run, in order
 
-1. **Settings → Accounts** — paste a *user* token. This is the operator
+1. **Settings â†’ Accounts** â€” paste a *user* token. This is the operator
    session; it is what the panel uses to list your guilds and what grants need.
    Bot tokens cannot list guilds a bot is not in.
-2. **Fleet** — paste each *bot* token, one card per bot, press **Re-check
+2. **Fleet** â€” paste each *bot* token, one card per bot, press **Re-check
    tokens**. A green card means the token authenticated and the bot's name and
    ID were read back. Red means invalid, or the bot was never invited.
-3. **Content** — set the brand (server name, about text, icon), the message
+3. **Content** â€” set the brand (server name, about text, icon), the message
    pools, and drop media in. **Save content**.
-4. **Deploy** — pick the server, tick the bots, press **Nuke**. Watch the log
+4. **Deploy** â€” pick the server, tick the bots, press **Nuke**. Watch the log
    strip: `msg/s`, pings, and the governor rate are live.
-5. **Verify** — read the server back from Discord's side and see what actually
+5. **Verify** â€” read the server back from Discord's side and see what actually
    landed.
 
 If a bot is not in the target server, invite it first:
@@ -117,11 +117,11 @@ Two kinds, and they are not interchangeable.
 | kind | what it can do | where it goes |
 |---|---|---|
 | **bot token** | everything the bot has permissions for: channels, roles, messages, bans, webhooks | Fleet view, one per card |
-| **user token** | list *your* guilds, read guild settings, act as you | Settings → Accounts, and `harvest.json` |
+| **user token** | list *your* guilds, read guild settings, act as you | Settings â†’ Accounts, and `harvest.json` |
 
 Resolution order for a module's token (`settings.get_token`):
 
-1. `BOT_TOKEN` or `NUKE_TOKEN` in the environment — set by the launcher for
+1. `BOT_TOKEN` or `NUKE_TOKEN` in the environment â€” set by the launcher for
    every child process
 2. the root `"token"` field in `config.json`
 3. a legacy `config.py` with `TOKEN`
@@ -142,17 +142,17 @@ hand while the app is closed. Unknown keys are preserved.
 |---|---|---|
 | `token` | string | fallback bot token (env wins) |
 | `server_name` | string | name a rebrand writes, max 100 |
-| `server_description` | string | guild "about" text — needs the `COMMUNITY` feature to store |
+| `server_description` | string | guild "about" text â€” needs the `COMMUNITY` feature to store |
 | `server_icon_path` | string | path to a png/jpg/gif/webp used as the guild icon |
 | `channel_name` | string | channel name template, max 100 |
 | `channel_topic` | string | channel topic template, max 1024 |
-| `channel_count` | int 1–250 | channels one module builds |
+| `channel_count` | int 1â€“250 | channels one module builds |
 | `keep_branding` | bool | leave the guild's own name and icon alone (section 9) |
 | `channel_messages` | list | pool for channel floods |
 | `dm_messages` | list | pool for DMs |
 | `webhook_messages` | list | pool for webhook floods |
 | `webhook_name` | string | webhook username template, default `omega-{rand}` |
-| `webhook_avatar` | string | **https URL only** — Discord will not accept a local file |
+| `webhook_avatar` | string | **https URL only** â€” Discord will not accept a local file |
 | `media` | list | attachment refs, https URLs or filenames in `media/` |
 | `speed_preset` | `normal` \| `fast` \| `max` | pacing and fan-out (section 7) |
 | `modules` | object | legacy GUI on/off flags |
@@ -190,34 +190,34 @@ concurrently never share an index.
 ```
 
 Reopening the app lands you where you left off: last server, last bot picks,
-last speed preset. **Settings → Forget** clears it.
+last speed preset. **Settings â†’ Forget** clears it.
 
 ---
 
 ## 6. The panel, view by view
 
-Keyboard: `1`–`7` switch views, `/` focuses the command box, `n` nukes, `v`
+Keyboard: `1`â€“`7` switch views, `/` focuses the command box, `n` nukes, `v`
 verifies.
 
 ### 6.1 Deploy
 
 The main event.
 
-- **Server grid** — every guild the operator account can see, with member and
+- **Server grid** â€” every guild the operator account can see, with member and
   channel counts. Search filters by name. **Refresh** re-reads the fleet.
-- **Bot selection** — tick which validated bots join the run. With none ticked
+- **Bot selection** â€” tick which validated bots join the run. With none ticked
   the panel falls back to the last selection, then to all validated bots.
-- **nuke all servers** — run against every guild instead of the picked one.
-- **dry run** — plan the whole run, touch nothing. Use it once before every
+- **nuke all servers** â€” run against every guild instead of the picked one.
+- **dry run** â€” plan the whole run, touch nothing. Use it once before every
   unfamiliar config.
-- **Stat strip** — `messages / s`, `bans / s`, `pings sent`, `rate limit`
+- **Stat strip** â€” `messages / s`, `bans / s`, `pings sent`, `rate limit`
   (governor rps, live), `phase` (which omega phase is running).
-- **Nuke** — launches the fleet. While a run is active the button becomes
+- **Nuke** â€” launches the fleet. While a run is active the button becomes
   **Stop**, which kills the process tree.
-- **Verify** — one read-back of the picked server: channels, roles, topics,
+- **Verify** â€” one read-back of the picked server: channels, roles, topics,
   icon, and how many recent messages carry `@everyone`. The result is stored in
   `/api/state.verify` and survives a reload.
-- **Verify all** — same, one server at a time, across the fleet.
+- **Verify all** â€” same, one server at a time, across the fleet.
 
 A clean single-guild Nuke triggers an automatic read-back when the child exits,
 so a green exit code is never the last word. The manual button is the same
@@ -230,18 +230,18 @@ Every original attack, one card each, under the name it shipped with: **Nuke**,
 **Mass DM**, **Webhook Spam**, **Clean Exit**, **Omega**. Hover a card head or a
 field for the full description.
 
-- **Server** — scope the run to one server, or leave it on *every server the
+- **Server** â€” scope the run to one server, or leave it on *every server the
   fleet is in*. The picked id is passed to the launcher as `GUILD_IDS`, so a
   click can never escape the server you picked.
-- **Bots** — the chips under the scope bar. All ticked by default; untick one
+- **Bots** â€” the chips under the scope bar. All ticked by default; untick one
   and it sits the run out.
-- **Fields** — each card shows only the knobs that module reads, with the
+- **Fields** â€” each card shows only the knobs that module reads, with the
   engine's own bounds (`min` / `max` in the input). A value past the ceiling is
   clamped before it reaches the child, never after.
-- **Run** — opens the spec (`target`, `bots`, every field), then starts
+- **Run** â€” opens the spec (`target`, `bots`, every field), then starts
   `tools/run_module.py`, which spawns one child per bot. Stop still kills the
   whole tree, because the launcher is the single child the control plane owns.
-- **dry run** — the switch in the scope bar. While it is on, the note reads
+- **dry run** â€” the switch in the scope bar. While it is on, the note reads
   `dry run`, the spec says *plan only, nothing is sent*, and Run passes
   `--dry-run` to the launcher: it prints the argv it would have started and
   exits without a token being used. Arm it once before an unfamiliar config.
@@ -252,88 +252,88 @@ field for the full description.
 
 Everything a run says, wears, and attaches.
 
-- **Brand** — server name, about text, icon / banner / splash paths.
+- **Brand** â€” server name, about text, icon / banner / splash paths.
   **Pull from Discord** fills the fields from the picked server; **Apply now**
   pushes them immediately (this is a live edit, not a saved value).
-  Banner and splash need boost tier 2 — on an unboosted guild Discord accepts
+  Banner and splash need boost tier 2 â€” on an unboosted guild Discord accepts
   the edit and keeps nothing, so the field reports `unset`.
-- **branding during runs** — `rewrite name + icon every run` or `keep the
+- **branding during runs** â€” `rewrite name + icon every run` or `keep the
   server's own name + icon`. This is `keep_branding` (section 9).
-- **Message pools** — one message per line. Channel, webhook, and DM pools are
+- **Message pools** â€” one message per line. Channel, webhook, and DM pools are
   separate. Counts next to each label are live.
-- **webhook name / avatar / attach every** — one identity per webhook (not per
+- **webhook name / avatar / attach every** â€” one identity per webhook (not per
   message); avatar must be an https URL; `attach every N` puts one pooled file
   on every Nth send, `0` is text only.
-- **Media** — drag a file onto the drop zone, or paste a URL and **Add URL**
+- **Media** â€” drag a file onto the drop zone, or paste a URL and **Add URL**
   (reference) / **Grab** (download into `media/`). See section 10.
-- **Send test** — sends exactly one message with one pooled file to the picked
+- **Send test** â€” sends exactly one message with one pooled file to the picked
   server. The cheapest way to prove the token, the pool and the attachment path
   all work before a real run.
-- **Save content** — writes to `config.json`. Nothing here takes effect until
+- **Save content** â€” writes to `config.json`. Nothing here takes effect until
   saved, except **Apply now** and **Send test**, which are immediate by design.
 
 ### 6.4 Fleet
 
 One card per bot: avatar, name, application ID, guild count, health dot.
 
-- **Add a bot token** — paste a token, **Add bot** identifies it against
+- **Add a bot token** â€” paste a token, **Add bot** identifies it against
   `/users/@me`, writes it to `config.json` with its application id, and hands
   you the invite URL. Accept that link in the server and the guild appears in
-  Deploy on the next hydrate — no operator account needed. A user token is
+  Deploy on the next hydrate â€” no operator account needed. A user token is
   refused here with the reason, because every module identifies as a bot.
-- **Invite / Check / Remove** on every card — open the invite URL, re-validate
+- **Invite / Check / Remove** on every card â€” open the invite URL, re-validate
   the token and count its servers, or delete it from `config.json` (with a
   confirm; nothing is sent to Discord, the bot stays in the server).
-- **Re-check tokens** — validates every token against `/users/@me` and reads
+- **Re-check tokens** â€” validates every token against `/users/@me` and reads
   back the bot's name, ID and guild list.
-- **Speed preset** — four cards, see section 7.
+- **Speed preset** â€” four cards, see section 7.
 
 ### 6.5 Loop
 
-Nuke → verify → heal → sleep → repeat. The view is titled **Loop**; `autopilot`
+Nuke â†’ verify â†’ heal â†’ sleep â†’ repeat. The view is titled **Loop**; `autopilot`
 stays a working command and the supervisor's own name in the config.
 
-- **Arm / stop** — the big switch. While armed the supervisor keeps the loop
+- **Arm / stop** â€” the big switch. While armed the supervisor keeps the loop
   alive across a crash, a quota wall, or a backend restart.
-- **Stats** — cycles completed, last cycle duration, last ping count, how many
+- **Stats** â€” cycles completed, last cycle duration, last ping count, how many
   cycles verified clean, seconds until the next cycle, egress mode.
-- **Cycle target** — `0` means run until stopped. Any other number stops after
+- **Cycle target** â€” `0` means run until stopped. Any other number stops after
   that many cycles.
-- **Reset counters** — clears the displayed stats, not the run.
-- **Pings per cycle** — sparkline of the last cycles.
-- **Recent runs** — newest first, persisted to disk, survives a restart.
+- **Reset counters** â€” clears the displayed stats, not the run.
+- **Pings per cycle** â€” sparkline of the last cycles.
+- **Recent runs** â€” newest first, persisted to disk, survives a restart.
 
 Each cycle: `nuke_fleet.py` against the selected guilds, parse every
 `[OMEGA] <phase>: {...}` report, `verify.py` with a separate bot, and if the
 guild does not match the config, a heal pass (rebrand + purge + create + flood)
-and a second verify. Threads are skipped by default — every cycle purges them at
+and a second verify. Threads are skipped by default â€” every cycle purges them at
 the top, so creating them buys nothing.
 
 ### 6.6 Log
 
 Live stream of everything the engine prints.
 
-- **Filter** — substring match, case-insensitive. `filter <text>` in the command
+- **Filter** â€” substring match, case-insensitive. `filter <text>` in the command
   box does the same thing.
-- **auto-scroll** — follow the tail. Turn it off to read while a run writes.
-- **Export** — download every line this session printed.
-- **Clear** — clears the view, not the file on disk.
+- **auto-scroll** â€” follow the tail. Turn it off to read while a run writes.
+- **Export** â€” download every line this session printed.
+- **Clear** â€” clears the view, not the file on disk.
 
 ### 6.7 Settings
 
-- **Accounts** — operator user tokens. Add, switch, remove. The account chip in
+- **Accounts** â€” operator user tokens. Add, switch, remove. The account chip in
   the top bar is the same list.
-- **Pipeline budget** — `channels`, `messages / channel`, `channel concurrency`.
+- **Pipeline budget** â€” `channels`, `messages / channel`, `channel concurrency`.
   Applies to the next run. Values are clamped to the range the engine actually
-  runs (1–500, 1–100, 1–40) and the inputs adopt the clamped echo.
-- **Server settings** — verification level, explicit content filter, default
+  runs (1â€“500, 1â€“100, 1â€“40) and the inputs adopt the clamped echo.
+- **Server settings** â€” verification level, explicit content filter, default
   notifications, AFK timeout, locale. **Read from Discord** fills them,
   **Apply settings** pushes them and grades each field by read-back.
-- **Remembered state** — what is persisted, the config path, and **Forget**.
+- **Remembered state** â€” what is persisted, the config path, and **Forget**.
 
 ### 6.8 Command box
 
-Top bar, `›`. Typing opens a dropdown under the box: every command and every
+Top bar, `â€º`. Typing opens a dropdown under the box: every command and every
 module, with its description on the right. `Up`/`Down` moves, `Tab` completes
 the name, `Enter` runs the highlighted row, `Escape` closes it. Typing `purge`
 finds **Total Purge**; typing a module name opens its card and its spec.
@@ -353,7 +353,7 @@ does it run. Nothing executes from free text without you seeing the plan.
 
 ## 7. Speed presets
 
-Four cards, three engine presets. The cards set the *budget* (channels ×
+Four cards, three engine presets. The cards set the *budget* (channels Ã—
 messages); the engine preset sets the *pacing and fan-out*.
 
 | card | channels | messages | engine preset | note |
@@ -390,7 +390,7 @@ logs the preset it is actually using at startup:
 | `super_flood_concurrency` | 32 | 64 | 100 | super-nuke flood workers |
 | `loop_concurrency` | 8 | 16 | 32 | loop wipe workers |
 | `guild_concurrency` | 2 | 4 | 8 | guilds in parallel |
-| `create_concurrency` | 1 | 1 | 1 | channel creates in parallel — **always 1**, see below |
+| `create_concurrency` | 1 | 1 | 1 | channel creates in parallel â€” **always 1**, see below |
 | `create_delay` | 1.0 | 0.5 | 0.25 | seconds between creates |
 | `create_backoff` | 6.0 | 4.0 | 2.5 | pause after a refused create |
 | `cycle_sleep` | 4.0 | 1.5 | 0.0 | seconds between loop cycles |
@@ -431,7 +431,7 @@ is the difference between 250 channels and one.
 Measured after all three fixes: **250 of 250 channels, zero failures, 160 s** on
 one bot, and **63 s** across a four-bot fleet.
 
-`create_concurrency` stays at 1 on every preset — parallel creates buy nothing
+`create_concurrency` stays at 1 on every preset â€” parallel creates buy nothing
 and cost the bucket. The dial that matters is `create_delay`.
 
 An explicit number in the config always beats the preset: if you type
@@ -447,7 +447,7 @@ Each module is a standalone process. The launcher passes `BOT_TOKEN`,
 `core` and `settings` and runs its own gateway client.
 
 The panel does not spawn modules directly. **Modules** posts to `/api/module`,
-which starts `tools/run_module.py` — one child, one process per bot, `[b1]`
+which starts `tools/run_module.py` â€” one child, one process per bot, `[b1]`
 prefixed output relayed into the log. That keeps the control plane's
 one-child-per-run rule and its tree-kill, while every bot still gets its own
 token and its own index. The same launcher runs from a terminal:
@@ -463,12 +463,12 @@ python tools\run_module.py --module loop --set cycles=1 --dry-run
 | `nuke` | `functions/nuke.py` | wipe, rebuild, flood | `channel_count`, `messages_per_channel` |
 | `super_nuke` | `functions/super_nuke.py` | multi-bot channel saturation | `SN_*` env, `BOT_COUNT` |
 | `purge` | `functions/purge.py` | wipe, rebrand, ban wave, lockdown | `LOCKDOWN_CYCLES` |
-| `silent` | `functions/silent.py` | mass ban, no channel noise | — |
+| `silent` | `functions/silent.py` | mass ban, no channel noise | â€” |
 | `dm` | `functions/dm.py` | mass DM with embed rotation | `dm_messages` |
 | `webhook` | `functions/webhook.py` | webhook create / spam / delete | `webhook_burst` |
 | `chaos` | `functions/chaos.py` | all-permissions role injection | `chaos_concurrency` |
 | `loop` | `functions/loop.py` | endless wipe / rebuild / flood | `LOOP_CYCLES` |
-| `clean` | `functions/clean.py` | leave every guild | — |
+| `clean` | `functions/clean.py` | leave every guild | â€” |
 
 `LOOP_CYCLES` and `LOCKDOWN_CYCLES` are environment bounds for testing: unset
 means forever, `1` means one pass then a clean exit. That is how the endless
@@ -476,20 +476,20 @@ modules are testable at all.
 
 ### 8.1 Omega
 
-The pipeline, in order. Every phase is independently fatal — one failing phase
+The pipeline, in order. Every phase is independently fatal â€” one failing phase
 does not abort the rest.
 
 | phase | action | gate |
 |---|---|---|
 | `rebrand` | name, icon, description, verification off, filter off, all-message notifications | `keep_branding` skips name + icon |
-| `invites` | delete every active invite | — |
-| `roles` | delete roles under the bot's top role, optionally create admin roles | — |
-| `emoji` | delete every emoji and sticker | — |
-| `purge` | delete every channel and thread | — |
-| `create` | top up to `omega.channels` — only the missing count | — |
-| `flood` | `messages_per_channel` per channel, with mentions | — |
-| `webhooks` | create webhook(s), burst, delete | — |
-| `threads` | `thread_budget` public threads fleet-wide, sequential | — |
+| `invites` | delete every active invite | â€” |
+| `roles` | delete roles under the bot's top role, optionally create admin roles | â€” |
+| `emoji` | delete every emoji and sticker | â€” |
+| `purge` | delete every channel and thread | â€” |
+| `create` | top up to `omega.channels` â€” only the missing count | â€” |
+| `flood` | `messages_per_channel` per channel, with mentions | â€” |
+| `webhooks` | create webhook(s), burst, delete | â€” |
+| `threads` | `thread_budget` public threads fleet-wide, sequential | â€” |
 | `ban` | ban every non-admin member | `ban_members` |
 | `god` | create an all-permissions role, grant to survivors | `god_role` |
 | `dm` | DM every non-bot member | `mass_dm` |
@@ -543,15 +543,15 @@ times the messages in every channel.
 
 N bots in one guild, each with a slice of the channel budget.
 
-- `SN_CHANNELS` — total channel budget, default 250
-- `SN_SECONDS` — burst length; `0` floods until stopped
-- `SN_CONCURRENCY` — create/clear workers
-- `SN_FLOOD_CONCURRENCY` — channels written at once
-- `BOT_MESSAGES` — pool, `||` separated
+- `SN_CHANNELS` â€” total channel budget, default 250
+- `SN_SECONDS` â€” burst length; `0` floods until stopped
+- `SN_CONCURRENCY` â€” create/clear workers
+- `SN_FLOOD_CONCURRENCY` â€” channels written at once
+- `BOT_MESSAGES` â€” pool, `||` separated
 
 Order is deliberate: snapshot, clear, settle, claim, flood. Clear and claim are
 serialised because a previous run's `snuke-XXX` channels are still present while
-the deletes are in flight — counting them as "already made" and then deleting
+the deletes are in flight â€” counting them as "already made" and then deleting
 them leaves the guild empty. The settle (`create_settle`, default 8 s) is what
 keeps the create route open: a mass delete followed immediately by creates
 answers `429 retry_after: 86400` after the first one. Measured live, 250/250
@@ -574,7 +574,7 @@ pass spends its attempts on 404s and floods into ghosts.
 `lockdown_sleep` until `LOCKDOWN_CYCLES` (or forever). `silent` is the ban wave
 without channel noise.
 
-Both skip channels Discord refuses to delete on a community guild — the rules
+Both skip channels Discord refuses to delete on a community guild â€” the rules
 channel and the public-updates channel answer `50074` instead of going away.
 `core.undeletable_channel_ids()` names them up front so the pass does not burn a
 request and a retry on each.
@@ -582,7 +582,7 @@ request and a retry on each.
 ### 8.5 DM / Webhook / Chaos
 
 `dm` messages every non-bot member with the DM pool, rotating embeds. It cannot
-message a user who shares no guild with the bot — Discord answers
+message a user who shares no guild with the bot â€” Discord answers
 `50278 Cannot send messages to this user due to having no mutual guilds`. That
 is a Discord rule, not a bug; the module reports `0 sent, 1 failed` and moves on.
 
@@ -602,14 +602,14 @@ alone. Every rebrand path honours it: `nuke`, `purge`, `loop`, and omega's
 `phase_rebrand`. The log says so:
 
 ```
-[NUKE] branding kept — keep_branding is on
+[NUKE] branding kept â€” keep_branding is on
 ```
 
-Everything else still happens — channels are wiped and rebuilt, messages flood,
+Everything else still happens â€” channels are wiped and rebuilt, messages flood,
 roles change. Only the identity is held. Use it when you want the attack without
 the defacement, or when the icon is one you cannot put back.
 
-Panel equivalent: **Content → branding during runs → keep the server's own name
+Panel equivalent: **Content â†’ branding during runs â†’ keep the server's own name
 + icon**.
 
 ---
@@ -633,7 +633,7 @@ Limits, enforced at load:
 | total pool | 64 MiB |
 
 Files dropped into `media/` are picked up even if they are not listed in
-`config.json` — the directory is the second source. Names listed in the config
+`config.json` â€” the directory is the second source. Names listed in the config
 are tried first.
 
 **Magic bytes win over extensions.** A file named `240.png` that is actually a
@@ -648,7 +648,7 @@ attachment shows as a broken image. A URL that 404s or exceeds the size cap is
 logged and skipped; one bad ref never stops the run.
 
 `attach_every` decides how often a file rides along: `0` is text only, `1` is
-every message, `N` is one in every N. It is per module — channel floods, webhook
+every message, `N` is one in every N. It is per module â€” channel floods, webhook
 bursts and threads each read it.
 
 ---
@@ -665,7 +665,7 @@ Two modes, one difference: **manual verify looks, automatic verify claims.**
 Both read from Discord's side: guild name, icon hash, description, channel
 count, channel topics, role count, and a sample of the most recent messages
 counting how many carry `mention_everyone`. A run that exits 0 but left no
-ping-flagged messages is a failed run — that is the case this catches.
+ping-flagged messages is a failed run â€” that is the case this catches.
 
 `POST /api/verify` returns **409** while another verification is in flight, so
 two readers cannot race each other into a wrong answer. The last result lives in
@@ -685,7 +685,7 @@ The backend binds `127.0.0.1` only. Every route is JSON in, JSON out.
 
 | method | route | purpose |
 |---|---|---|
-| GET | `/api/health` | `{ok, pid, version}` — liveness only |
+| GET | `/api/health` | `{ok, pid, version}` â€” liveness only |
 | GET | `/api/state` | the whole panel state |
 | GET | `/api/stream` | server-sent events: log lines and state deltas |
 | POST | `/api/panel` | remembered UI state (last guild, picks, toggles) |
@@ -694,7 +694,7 @@ The backend binds `127.0.0.1` only. Every route is JSON in, JSON out.
 | GET | `/api/settings/guild` | read a guild's switches |
 | POST | `/api/settings/guild` | apply switches, grade by read-back |
 | GET | `/api/media` | list the pool |
-| POST | `/api/media` | upload a file — raw body, name in `?name=` |
+| POST | `/api/media` | upload a file â€” raw body, name in `?name=` |
 | DELETE | `/api/media` | remove a ref |
 | GET | `/api/media/raw` | serve one pooled file |
 | POST | `/api/media/fetch` | download a URL into `media/` |
@@ -704,7 +704,7 @@ The backend binds `127.0.0.1` only. Every route is JSON in, JSON out.
 | POST | `/api/brand` | apply brand now, graded |
 | POST | `/api/nuke` | launch a fleet run |
 | GET | `/api/modules` | the module catalogue, the roster, and every reachable server |
-| POST | `/api/module` | run one module — `{module, bots, guild \| all: true, values, dry_run}` |
+| POST | `/api/module` | run one module â€” `{module, bots, guild \| all: true, values, dry_run}` |
 | POST | `/api/bots` | `add` / `remove` / `probe` / `invite` a bot token |
 | POST | `/api/autopilot` | arm / disarm the loop |
 | POST | `/api/supervisor` | cycle target, reset counters |
@@ -727,7 +727,7 @@ ok, panel, accounts, bots, guilds, config_path, omega, content,
 hydrated_at, run, metrics, supervisor, verify, runs
 ```
 
-Example — read the state and check the effective preset:
+Example â€” read the state and check the effective preset:
 
 ```powershell
 $s = Invoke-RestMethod http://127.0.0.1:8765/api/state
@@ -745,20 +745,20 @@ the way it does.
 | limit | observed behaviour | how Nukecord handles it |
 |---|---|---|
 | global | 50 req/s per token | governor sits at 48, `NUKE_RPS` overrides |
-| channel create | 429 with `retry_after` ≈ 86 000 s, route really open in < 1 s | `create_settle` after a wipe, shared probe window, `create_delay` |
+| channel create | 429 with `retry_after` â‰ˆ 86 000 s, route really open in < 1 s | `create_settle` after a wipe, shared probe window, `create_delay` |
 | channel delete | generous, parallel | `nuke_concurrency` / `purge_concurrency` |
 | per-channel send | 5 messages / 5 s per token | `flood_concurrency` spreads across channels |
 | webhook create | ~2 per guild per 10 min | `omega.webhooks` is a fleet budget |
 | thread create | guild bucket, minute-long 429s | `thread_budget`, sequential, abort after 3 misses |
 | guild PATCH | tight bucket | `rebrand_delay` |
 | community channels | rules + public-updates refuse deletion (`50074`) | skipped and named in the log |
-| DM | no mutual guild → `50278` | reported as a failed target, not retried |
+| DM | no mutual guild â†’ `50278` | reported as a failed target, not retried |
 | guild "about" | only stores with the `COMMUNITY` feature | reported `skipped`, not counted as a failure |
 | banner / splash | need boost tier 2 | reported `unset` |
 | default notifications | absent from some guild read-backs | graded `not reported` |
 
 The pattern behind all of it: **a 429 whose `retry_after` is measured in hours
-is a wall, not a delay — and often not even that.** Two things are true at once
+is a wall, not a delay â€” and often not even that.** Two things are true at once
 and both matter:
 
 - **The advertised number is fiction on channel create.** The route answers
@@ -806,7 +806,7 @@ python tools/sandbox.py diff --guild <id> --config NukeBotConfig\config.json
 Two things worth knowing:
 
 1. **The icon is stored as bytes, not just a hash.** Discord drops an icon asset
-   the moment the guild is re-iconed — the old hash 404s on the CDN forever. A
+   the moment the guild is re-iconed â€” the old hash 404s on the CDN forever. A
    snapshot that stored only the hash could not put the picture back. This was
    learned the hard way; see section 17.
 2. **Restore cannot resurrect a deleted channel's message history.** It rebuilds
@@ -847,8 +847,23 @@ node tools/uitest/run.cjs             # drives the real UI in Brave on :9333
 
 `tools/uitest/mock.cjs` serves `web/ui` plus a recorded `/api/state` and answers
 every route `app.js` calls, so the UI is driven end to end without an engine, a
-token, or a child process. Real input goes through CDP — what the test clicks is
+token, or a child process. Real input goes through CDP â€” what the test clicks is
 what a hand clicks.
+
+Three smaller tools sit beside it, all pointed at whatever is listening on
+`:9333`:
+
+```powershell
+node tools/uitest/audit.cjs           # every control, and whether anything listens
+node tools/uitest/console-watch.cjs   # reload, then print every exception
+node tools/uitest/probe.cjs 9333 "document.title"
+node tools/uitest/eval-cmd.cjs 9333 "@expr.js"
+```
+
+`audit.cjs` is the one that pays for itself: a button with no click listener
+anywhere on its path is a control the operator can press and nothing happens, and
+no ordinary test notices â€” every check drives a control that works. Two of those
+shipped before the audit existed. The UI suite now fails on a dead button.
 
 Live tests, against the sandbox guild only:
 
@@ -883,9 +898,9 @@ a real rate limit from a client-side one: `serial` (one create at a time),
 | `N call(s) abandoned` in the log | a bucket stayed closed through both probes | wait a minute and re-run; the phase stops instead of burning its budget |
 | guild icon 404s after a re-icon | Discord dropped the asset | restore from a snapshot that stored `icon_b64` |
 | `0 sent, N failed` on DM | no mutual guild | expected; not retryable |
-| `no targets` on silent/ban | every non-bot member is admin | expected — a bot cannot ban above itself |
+| `no targets` on silent/ban | every non-bot member is admin | expected â€” a bot cannot ban above itself |
 | `no human members` on chaos | the guild holds only bots | expected; the god role goes to humans only |
-| `not in <id> — nothing to do` | that bot is not in the picked server | expected; the scope line names it instead of closing in silence |
+| `not in <id> â€” nothing to do` | that bot is not in the picked server | expected; the scope line names it instead of closing in silence |
 | channels vanish but no flood | flood phase found no sendable channel | check `messages_per_channel` and the pool |
 | webhook avatar rejected | local path instead of https URL | use an https URL |
 | `banner: unset` / `splash: unset` | guild has no boost tier 2 | expected |
@@ -902,11 +917,11 @@ a real rate limit from a client-side one: `serial` (one create at a time),
 Recorded plainly so nobody re-discovers them:
 
 - **Guild icons are not recoverable after a re-icon unless you stored the
-  bytes.** The sandbox guild's original icon (`8fc0ac8e…`) is gone: Discord
+  bytes.** The sandbox guild's original icon (`8fc0ac8eâ€¦`) is gone: Discord
   404s every extension and size, and the deploy cache entry is a 490-byte error
   page. `sandbox.py` now stores `icon_b64` for exactly this reason.
 - **A 250-channel rebuild in one run is possible now.** It was not, for three
-  reasons that all lived in the client rather than the server; see §7. Measured
+  reasons that all lived in the client rather than the server; see Â§7. Measured
   after the fix: 250/250 in 160 s on one bot, 63 s across four.
 - **Message history does not come back.** Restore rebuilds structure, not
   content.
@@ -958,7 +973,7 @@ tools/uitest/              CDP-driven UI suite
 
 | key | action |
 |---|---|
-| `1`–`6` | switch view |
+| `1`â€“`6` | switch view |
 | `/` | focus the command box |
 | `n` | nuke |
 | `v` | verify |
@@ -974,13 +989,13 @@ Command box words: `nuke`, `verify`, `auto`, `autopilot`, `stop`, `refresh`,
 
 ## 20. Publishing a release
 
-The installer is not in the repo — it is 100 MB and gitignored. It is built
+The installer is not in the repo â€” it is 100 MB and gitignored. It is built
 locally and attached to a GitHub Release.
 
 ```powershell
 # 1. prove the tree before you ship it
-python tools/selftest_all.py                     # 9/9, includes selftest_seed
-node tools/uitest/run.cjs                        # 185 checks, needs Brave on :9333
+python tools/selftest_all.py                     # 11/11, includes selftest_seed
+node tools/uitest/run.cjs                        # 261 checks, needs Brave on :9333
 
 # 2. build the installer from the current checkout
 cd web/electron
@@ -988,7 +1003,7 @@ npm run dist                                     # -> web/dist-web/Nukecord-Setu
 ```
 
 If the build dies with `EBUSY: resource busy or locked ... Nukecord.exe`, Windows
-Defender is scanning the freshly written 188 MB binary. Nothing is holding it —
+Defender is scanning the freshly written 188 MB binary. Nothing is holding it â€”
 wait a few seconds, delete `web/dist-web` and run `npm run dist` again. A stale
 `Nukecord.exe` from a previous test launch does the same thing; close it first.
 
@@ -997,11 +1012,11 @@ while extracting `winCodeSign`, that is `signAndEditExecutable: true` pulling
 electron-builder's signing toolkit. Its archive holds macOS `.dylib` symlinks
 that Windows refuses to create without Developer Mode, the extraction counts as
 failed, and electron-builder re-downloads into a **new hash directory** on every
-attempt — so pre-extracting the cache does not fix it either.
+attempt â€” so pre-extracting the cache does not fix it either.
 
 The flag exists to do two jobs: sign, and rewrite the exe's version resource.
 There is no cert, so signing is dead weight, and turning the flag off also turns
-off the rewrite — which is why the installed app reported "GitHub, Inc. /
+off the rewrite â€” which is why the installed app reported "GitHub, Inc. /
 Electron 33.4.11" in Task Manager. `web/electron/stamp-exe.cjs` does the rewrite
 on its own through `rcedit`, wired in as `build.afterPack`, so it runs after the
 app directory is packed and before NSIS builds the installer:
@@ -1023,10 +1038,10 @@ python -c "import json;d=json.load(open(r'web/dist-web/win-unpacked/resources/se
 **The seed rule.** `web/electron/seed/` is the only config the installer ships.
 It holds no tokens, no bot cards, no panel account and no file paths. It used to
 be `NukeBotConfig/config.json`, which meant every download carried the
-developer's live tokens — `tools/selftest_seed.py` now fails the suite if the
+developer's live tokens â€” `tools/selftest_seed.py` now fails the suite if the
 build points back at the live config or the seed regains a credential.
 
-Then publish. `gh` is not required — `tools/release.ps1` talks to the REST API
+Then publish. `gh` is not required â€” `tools/release.ps1` talks to the REST API
 directly and takes the same token `tools/push.ps1` uses:
 
 ```powershell
@@ -1040,14 +1055,14 @@ It creates the release, or patches it if the tag already exists, deletes the old
 asset and uploads the new one, then checks the uploaded byte count against the
 file on disk. Re-running it on the same tag is safe, so a rebuild does not need a
 new version number. Write the notes as a markdown file under
-`tools/release-notes/` — passing a long multi-line string on the command line
+`tools/release-notes/` â€” passing a long multi-line string on the command line
 mangles the request body and GitHub answers 404.
 
 The release goes to `kamiiezf-beep/Nukecord` (the writable fork), not upstream.
 
 The installer is unsigned, so Windows SmartScreen shows "Unknown publisher" on
-first run — **More info → Run anyway**. Signing needs a code-signing certificate;
+first run â€” **More info â†’ Run anyway**. Signing needs a code-signing certificate;
 `signAndEditExecutable` is off in `web/electron/package.json` until there is one.
 
-Uninstalling does **not** delete `%APPDATA%\Nukecord` — config, media and run
+Uninstalling does **not** delete `%APPDATA%\Nukecord` â€” config, media and run
 history stay put, so a reinstall picks up where you left off.

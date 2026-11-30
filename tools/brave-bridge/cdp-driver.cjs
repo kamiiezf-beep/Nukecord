@@ -383,11 +383,20 @@ function snapshotScript(maxText) {
   })()`;
 }
 
-async function evaluate(expression, timeoutMs = 30000) {
+async function evaluate(expression, timeoutMs = 30000, options = {}) {
   const session = await ensureSession();
   const result = await session.send(
     "Runtime.evaluate",
-    { expression, returnByValue: true, awaitPromise: true, userGesture: true },
+    {
+      expression,
+      returnByValue: true,
+      awaitPromise: true,
+      userGesture: true,
+      // DevTools' getEventListeners() only exists when this is on. Off by
+      // default: the page should be driven like a hand drives it, not like a
+      // debugger inspects it.
+      includeCommandLineAPI: options.commandLineAPI === true,
+    },
     timeoutMs,
   );
   if (result.exceptionDetails) {
