@@ -71,7 +71,7 @@ async def flood_channel(channel: discord.TextChannel) -> int:
         result = await call(send_one, label=TAG)
         if result is not FAILED:
             sent += 1
-    await call(lambda: hook.delete(), label=TAG)
+    await call(lambda: hook.delete(), label=TAG, gone_ok=True)
     return sent
 
 

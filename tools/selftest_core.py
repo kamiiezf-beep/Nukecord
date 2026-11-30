@@ -223,6 +223,33 @@ async def test_call() -> None:
     check("call treats NotFound as terminal", await call(notfound) is FAILED)
     check("call does not retry NotFound", calls["n"] == 1, str(calls["n"]))
 
+    # Deleting a channel takes its threads with it, so the thread deletes then
+    # answer 404 for something that is already gone - the goal state, not a
+    # failure. gone_ok says so; a refusal is still a refusal.
+    calls["n"] = 0
+
+    async def already_gone() -> None:
+        calls["n"] += 1
+        raise _http(404)
+
+    check("gone_ok turns a 404 into GONE", await call(already_gone, gone_ok=True) is core.GONE)
+    check("gone_ok does not retry either", calls["n"] == 1, str(calls["n"]))
+    check("GONE is truthy", bool(core.GONE) is True)
+
+    async def refused_gone_ok() -> None:
+        raise _http(403)
+
+    check("gone_ok does not forgive a Forbidden",
+          await call(refused_gone_ok, gone_ok=True) is FAILED)
+
+    async def work(item: int) -> None:
+        raise _http(404)
+
+    ok, failed = await bounded_map(
+        lambda item: call(lambda: work(item), gone_ok=True), [1, 2, 3], concurrency=2, progress_every=0
+    )
+    check("a wipe counts an absent channel as done", (ok, failed) == (3, 0), f"{ok}/{failed}")
+
     # A silent FAILED leaves the panel saying "1 failed" with no reason. The
     # first few terminal refusals per label speak, the rest stay quiet so a run
     # that hits 400 closed DMs does not print 400 lines.

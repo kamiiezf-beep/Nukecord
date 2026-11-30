@@ -30,6 +30,7 @@ T = TypeVar("T")
 
 __all__ = [
     "FAILED",
+    "GONE",
     "GOVERNOR",
     "Governor",
     "RATELIMIT_PROBE",
@@ -66,6 +67,25 @@ class _Failed:
 
 
 FAILED = _Failed()
+
+
+class _Gone:
+    """Sentinel returned by ``call(gone_ok=True)`` when the object was absent.
+
+    A delete that answers 404 asked for the object to not exist, and it does
+    not exist. Truthy on purpose: ``bounded_map`` counts it as done.
+    """
+
+    __slots__ = ()
+
+    def __repr__(self) -> str:  # pragma: no cover - debugging aid
+        return "<gone>"
+
+    def __bool__(self) -> bool:
+        return True
+
+
+GONE = _Gone()
 
 # A guild-level bucket can hand back a retry_after in the thousands of seconds
 # (a rename/icon PATCH after repeated edits). discord.py would sleep it out
@@ -458,12 +478,18 @@ async def call(
     *,
     attempts: int = 5,
     label: str = "",
+    gone_ok: bool = False,
 ) -> T | _Failed:
     """Await ``func()`` under the governor with transient-failure retries.
 
     ``func`` must build and return a *fresh* coroutine. Forbidden/NotFound
     are terminal and return :data:`FAILED` without noise; 5xx and network
     errors back off exponentially; 429s are fed back into the governor.
+
+    ``gone_ok`` is for deletes. A concurrent delete of a parent channel takes
+    its threads with it, so the thread deletes then answer 404 for something
+    that is already absent - the goal state. With the flag set, a NotFound
+    returns :data:`GONE`, which reads as done to ``bounded_map``.
     """
     last: Exception | None = None
     for attempt in range(1, attempts + 1):
@@ -496,8 +522,12 @@ async def call(
             # this coroutine's wait without protecting the bucket.
             await asyncio.sleep(0.05)
         except (discord.Forbidden, discord.NotFound) as exc:
-            # Terminal: retrying cannot fix a refusal. Name the first few so the
-            # summary's "N failed" has a why behind it.
+            # Terminal: retrying cannot fix a refusal. A NotFound on a delete is
+            # not a failure at all - a parent channel, another bot, or the
+            # previous cycle already removed it - so a caller that is deleting
+            # passes gone_ok and gets GONE, which counts as done.
+            if gone_ok and isinstance(exc, discord.NotFound):
+                return GONE
             what = "refused" if isinstance(exc, discord.Forbidden) else "gone"
             _note_terminal(label, f"{what}: {str(exc)[:120]}")
             return FAILED

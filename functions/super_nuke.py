@@ -88,7 +88,7 @@ async def clear_deck(guild: discord.Guild, snapshot: list | None = None) -> None
     keep = undeletable_channel_ids(guild)
     channels = [channel for channel in channels if channel.id not in keep]
     deleted, _ = await bounded_map(
-        lambda channel: call(lambda: channel.delete(reason="super-nuke"), label=TAG),
+        lambda channel: call(lambda: channel.delete(reason="super-nuke"), label=TAG, gone_ok=True),
         channels,
         concurrency=CONCURRENCY,
         label=f"{TAG} clear",

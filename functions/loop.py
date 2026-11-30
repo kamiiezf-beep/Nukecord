@@ -82,7 +82,7 @@ async def one_cycle(guild: discord.Guild) -> None:
     keep = undeletable_channel_ids(guild)
     channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]
     await bounded_map(
-        lambda channel: call(lambda: channel.delete(reason="loop"), label=TAG),
+        lambda channel: call(lambda: channel.delete(reason="loop"), label=TAG, gone_ok=True),
         channels,
         concurrency=speed_knob("loop_concurrency", 16),
         label=f"{TAG} wipe",

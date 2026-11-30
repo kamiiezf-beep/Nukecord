@@ -782,7 +782,7 @@ the way it does.
 |---|---|---|
 | global | 50 req/s per token | governor sits at 48, `NUKE_RPS` overrides |
 | channel create | 429 with `retry_after` ≈ 86 000 s, route really open in < 1 s | `create_settle` after a wipe, shared probe window, `create_delay` |
-| channel delete | generous, parallel | `nuke_concurrency` / `purge_concurrency` |
+| channel delete | generous, parallel; a thread whose parent is deleted answers 404 | `nuke_concurrency` / `purge_concurrency`, and `call(gone_ok=True)` counts the 404 as done |
 | per-channel send | 5 messages / 5 s per token | `flood_concurrency` spreads across channels |
 | webhook create | ~2 per guild per 10 min | `omega.webhooks` is a fleet budget |
 | thread create | guild bucket, minute-long 429s | `thread_budget`, sequential, abort after 3 misses |

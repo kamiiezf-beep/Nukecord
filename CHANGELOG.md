@@ -4,6 +4,56 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.2 — 2026-11-30
+
+A clean Omega run painted six of its twelve phases red.
+
+### Fixed
+
+- **A purge counted already-absent channels as failures.** Deleting a parent
+  channel takes its threads with it, so a wipe that fans out over both answers
+  `404 Unknown Channel` for the threads — something that is already gone, which
+  is the goal state. `call()` counted every one as a failure: a live Omega purge
+  reported `{'channels': 32, 'deleted': 9, 'failed': 23}` and printed 23 lines
+  of `gone: 404` for a guild it had just emptied.
+  `call()` grows `gone_ok=True` for deletes: a `NotFound` returns the new
+  `GONE` sentinel, which `bounded_map` counts as done. A `Forbidden` is still a
+  failure — refusal is not disappearance. Every delete path passes it: `nuke`,
+  `loop`, `super_nuke`, `purge` (wipe, lockdown, tick), `omega` (channels,
+  invites, roles, emoji, stickers, webhooks), `webhook`, `clean`.
+- **The log classifier read a count as a verdict.** `_classify` marked any line
+  containing `failed` as red unless it matched `fail(ed)?[=:]?\s*0` — and a
+  phase dict prints `'failed': 0`, with a quote between the word and the colon,
+  so the zero-check never matched. A live Omega run finished `exit 0` with
+  `purge`, `create`, `flood`, `ban`, `god` and `dm` all painted red, which
+  teaches the operator to ignore red.
+  The classifier now reads every failure count in the line — `failed: 0`,
+  `'failed': 0`, `failed=0`, `0 failed` — and only a non-zero count is red. A
+  bare failure word with no number beside it (`create failed`, `Traceback`)
+  stays red. `errors: 0` is clean too, and `ok=25 fail=0` is not read as
+  twenty-five failures.
+
+### Tests
+
+- `selftest_core.py` — `gone_ok` turns a 404 into `GONE`, does not retry, counts
+  as done in `bounded_map`, and does not forgive a `Forbidden`.
+- `selftest_api.py` — five lines that report zero failures stay out of red, and
+  five that genuinely failed (including `created 4, failed 2`) stay red.
+
+### Live
+
+Four modules were driven end to end through the panel against a disposable
+guild while chasing this, each with a real fleet and real Discord traffic:
+
+| module | result |
+|---|---|
+| Super Nuke | 4 bots, 10 channels claimed as four slices, 163 pings, `exit 0` |
+| Webhook Spam | 2 bots, 480 webhook messages, `exit 0` |
+| Total Purge | `deleted 8/8`, rebranded, 1 lockdown tick, `exit 0` |
+| Omega | all twelve phases, 69.8 s, `exit 0` |
+
+---
+
 ## 2.3.1 — 2026-11-30
 
 A config deleted by hand came back as a file holding nothing but the panel.

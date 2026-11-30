@@ -751,6 +751,31 @@ check("the file is capped at the limit", len(A.read_history()) == A.HISTORY_LIMI
       str(len(A.read_history())))
 A.write_history([])
 
+print("=== a summary line that reports zero failures is not red ===")
+# Omega prints every phase as a dict. "failed': 0" - with the quote - never
+# matched the old zero-check, so a clean pipeline painted six phases red and
+# taught the operator to ignore red.
+for text in (
+    "[b1] [OMEGA] purge: {'channels': 0, 'deleted': 0, 'failed': 0}",
+    "[b1] [OMEGA] god: {'god_role': True, 'granted': 5, 'failed': 0}",
+    "[b1] [OMEGA] ban: {'banned': 0, 'failed': 0}",
+    "SUPER_NUKE] done — 240 pings, 0 failed",
+    "[b1] [PURGE] wipe 25/30 done (ok=25 fail=0)",
+    "errors: 0",
+):
+    check(f"clean: {text[12:52]}", A._classify(text) != "bad", A._classify(text))
+
+for text in (
+    "[b1] [OMEGA] purge: {'channels': 0, 'deleted': 0, 'failed': 3}",
+    "Traceback (most recent call last):",
+    "[b1] channel create failed",
+    "created 4, failed 2",
+    "0 passed, 0 failed, 3 failed",
+    "429 rate limited",
+):
+    want = "warn" if "429" in text else "bad"
+    check(f"red: {text[:48]}", A._classify(text) == want, A._classify(text))
+
 print("=== GET /api/log/export is the whole ring as a file ===")
 A.LOG.clear()
 A.log("hello from the selftest")

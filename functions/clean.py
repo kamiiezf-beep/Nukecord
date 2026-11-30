@@ -21,7 +21,7 @@ bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
 async def clean_exit(guild: discord.Guild) -> bool:
     me = guild.me
     if me is not None and guild.owner_id == bot.user.id:
-        result = await call(lambda: guild.delete(), label=TAG)
+        result = await call(lambda: guild.delete(), label=TAG, gone_ok=True)
         if result is not FAILED:
             log(TAG, f"deleted {guild.id}")
             return True

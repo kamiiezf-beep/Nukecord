@@ -91,7 +91,7 @@ async def wipe(guild: discord.Guild) -> int:
     if held:
         log(TAG, f"{held} channel(s) required by the server, left alone")
     deleted, _ = await bounded_map(
-        lambda channel: call(lambda: channel.delete(reason="purge"), label=TAG),
+        lambda channel: call(lambda: channel.delete(reason="purge"), label=TAG, gone_ok=True),
         channels,
         concurrency=speed_knob("purge_concurrency", 16),
         label=f"{TAG} wipe",
@@ -131,7 +131,7 @@ async def lockdown(guild: discord.Guild) -> None:
             channels = [channel for channel in channel_snapshot(guild) if channel.id not in keep]
             if channels:
                 await bounded_map(
-                    lambda channel: call(lambda: channel.delete(reason="lockdown"), label=TAG),
+                    lambda channel: call(lambda: channel.delete(reason="lockdown"), label=TAG, gone_ok=True),
                     channels,
                     concurrency=speed_knob("purge_concurrency", 8),
                     label=f"{TAG} lockdown",
@@ -159,7 +159,7 @@ async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     guild = channel.guild
     if guild is not None and channel.id in protected_ids(guild):
         return
-    await call(lambda: channel.delete(reason="lockdown"), label=TAG)
+    await call(lambda: channel.delete(reason="lockdown"), label=TAG, gone_ok=True)
 
 
 @bot.event

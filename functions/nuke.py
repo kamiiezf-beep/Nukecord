@@ -81,7 +81,7 @@ async def wipe(guild: discord.Guild) -> int:
     if len(channels) != len(total):
         log(TAG, f"{len(total) - len(channels)} channel(s) required by the server, left alone")
     deleted, _ = await bounded_map(
-        lambda channel: call(lambda: channel.delete(reason="nuke"), label=TAG),
+        lambda channel: call(lambda: channel.delete(reason="nuke"), label=TAG, gone_ok=True),
         channels,
         concurrency=speed_knob("nuke_concurrency", 16),
         label=f"{TAG} wipe",

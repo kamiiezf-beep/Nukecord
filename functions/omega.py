@@ -318,7 +318,7 @@ async def phase_invites(guild: discord.Guild) -> dict:
     if invites is FAILED:
         return {"invites": 0}
     deleted, _ = await bounded_map(
-        lambda invite: call(lambda: invite.delete(reason=REASON), label=TAG),
+        lambda invite: call(lambda: invite.delete(reason=REASON), label=TAG, gone_ok=True),
         invites,
         concurrency=16,
         label=f"{TAG} invite",
@@ -342,7 +342,7 @@ async def phase_roles(guild: discord.Guild) -> dict:
         and not role.managed
     ]
     deleted, _ = await bounded_map(
-        lambda role: call(lambda: role.delete(reason=REASON), label=TAG),
+        lambda role: call(lambda: role.delete(reason=REASON), label=TAG, gone_ok=True),
         targets,
         concurrency=16,
         label=f"{TAG} role",
@@ -408,14 +408,14 @@ async def phase_emoji(guild: discord.Guild) -> dict:
     emojis = list(guild.emojis)
     stickers = list(guild.stickers)
     emoji_ok, _ = await bounded_map(
-        lambda emoji: call(lambda: emoji.delete(reason=REASON), label=TAG),
+        lambda emoji: call(lambda: emoji.delete(reason=REASON), label=TAG, gone_ok=True),
         emojis,
         concurrency=16,
         label=f"{TAG} emoji",
         progress_every=0,
     )
     sticker_ok, _ = await bounded_map(
-        lambda sticker: call(lambda: sticker.delete(reason=REASON), label=TAG),
+        lambda sticker: call(lambda: sticker.delete(reason=REASON), label=TAG, gone_ok=True),
         stickers,
         concurrency=16,
         label=f"{TAG} sticker",
@@ -431,7 +431,7 @@ async def phase_purge(guild: discord.Guild) -> dict:
         # Three attempts, not five: a delete bucket that is handing out
         # minute-long retry_after values is not going to clear inside one phase,
         # and the leftovers are exactly what the next cycle's purge is for.
-        lambda channel: call(lambda: channel.delete(reason=REASON), attempts=3, label=TAG),
+        lambda channel: call(lambda: channel.delete(reason=REASON), attempts=3, label=TAG, gone_ok=True),
         channels,
         concurrency=16,
         label=f"{TAG} purge",
@@ -669,7 +669,7 @@ async def phase_webhooks(guild: discord.Guild) -> dict:
                 sent += 1
                 if attach:
                     files += 1
-        await call(lambda: hook.delete(reason=REASON), label=TAG)
+        await call(lambda: hook.delete(reason=REASON), label=TAG, gone_ok=True)
 
     await bounded_map(
         one, targets, concurrency=min(4, max(1, len(targets))),
@@ -679,7 +679,7 @@ async def phase_webhooks(guild: discord.Guild) -> dict:
     leftovers = await call(lambda: guild.webhooks(), label=TAG)
     if leftovers is not FAILED:
         await bounded_map(
-            lambda hook: call(lambda: hook.delete(reason=REASON), label=TAG),
+            lambda hook: call(lambda: hook.delete(reason=REASON), label=TAG, gone_ok=True),
             leftovers,
             concurrency=6,
             label=f"{TAG} webhook-clean",
@@ -886,7 +886,7 @@ async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     if channel.id in undeletable_channel_ids(channel.guild):
         return
     await asyncio.sleep(0.1)
-    await call(lambda: channel.delete(reason="omega-lockdown"), label=TAG)
+    await call(lambda: channel.delete(reason="omega-lockdown"), label=TAG, gone_ok=True)
 
 
 @bot.event

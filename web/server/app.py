@@ -73,10 +73,27 @@ CLIENTS: set[asyncio.Queue] = set()
 _seq = 0
 
 
+# A summary line reports counts, not a verdict. "failed': 0" is the shape a
+# phase dict prints, and the quote between the word and the colon is why the
+# old `fail(ed)?[=:]?\s*0` never matched it.
+_FAIL_COUNT = re.compile(r"fail(?:ed|ure|ures)?\s*['\"]?\s*[:=]?\s*(\d+)")
+# "0 failed" and "0 failures" read backwards. The -ed/-ures form is required:
+# a bare "fail" after a number is the second half of "ok=25 fail=0".
+_FAIL_BEFORE = re.compile(r"(\d+)\s+(?:failed|failures?)\b")
+_ZERO_ERRORS = re.compile(r"\berrors?\s*['\"]?\s*[:=]\s*0\b")
+
+
 def _classify(text: str) -> str:
     low = text.lower()
-    if any(word in low for word in ("traceback", "error", "failed", "fail=", "exception")):
-        if re.search(r"fail(ed)?[=:]?\s*0\b", low):
+    if any(word in low for word in ("traceback", "error", "failed", "fail=", "fail:", "exception", "failure")):
+        # Every failure count in the line has to be zero for it to be clean.
+        # "failed: 0" and "0 failures" are the same report; a bare failure word
+        # with no number beside it is still red.
+        counts = [int(n) for n in _FAIL_COUNT.findall(low)]
+        counts += [int(n) for n in _FAIL_BEFORE.findall(low)]
+        if counts:
+            return "bad" if max(counts) else "info"
+        if _ZERO_ERRORS.search(low):
             return "info"
         return "bad"
     if any(word in low for word in ("clean", " ok", "ok ·", "done", "verified", "claimed")):
