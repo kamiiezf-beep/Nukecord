@@ -14,14 +14,17 @@ import asyncio
 import discord
 
 from core import (
-    FAILED,
-    RATELIMIT_WAIT,
+    bind_client,
     bounded_map,
     call,
     channel_snapshot,
-    refresh_channels,
+    FAILED,
     log,
+    RATELIMIT_WAIT,
+    refresh_channels,
     render,
+    report_giveups,
+    scope_line,
     sendable_text_channels,
     target_guilds,
     undeletable_channel_ids,
@@ -37,6 +40,7 @@ from settings import (
     get_server_name,
     keep_branding,
     load_guild_icon,
+    speed_float,
     speed_knob,
 )
 
@@ -163,6 +167,14 @@ async def nuke_guild(guild: discord.Guild) -> None:
     log(TAG, f"starting on {guild.name!r} ({guild.id})")
     await rebrand(guild)
     await wipe(guild)
+    # A mass delete followed straight away by creates closes the guild's channel
+    # bucket and Discord answers 429 with retry_after=86400 — a punishment, not
+    # a drain time. Measured live (2026-11-29): wipe -> create immediately built
+    # 1 channel and then refused with 86399s; wipe -> 8s settle -> 60 creates
+    # built all 60 with no refusals.
+    settle = speed_float("create_settle", 8.0)
+    if settle:
+        await asyncio.sleep(settle)
     await rebuild(guild)
     await flood(guild)
     log(TAG, f"complete on {guild.id}")
@@ -170,12 +182,14 @@ async def nuke_guild(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"ready as {bot.user} — {len(bot.guilds)} guild(s)")
     log(TAG, describe_speed())
-    guilds = target_guilds(bot.guilds)
+    guilds = scope_line(TAG, target_guilds(bot.guilds))
     await bounded_map(
         nuke_guild, guilds, concurrency=speed_knob("guild_concurrency", 4), label=f"{TAG} guild", progress_every=0
     )
+    report_giveups(TAG)
     log(TAG, "all guilds processed")
     # One pass is the whole job. Staying on the gateway afterwards keeps the
     # process alive until something kills it, which reads as a failed run in

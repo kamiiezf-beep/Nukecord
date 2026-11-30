@@ -4,6 +4,63 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.0 — 2026-11-30
+
+The 250-channel wall is gone. Every module has now been run against a live
+Discord server through the same launcher the panel uses.
+
+### Fixed
+
+- **channel create after a mass wipe built one channel and then refused for a
+  day** — three separate causes, all measured on a real guild:
+  - discord.py's `Ratelimit.acquire` refuses a bucket on window length before
+    it looks at `remaining`. A live create answered `limit: 2000,
+    remaining: 1550, reset-after: 80279s`, and the client locked itself out of
+    that bucket for 22 hours without sending a packet. The advertised window is
+    now capped while tokens remain; a genuinely empty bucket still waits out its
+    real reset.
+  - the long-bucket probe kept one timestamp per label, so the first worker got
+    a window and every worker that landed inside it was handed a silent
+    give-up. The window is shared now: whoever hits the closed bucket opens it,
+    everyone else waits it out and retries with them. Probes stay bounded at two
+    windows per label.
+  - a mass delete poisons the create route for a few seconds. Nuke and Super
+    Nuke settle between the delete pass and the create pass (`create_settle`,
+    eight seconds).
+
+  Measured after the fix: 250/250 channels, zero failures, 160 s on one bot;
+  63 s and 1,761 pings across a four-bot fleet.
+- **Silent Ban** could find nobody on a cold member cache and said nothing.
+  It reads the full member list, falls back to the cache, and prints what it
+  walked and why each member was skipped.
+- **Chaos Mode** granted the all-permissions role to bot accounts and skipped
+  humans. It reads the full member list and grants to humans only.
+- **A bot outside the picked server** connected, found an empty scope and closed
+  in silence, so a four-bot run looked like a three-bot run. Every module now
+  names its scope and says when it has nothing to do.
+- **Omega** printed seven `Future exception was never retrieved` tracebacks per
+  run. Gone with the bucket cache fix.
+- **A run that lost calls** still printed `complete`. It now reports how many
+  calls were abandoned and why.
+
+### Added
+
+- **`tools/selftest_chaos.py`** — 14 offline checks for the god-role grant.
+- **`tools/live_range.py`** gained `serial` and `reopen`, the two probes that
+  separated a real rate limit from a client-side one.
+- **`tools/strip_admin.py`**, **`tools/unban.py`**, **`tools/small_omega_config.py`**
+  — live-test helpers: drop a bot's administrator permission so Silent Ban has
+  a target, lift a ban so a bot can be re-invited, and clone the config with a
+  small Omega budget.
+
+### Changed
+
+- **`selftest_core.py`** grew 24 checks covering the bucket cache, the shared
+  probe window, the scope line and the give-up report. `selftest_all.py` is
+  11 suites, all offline.
+
+---
+
 ## 2.1.1 — 2026-11-29
 
 The Modules view can plan a run before it starts one.

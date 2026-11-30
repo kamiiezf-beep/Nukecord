@@ -16,19 +16,23 @@ import time
 import discord
 
 from core import (
-    FAILED,
-    GOVERNOR,
-    RATELIMIT_WAIT,
-    THROUGHPUT,
+    bind_client,
     bounded_map,
     call,
     channel_snapshot,
-    refresh_channels,
+    FAILED,
+    giveups,
+    GOVERNOR,
     log,
     pick,
+    RATELIMIT_WAIT,
+    refresh_channels,
     render,
+    report_giveups,
+    scope_line,
     sendable_text_channels,
     target_guilds,
+    THROUGHPUT,
     undeletable_channel_ids,
 )
 from settings import describe_speed, speed_float, speed_knob
@@ -102,15 +106,16 @@ async def claim_slice(guild: discord.Guild) -> int:
     todo = [index for index in range(START, END) if f"snuke-{index:03d}" not in have]
 
     # Creation gets its own pacing and its own stop. Discord answers a create
-    # burst with 429 and a retry_after in the hours, but the bucket refills in
-    # seconds — so a refusal earns a pause and a retry, and only three refusals
-    # in a row end the pass. Hammering on through the limit burns the rest of
-    # the slice on guaranteed failures and floods the log.
+    # burst with 429 and a retry_after in the hours while the route is really
+    # open again in under a second, so core.call probes the window and retries
+    # with every sibling worker. Only calls that survive the probes and still
+    # refuse count as give-ups. Once this phase has burned more than a couple of
+    # those, the bucket is genuinely closed and the rest of the slice is spent
+    # requests, so the pass stops instead of grinding through it.
     CREATE_GIVE_UP = 3
     stop = asyncio.Event()
-    failures = {"n": 0}
     pause = speed_float("create_delay", 0.35)
-    backoff = speed_float("create_backoff", 4.0)
+    started_at = giveups()
 
     async def make(index: int):
         if stop.is_set():
@@ -121,14 +126,8 @@ async def claim_slice(guild: discord.Guild) -> int:
             lambda: guild.create_text_channel(f"snuke-{index:03d}", reason="super-nuke"),
             label=TAG,
         )
-        if result is FAILED:
-            failures["n"] += 1
-            if failures["n"] >= CREATE_GIVE_UP:
-                stop.set()
-            else:
-                await asyncio.sleep(backoff)
-        else:
-            failures["n"] = 0
+        if result is FAILED and giveups() - started_at >= CREATE_GIVE_UP:
+            stop.set()
         return result
 
     created, _ = await bounded_map(
@@ -231,6 +230,14 @@ async def nuke_guild(guild: discord.Guild) -> None:
     await refresh_channels(guild, TAG)
     snapshot = channel_snapshot(guild)
     await clear_deck(guild, snapshot)
+    # A mass delete followed straight away by creates is what closes the guild's
+    # channel bucket: Discord answers 429 with retry_after=86400, which is a
+    # punishment, not a drain time. Measured on a live guild (2026-11-29):
+    # wipe -> create immediately = 1 channel built and 86399s refusals;
+    # wipe -> 8s settle -> 60 creates at 8 wide = 60 built, zero refusals.
+    settle = speed_float("create_settle", 8.0)
+    if settle:
+        await asyncio.sleep(settle)
     await claim_slice(guild)
     if sendable_text_channels(guild):
         await flood(guild)
@@ -238,10 +245,12 @@ async def nuke_guild(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"ready as {bot.user}")
     log(TAG, describe_speed())
-    guilds = target_guilds(bot.guilds)
+    guilds = scope_line(TAG, target_guilds(bot.guilds))
     await asyncio.gather(*(nuke_guild(guild) for guild in guilds))
+    report_giveups(TAG)
     if SECONDS:
         # A timed run is a batch: close the gateway so the launcher gets an
         # exit code instead of a process that sits on the socket forever.

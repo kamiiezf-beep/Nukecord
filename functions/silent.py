@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import RATELIMIT_WAIT, all_members, bounded_map, call, log, target_guilds
+from core import RATELIMIT_WAIT, all_members, bind_client, bounded_map, call, log, report_giveups, scope_line, target_guilds
 from settings import TOKEN, ban_member, get_speed_preset
 
 TAG = "[SILENT]"
@@ -71,8 +71,9 @@ async def on_member_join(member: discord.Member) -> None:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
-    for guild in target_guilds(bot.guilds):
+    for guild in scope_line(TAG, target_guilds(bot.guilds)):
         try:
             await ban_wave(guild)
             await asyncio.sleep(speeds.get("guild_spacing", 0.5))
@@ -80,6 +81,7 @@ async def on_ready() -> None:
             raise
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
+    report_giveups(TAG)
     await bot.close()
     log(TAG, "gateway closed — exiting")
 

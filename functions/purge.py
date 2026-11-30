@@ -14,14 +14,17 @@ import os
 import discord
 
 from core import (
-    FAILED,
-    RATELIMIT_WAIT,
     all_members,
+    bind_client,
     bounded_map,
     call,
     channel_snapshot,
+    FAILED,
     log,
+    RATELIMIT_WAIT,
     refresh_channels,
+    report_giveups,
+    scope_line,
     target_guilds,
     undeletable_channel_ids,
 )
@@ -169,9 +172,10 @@ async def on_member_join(member: discord.Member) -> None:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"{bot.user} | name={SERVER_NAME!r} | {len(bot.guilds)} guild(s)")
     log(TAG, describe_speed())
-    for guild in target_guilds(bot.guilds):
+    for guild in scope_line(TAG, target_guilds(bot.guilds)):
         try:
             await wipe(guild)
             await rebrand(guild)
@@ -182,6 +186,7 @@ async def on_ready() -> None:
             log(TAG, f"{guild.id}: {exc}")
     if LOCKDOWN_CYCLES:
         await lockdown_loop()
+        report_giveups(TAG)
         await bot.close()
         log(TAG, "gateway closed — exiting")
         return

@@ -32,17 +32,22 @@ __all__ = [
     "FAILED",
     "GOVERNOR",
     "Governor",
+    "RATELIMIT_PROBE",
     "RATELIMIT_WAIT",
     "THROUGHPUT",
     "Throughput",
     "all_members",
+    "bind_client",
     "bounded_map",
     "call",
     "channel_snapshot",
+    "clear_ratelimits",
     "giveups",
     "log",
     "pick",
     "render",
+    "report_giveups",
+    "scope_line",
     "sendable_text_channels",
     "target_guilds",
 ]
@@ -69,6 +74,26 @@ FAILED = _Failed()
 # moves on to the work that still matters.
 RATELIMIT_WAIT = 60.0
 
+# A bucket Discord says is longer than RATELIMIT_WAIT gets a bounded probe
+# before the call is abandoned. Measured on a live guild (2026-11-29): the
+# channel-create route answered 429 with retry_after=86400 after a wipe, then
+# accepted a create 0.3s later. The advertised number is a punishment, not a
+# drain time, and honouring it literally throws away work that would have
+# landed. The probe costs one sleep; a real day-long block costs the same sleep
+# and then still refuses.
+RATELIMIT_PROBE = float(os.environ.get("NUKE_PROBE", "10"))
+
+# How many probe windows one label may open before its block counts as real.
+# Two is enough: a punishment timer clears inside the first window, and a
+# genuine 24h ban has not moved by the second.
+PROBE_TRIES = 2
+
+# label -> monotonic instant the shared probe window closes. Several workers hit
+# the same closed bucket at once and must wait on one window together; giving
+# each its own probe is what turned a live 250-channel run into one channel.
+_PROBE_WINDOW: dict[str, float] = {}
+_PROBE_LEFT: dict[str, int] = {}
+
 # How many calls this process has abandoned to a bucket longer than the ceiling.
 # A phase that sees this number move knows the bucket is closed and can stop
 # asking instead of spending its whole budget on give-ups.
@@ -78,6 +103,19 @@ _GAVE_UP = [0]
 def giveups() -> int:
     """Calls abandoned because their bucket was longer than RATELIMIT_WAIT."""
     return _GAVE_UP[0]
+
+
+def report_giveups(tag: str) -> int:
+    """One line at the end of a run when buckets ate calls.
+
+    Without it a run that lost half its channel creates still prints
+    "complete", and the operator reads that as success.
+    """
+    count = _GAVE_UP[0]
+    if count:
+        log(tag, f"{count} call(s) abandoned — bucket longer than "
+                 f"{RATELIMIT_WAIT:.0f}s even after the {RATELIMIT_PROBE:.0f}s probe")
+    return count
 
 # Why a call came back FAILED. Forbidden is terminal and quiet on purpose - a
 # run that bans a server's owner would otherwise print a line per member - but
@@ -93,7 +131,154 @@ def _note_terminal(label: str, what: str) -> None:
     seen = _TERMINAL_WHY.get(key, 0) + 1
     _TERMINAL_WHY[key] = seen
     if seen <= _TERMINAL_LIMIT and label:
-        log(label, f"{what} (1 of many — this line prints {_TERMINAL_LIMIT} times)")
+        log(label, f"{what} (first {_TERMINAL_LIMIT} per label, then quiet)")
+
+
+async def _probe_long_bucket(label: str, delay: float) -> bool:
+    """Wait out a long advertised bucket with every sibling, then say retry.
+
+    Discord advertises retry_after=86400 on the channel-create route after a
+    mass wipe and then serves the very next create 0.3s later. Honouring the
+    number throws the whole phase away; ignoring it hammers a closed door.
+
+    So the process keeps one window per label. The first worker to hit a long
+    429 opens the window and sleeps it; every other worker that lands in the
+    same window waits it out *with* them and retries too. The old shape gave
+    the first worker a probe and handed everyone else a silent failure, which
+    is exactly how a 250-channel pass ended with one channel built and 249
+    corpses: one probe, fifteen instant give-ups, and a bucket that had been
+    open the whole time.
+
+    Returns True to retry the call, False when the label has spent its probes
+    and the block is real.
+    """
+    now = time.monotonic()
+    deadline = _PROBE_WINDOW.get(label, 0.0)
+    if deadline > now:
+        # A sibling already opened a window. The route reopens for the whole
+        # process at once, so waiting with them is the correct move.
+        await asyncio.sleep(deadline - now)
+        return True
+
+    left = _PROBE_LEFT.get(label, PROBE_TRIES)
+    if left <= 0:
+        return False
+    _PROBE_LEFT[label] = left - 1
+    window = min(delay, RATELIMIT_PROBE)
+    _PROBE_WINDOW[label] = now + window
+    dropped = clear_ratelimits()
+    if label:
+        suffix = f", dropped {dropped} cached bucket(s)" if dropped else ""
+        log(label, f"bucket reports {int(delay)}s — probing {window:.0f}s "
+                   f"({left} probe(s) left{suffix})")
+    await asyncio.sleep(window)
+    return True
+
+
+def _bucket_open(label: str) -> None:
+    """A call got through, so the route is live: refund this label's probes.
+
+    Without the refund a long healthy run would slowly spend its probe budget
+    on unrelated refusals and then be unable to probe the one that mattered.
+    """
+    if label in _PROBE_LEFT or label in _PROBE_WINDOW:
+        _PROBE_LEFT.pop(label, None)
+        _PROBE_WINDOW.pop(label, None)
+
+
+# The bot whose local rate-limit cache the probe needs to drop. Registered once
+# per process at ``on_ready``; a module that never binds still runs, it just
+# cannot clear the cache and falls back to plain probing.
+_CLIENT: list[Any] = []
+
+
+def bind_client(bot: Any) -> None:
+    """Tell the probe which client owns the rate-limit cache."""
+    _CLIENT[:] = [bot]
+
+
+def _patch_ratelimit_expiry() -> None:
+    """Stop discord.py from shutting itself out on a live bucket.
+
+    Measured on a real create response after a mass wipe (2026-11-29):
+
+        x-ratelimit-limit: 2000
+        x-ratelimit-remaining: 1550
+        x-ratelimit-reset-after: 80279.861
+
+    Fifteen hundred and fifty tokens still in the bucket, and discord.py's
+    ``Ratelimit.acquire`` raises ``RateLimited(80279)`` anyway: it compares the
+    bucket's expiry against ``max_ratelimit_timeout`` before it ever looks at
+    ``remaining``. The client then refuses every create locally for 22 hours
+    while the server would have served all of them.
+
+    So when tokens remain, the expiry is clamped to the client's own ceiling.
+    Nothing is hidden: a genuinely empty bucket still reports ``remaining: 0``
+    and still sleeps out its reset through the normal path, and any request
+    that does go out and gets a 429 lands in ``call()``'s probe like any other.
+    """
+    try:
+        from discord.http import Ratelimit
+    except Exception:  # pragma: no cover - discord.py is a hard dependency
+        return
+    if getattr(Ratelimit, "_nukecord_patched", False):
+        return
+    original = Ratelimit.update
+
+    def update(self, response, *, use_clock: bool = False) -> None:
+        original(self, response, use_clock=use_clock)
+        # The advertised reset is the length of the window, not how long the
+        # tokens take to come back: the channel-create bucket reports a 22-hour
+        # window while holding 1550 of 2000 tokens. discord.py reads that as
+        # "blocked for 22 hours" in both acquire() and _refresh(), so while
+        # tokens remain the window is capped at the client's own ceiling.
+        # A genuinely empty bucket still reports remaining: 0 and still waits
+        # out its reset through the normal path.
+        if self.remaining > 0:
+            ceiling = self._max_ratelimit_timeout or 30.0
+            if self.reset_after > ceiling:
+                self.reset_after = ceiling
+            if self.expires is not None:
+                horizon = self._loop.time() + ceiling
+                if self.expires > horizon:
+                    self.expires = horizon
+
+    Ratelimit.update = update  # type: ignore[method-assign]
+    Ratelimit._nukecord_patched = True  # type: ignore[attr-defined]
+
+
+_patch_ratelimit_expiry()
+
+
+def clear_ratelimits() -> int:
+    """Drop discord.py's cached bucket state so the next call really asks.
+
+    This is the bug that made a 250-channel pass build one channel. Discord
+    answers a create after a mass wipe with 201 and the headers
+    ``X-Ratelimit-Remaining: 0`` / ``X-Ratelimit-Reset-After: 86400``. discord.py
+    stores that reset as the bucket's expiry and, on the next acquire, raises
+    ``RateLimited(86400)`` from its own cache without a packet leaving the
+    process. The server was open the whole time — measured: a raw REST create
+    landed 0.3s later, and 60 parallel creates landed with no refusals.
+
+    So a long advertised bucket is not proof of anything until the cache is
+    gone and the request actually goes out. Returns how many buckets were
+    dropped, which is also the number of routes that now have to relearn their
+    limits — cheap, since Discord sends the headers on every response.
+    """
+    http = getattr(_CLIENT[0], "http", None) if _CLIENT else None
+    buckets = getattr(http, "_buckets", None)
+    if not isinstance(buckets, dict):
+        return 0
+    dropped = len(buckets)
+    buckets.clear()
+    global_over = getattr(http, "_global_over", None)
+    if global_over is not None:
+        try:
+            global_over.set()
+        except Exception:
+            pass
+    return dropped
 
 
 def log(tag: str, message: str) -> None:
@@ -287,16 +472,21 @@ async def call(
             result = await func()
             THROUGHPUT.record("req")
             _SUCCESS[0] += 1
+            _bucket_open(label)
             if _SUCCESS[0] % 64 == 0:
                 GOVERNOR.reward()
             return result
         except discord.RateLimited as exc:
             delay = float(getattr(exc, "retry_after", 1.0)) + 0.25
             if delay > RATELIMIT_WAIT:
-                # The bucket is longer than anything worth waiting out: the
-                # work behind this call still has to run, so it fails now.
+                # The bucket is longer than anything worth waiting out — unless
+                # Discord is lying about it, which it does on channel create.
+                # Probe once, then decide.
+                if await _probe_long_bucket(label, delay):
+                    continue
                 if label:
-                    log(label, f"rate limited for {int(delay)}s — gave up on this call")
+                    log(label, f"bucket still closed after {PROBE_TRIES} probes "
+                               f"({int(delay)}s advertised) — gave up on this call")
                 _GAVE_UP[0] += 1
                 THROUGHPUT.record("fail")
                 return FAILED
@@ -316,8 +506,11 @@ async def call(
             if exc.status == 429:
                 delay = _retry_after(exc)
                 if delay > RATELIMIT_WAIT:
+                    if await _probe_long_bucket(label, delay):
+                        continue
                     if label:
-                        log(label, f"rate limited for {int(delay)}s — gave up on this call")
+                        log(label, f"bucket still closed after {PROBE_TRIES} probes "
+                                   f"({int(delay)}s advertised) — gave up on this call")
                     _GAVE_UP[0] += 1
                     THROUGHPUT.record("fail")
                     return FAILED
@@ -430,6 +623,26 @@ def target_guilds(guilds: Iterable[discord.Guild]) -> list[discord.Guild]:
     if not wanted:
         return list(guilds)
     return [guild for guild in guilds if str(guild.id) in wanted]
+
+
+def scope_line(tag: str, guilds: Sequence[discord.Guild]) -> Sequence[discord.Guild]:
+    """Log what this process will touch, and say so when it is nothing.
+
+    A bot that is not in the guild the panel picked used to connect, find an
+    empty scope and close with no line at all: four bots started, three worked,
+    and the console looked like the fourth had simply been skipped.
+    """
+    if guilds:
+        names = ", ".join(guild.name for guild in guilds[:5])
+        more = f" (+{len(guilds) - 5} more)" if len(guilds) > 5 else ""
+        log(tag, f"{len(guilds)} guild(s) in scope: {names}{more}")
+        return guilds
+    wanted = os.environ.get("GUILD_IDS", "").strip()
+    if wanted:
+        log(tag, f"not in {wanted} — nothing to do for this bot")
+    else:
+        log(tag, "no guilds — nothing to do")
+    return guilds
 
 
 def client_proxy() -> str | None:

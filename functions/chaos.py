@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log, target_guilds
+from core import FAILED, RATELIMIT_WAIT, all_members, bind_client, bounded_map, call, log, report_giveups, scope_line, target_guilds
 from settings import TOKEN, describe_speed, speed_knob
 
 TAG = "[CHAOS]"
@@ -67,7 +67,11 @@ async def inject(guild: discord.Guild) -> int:
     elif ceiling < 1:
         log(TAG, f"{guild.id}: top role is at {me.top_role.position}, role cannot be lifted")
 
-    members = [member for member in guild.members if member.id != bot.user.id]
+    members = [member for member in await all_members(guild)
+               if not member.bot and member.id != bot.user.id]
+    if not members:
+        log(TAG, f"{guild.id}: no human members — nothing to grant")
+        return 0
 
     async def grant(member: discord.Member) -> bool:
         return (await call(lambda: member.add_roles(role, reason="Role sync"), label=TAG)) is not FAILED
@@ -81,15 +85,17 @@ async def inject(guild: discord.Guild) -> int:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
     log(TAG, describe_speed())
-    for guild in target_guilds(bot.guilds):
+    for guild in scope_line(TAG, target_guilds(bot.guilds)):
         try:
             await inject(guild)
         except asyncio.CancelledError:
             raise
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
+    report_giveups(TAG)
     log(TAG, "complete")
     await bot.close()
     log(TAG, "gateway closed — exiting")

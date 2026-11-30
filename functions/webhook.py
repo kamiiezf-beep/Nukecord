@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log, pick, render, target_guilds
+from core import FAILED, RATELIMIT_WAIT, bind_client, bounded_map, call, log, pick, render, report_giveups, scope_line, target_guilds
 from settings import (
     TOKEN,
     format_webhook_name,
@@ -111,6 +111,7 @@ async def flood_guild(guild: discord.Guild) -> int:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"{bot.user} ready | templates={len(POOL)}")
     log(TAG, describe_speed())
     log(TAG, f"avatar {'set' if AVATAR else 'off'} | names from {get_webhook_name()!r}")
@@ -120,7 +121,7 @@ async def on_ready() -> None:
         log(TAG, "gateway closed — exiting")
         return
     total = 0
-    for guild in target_guilds(bot.guilds):
+    for guild in scope_line(TAG, target_guilds(bot.guilds)):
         try:
             total += await flood_guild(guild)
             await asyncio.sleep(1.0)
@@ -128,6 +129,7 @@ async def on_ready() -> None:
             raise
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
+    report_giveups(TAG)
     log(TAG, f"done — {total} webhook messages")
     await bot.close()
     log(TAG, "gateway closed — exiting")

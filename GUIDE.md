@@ -399,15 +399,40 @@ logs the preset it is actually using at startup:
 
 ### Why creation is the one slow thing
 
-Channel creation is the route Discord throttles hardest. Measured on the
-sandbox guild: **16 concurrent POSTs** trip a 429 whose `retry_after` reads
-around 24 hours, while the same creates sent **one at a time, 0.5 s apart** all
-land. So `create_concurrency` is 1 on every preset and the real dial is
-`create_delay`. A pass stops after three consecutive refusals rather than
-burning its remaining slice on guaranteed failures.
+Channel creation is the route Discord throttles hardest, and the published
+numbers are wrong in both directions.
 
-This means a 250-channel rebuild in one run is not possible. Modules create what
-they can, log how far they got, and exit 0. The next run tops up.
+**A mass delete poisons the create route for a few seconds.** Wipe then create
+immediately: one channel, then `retry_after: 86400`. Wipe, wait eight seconds,
+create: sixty creates, zero refusals. Nuke and Super Nuke settle for
+`create_settle` seconds (default 8) between the delete pass and the create pass.
+
+**The advertised reset is the window length, not the drain time.** A live create
+after a wipe answers:
+
+```
+x-ratelimit-limit: 2000
+x-ratelimit-remaining: 1550
+x-ratelimit-reset-after: 80279.861
+```
+
+1550 tokens still in the bucket. discord.py reads that 22-hour window and
+refuses the next call from its own cache, without sending it. Nukecord caps the
+advertised window while tokens remain, so the client keeps asking; a bucket that
+really is empty still reports `remaining: 0` and still waits out its reset.
+
+**A long refusal is probed, not obeyed.** When a call comes back with a wait past
+`RATELIMIT_WAIT` (60 s), the process opens one shared ten-second window for that
+label. Every worker that lands inside it waits it out and retries with the first
+one. Two windows per label, then the block counts as real and the phase stops
+rather than spending its remaining budget on known refusals. That shared window
+is the difference between 250 channels and one.
+
+Measured after all three fixes: **250 of 250 channels, zero failures, 160 s** on
+one bot, and **63 s** across a four-bot fleet.
+
+`create_concurrency` stays at 1 on every preset — parallel creates buy nothing
+and cost the bucket. The dial that matters is `create_delay`.
 
 An explicit number in the config always beats the preset: if you type
 `omega.webhook_messages_per_channel: 30`, you get 30 on every preset. The preset
@@ -524,10 +549,13 @@ N bots in one guild, each with a slice of the channel budget.
 - `SN_FLOOD_CONCURRENCY` — channels written at once
 - `BOT_MESSAGES` — pool, `||` separated
 
-Order is deliberate: snapshot, clear, claim, flood. Clear and claim are
+Order is deliberate: snapshot, clear, settle, claim, flood. Clear and claim are
 serialised because a previous run's `snuke-XXX` channels are still present while
 the deletes are in flight — counting them as "already made" and then deleting
-them leaves the guild empty. Deletes land first; creation is paced anyway.
+them leaves the guild empty. The settle (`create_settle`, default 8 s) is what
+keeps the create route open: a mass delete followed immediately by creates
+answers `429 retry_after: 86400` after the first one. Measured live, 250/250
+channels with zero failures.
 
 ### 8.3 Nuke / Loop
 
@@ -717,7 +745,7 @@ the way it does.
 | limit | observed behaviour | how Nukecord handles it |
 |---|---|---|
 | global | 50 req/s per token | governor sits at 48, `NUKE_RPS` overrides |
-| channel create | ~16 in a burst → 429 with `retry_after` ≈ 86 000 s | one at a time, `create_delay`, stop after 3 refusals |
+| channel create | 429 with `retry_after` ≈ 86 000 s, route really open in < 1 s | `create_settle` after a wipe, shared probe window, `create_delay` |
 | channel delete | generous, parallel | `nuke_concurrency` / `purge_concurrency` |
 | per-channel send | 5 messages / 5 s per token | `flood_concurrency` spreads across channels |
 | webhook create | ~2 per guild per 10 min | `omega.webhooks` is a fleet budget |
@@ -730,9 +758,20 @@ the way it does.
 | default notifications | absent from some guild read-backs | graded `not reported` |
 
 The pattern behind all of it: **a 429 whose `retry_after` is measured in hours
-is a wall, not a delay.** `call()` caps the wait at `RATELIMIT_WAIT` (60 s) and
-logs `rate limited for Ns — gave up on this call`. Honouring an 86 000-second
-retry literally would park every phase behind one channel operation.
+is a wall, not a delay — and often not even that.** Two things are true at once
+and both matter:
+
+- **The advertised number is fiction on channel create.** The route answers
+  `429 retry_after: 86400` and then serves a create 0.3 s later. Obeying it
+  literally throws away work that would have landed.
+- **The client believes it before the server says anything.** discord.py caches
+  the window and refuses the call locally, so the process looks blocked when no
+  packet has left it.
+
+So a wait past `RATELIMIT_WAIT` (60 s) is probed: one shared ten-second window
+per label, two windows maximum, then the call is abandoned and the phase stops.
+`report_giveups` prints how many calls were lost so a run never claims `complete`
+after quietly dropping half its work.
 
 ---
 
@@ -791,10 +830,13 @@ python tools/selftest_all.py          # every suite, one line each
 | `deploy_selftest.py` | panel + fleet argv construction |
 | `selftest_api.py` | every write route, speed-preset contract |
 | `selftest_autopilot.py` | loop policy, frozen clock |
-| `selftest_brand.py` | brand pull/apply grading |
-| `selftest_core.py` | governor, `bounded_map`, `call` retries |
+| `selftest_brand.py` | brand pull/apply grading, create phase stop |
+| `selftest_chaos.py` | god-role grant: humans only, cache fallback, role reuse |
+| `selftest_core.py` | governor, `bounded_map`, `call` retries, bucket cache, probe window |
 | `selftest_media.py` | pool limits, magic-byte sniffing |
+| `selftest_modules.py` | the module catalogue and the launcher |
 | `selftest_panel.py` | panel prune, BOM tolerance |
+| `selftest_seed.py` | the installer seed never carries operator credentials |
 | `selftest_supervisor.py` | supervisor state machine |
 
 The UI suite needs a browser with CDP:
@@ -814,11 +856,19 @@ Live tests, against the sandbox guild only:
 python tools/livetest.py --mode staged     # 89 requests, cleans up after itself
 python tools/module_sweep.py nuke          # one module, full report
 python tools/module_sweep.py               # every module, in order
+python tools/live_range.py state           # the disposable range guild
+python tools/live_range.py run super_nuke --bots b1,b2,b3,b4 --set channels=250
 ```
 
 `livetest.py` refuses any guild other than the locked sandbox id. `module_sweep`
 takes a before/after snapshot and prints what changed, so a module that silently
 did nothing is visible.
+
+`live_range.py` drives the disposable range guild through the same
+`tools/run_module.py` the panel uses, and carries the raw probes that separated
+a real rate limit from a client-side one: `serial` (one create at a time),
+`burst` (parallel creates), `reopen` (poll until the route serves again), `wall`
+(measure where creates stop landing).
 
 ---
 
@@ -829,10 +879,13 @@ did nothing is visible.
 | `no BOT_TOKEN in environment` | module launched without a token | launch from the panel, or set `BOT_TOKEN` + `CONFIG_PATH` |
 | every call 401s in a script | `rest.Client` defaults to user-token headers | pass `is_bot=True` |
 | `403` reading a single message | user tokens are refused on that route | list the channel and match by id |
-| `429 ... retry in 86000s` | channel-create burst | let `create_delay` do its job; do not parallelise creates |
+| `429 ... retry in 86000s` | channel-create bucket, usually right after a mass wipe | expected; `create_settle` waits it out and the shared probe retries. If it persists past two probes the bucket really is closed |
+| `N call(s) abandoned` in the log | a bucket stayed closed through both probes | wait a minute and re-run; the phase stops instead of burning its budget |
 | guild icon 404s after a re-icon | Discord dropped the asset | restore from a snapshot that stored `icon_b64` |
 | `0 sent, N failed` on DM | no mutual guild | expected; not retryable |
-| `no targets` on silent/ban | every non-bot member is admin | expected |
+| `no targets` on silent/ban | every non-bot member is admin | expected — a bot cannot ban above itself |
+| `no human members` on chaos | the guild holds only bots | expected; the god role goes to humans only |
+| `not in <id> — nothing to do` | that bot is not in the picked server | expected; the scope line names it instead of closing in silence |
 | channels vanish but no flood | flood phase found no sendable channel | check `messages_per_channel` and the pool |
 | webhook avatar rejected | local path instead of https URL | use an https URL |
 | `banner: unset` / `splash: unset` | guild has no boost tier 2 | expected |
@@ -852,8 +905,9 @@ Recorded plainly so nobody re-discovers them:
   bytes.** The sandbox guild's original icon (`8fc0ac8e…`) is gone: Discord
   404s every extension and size, and the deploy cache entry is a 490-byte error
   page. `sandbox.py` now stores `icon_b64` for exactly this reason.
-- **A 250-channel rebuild in one run is not possible.** Discord's create limit
-  is a wall. Modules top up over successive runs.
+- **A 250-channel rebuild in one run is possible now.** It was not, for three
+  reasons that all lived in the client rather than the server; see §7. Measured
+  after the fix: 250/250 in 160 s on one bot, 63 s across four.
 - **Message history does not come back.** Restore rebuilds structure, not
   content.
 - **Community guilds always keep two channels.** The rules and public-updates
@@ -886,10 +940,14 @@ functions/clean.py         leave every guild
 functions/media.py         attachment pool, byte sniffing
 tools/sandbox.py           snapshot / restore / diff
 tools/livetest.py          staged live bench
+tools/live_range.py        disposable range guild: run, wall, burst, serial, reopen
 tools/module_sweep.py      per-module live sweep
 tools/verify.py            read-back verifier
 tools/autopilot.py         autonomous loop
 tools/nuke_fleet.py        per-phase fleet runner
+tools/strip_admin.py       drop a bot's admin so Silent Ban has a target
+tools/unban.py             lift a ban so a bot can be re-invited
+tools/small_omega_config.py clone the config with a small Omega budget
 tools/selftest_*.py        offline suites
 tools/uitest/              CDP-driven UI suite
 ```

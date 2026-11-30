@@ -278,39 +278,98 @@ async def test_call() -> None:
 
     # A guild PATCH after repeated renames hands back a retry_after in the
     # thousands of seconds. discord.py would sleep it out inside the call and a
-    # whole nuke sat frozen for 22 minutes. Past the ceiling, call() gives up
-    # immediately and names the wait.
-    long_wait = {"n": 0}
+    # whole nuke sat frozen for 22 minutes. Past the ceiling the call is probed
+    # a bounded number of times and then written off — Discord advertises
+    # retry_after=86400 on channel create while the route reopens in under a
+    # second, so refusing on the first long number throws away work that would
+    # have landed.
+    saved_probe = core.RATELIMIT_PROBE
+    core.RATELIMIT_PROBE = 0.02
+    try:
+        core._PROBE_WINDOW.clear()
+        core._PROBE_LEFT.clear()
+        long_wait = {"n": 0}
 
-    async def long_bucket() -> None:
-        long_wait["n"] += 1
-        raise discord.RateLimited(core.RATELIMIT_WAIT + 600)
+        async def long_bucket() -> None:
+            long_wait["n"] += 1
+            raise discord.RateLimited(core.RATELIMIT_WAIT + 600)
 
-    said = io.StringIO()
-    started = time.perf_counter()
-    with contextlib.redirect_stdout(said):
-        result = await call(long_bucket, label="[TEST]")
-    took = time.perf_counter() - started
-    check("a bucket longer than the ceiling is refused", result is FAILED)
-    check("a long bucket is not retried", long_wait["n"] == 1, str(long_wait["n"]))
-    check("the refusal is immediate", took < 2.0, f"{took:.2f}s")
-    check("the refusal names the wait", "gave up on this call" in said.getvalue(),
-          said.getvalue().strip()[:120])
-    # A phase reads this counter to tell "nothing to create" from "the bucket is
-    # closed", so it has to move on every abandoned call.
-    check("the give-up is counted", core.giveups() >= 1, str(core.giveups()))
+        said = io.StringIO()
+        started = time.perf_counter()
+        with contextlib.redirect_stdout(said):
+            result = await call(long_bucket, label="[TEST-LONG]")
+        took = time.perf_counter() - started
+        check("a bucket longer than the ceiling is refused", result is FAILED)
+        check("a long bucket is probed before it is refused",
+              long_wait["n"] == core.PROBE_TRIES + 1, str(long_wait["n"]))
+        check("the probes are bounded", took < 2.0, f"{took:.2f}s")
+        check("the refusal names the probes", "probes" in said.getvalue(),
+              said.getvalue().strip()[:120])
+        # A phase reads this counter to tell "nothing to create" from "the bucket
+        # is closed", so it has to move on every abandoned call.
+        check("the give-up is counted", core.giveups() >= 1, str(core.giveups()))
 
-    header_429 = {"n": 0}
+        core._PROBE_WINDOW.clear()
+        core._PROBE_LEFT.clear()
+        header_429 = {"n": 0}
 
-    async def long_header_429() -> None:
-        header_429["n"] += 1
-        raise _http(429, retry_after=core.RATELIMIT_WAIT + 30)
+        async def long_header_429() -> None:
+            header_429["n"] += 1
+            raise _http(429, retry_after=core.RATELIMIT_WAIT + 30)
 
-    said = io.StringIO()
-    with contextlib.redirect_stdout(said):
-        result = await call(long_header_429, label="[TEST]")
-    check("a 429 header past the ceiling is refused too", result is FAILED)
-    check("it is not retried either", header_429["n"] == 1, str(header_429["n"]))
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            result = await call(long_header_429, label="[TEST-HDR]")
+        check("a 429 header past the ceiling is refused too", result is FAILED)
+        check("it is probed the same way",
+              header_429["n"] == core.PROBE_TRIES + 1, str(header_429["n"]))
+
+        # The bug that built one channel out of 250: the first worker got a
+        # probe, every sibling that landed in the same window was handed a
+        # silent failure. A shared window means they all wait it out and retry.
+        core._PROBE_WINDOW.clear()
+        core._PROBE_LEFT.clear()
+        core.RATELIMIT_PROBE = 0.05
+
+        async def once_then_ok() -> str:
+            seen = {"n": 0}
+
+            async def body() -> str:
+                seen["n"] += 1
+                if seen["n"] == 1:
+                    raise discord.RateLimited(core.RATELIMIT_WAIT + 600)
+                return "ok"
+
+            return await call(body, label="[TEST-SHARED]")
+
+        quiet = io.StringIO()
+        started = time.perf_counter()
+        with contextlib.redirect_stdout(quiet):
+            results = await asyncio.gather(*(once_then_ok() for _ in range(6)))
+        shared_took = time.perf_counter() - started
+        check("every worker in a shared window retries and lands",
+              results == ["ok"] * 6, str(results))
+        check("the window is opened once for all of them", "probing" in quiet.getvalue()
+              and quiet.getvalue().count("probing") == 1,
+              f"{quiet.getvalue().count('probing')} probe line(s)")
+        check("six workers wait one window, not six",
+              shared_took < 0.25, f"{shared_took:.3f}s for 6 workers")
+
+        # A call that gets through refunds the label, so a long healthy run is
+        # never left without a probe for the one refusal that matters.
+        async def fine() -> str:
+            return "fine"
+
+        core._PROBE_LEFT["[TEST-SHARED]"] = 0
+        core._PROBE_WINDOW["[TEST-SHARED]"] = 0.0
+        with contextlib.redirect_stdout(io.StringIO()):
+            await call(fine, label="[TEST-SHARED]")
+        check("a success refunds the label's probes",
+              "[TEST-SHARED]" not in core._PROBE_LEFT, str(core._PROBE_LEFT))
+    finally:
+        core.RATELIMIT_PROBE = saved_probe
+        core._PROBE_WINDOW.clear()
+        core._PROBE_LEFT.clear()
 
     async def fresh_coroutine() -> str:
         return "fresh"
@@ -428,6 +487,113 @@ def test_no_raw_template_reaches_send() -> None:
     check("no module sends a raw template", not offenders, "; ".join(offenders))
 
 
+# ------------------------------------------------------- ratelimit cache patch
+async def test_ratelimit_cache() -> None:
+    """discord.py must not shut itself out of a bucket that still has tokens.
+
+    Measured on a live create response after a mass wipe (2026-11-29):
+
+        x-ratelimit-limit: 2000
+        x-ratelimit-remaining: 1550
+        x-ratelimit-reset-after: 80279.861
+
+    Fifteen hundred and fifty tokens in the bucket, and ``Ratelimit.acquire``
+    raised ``RateLimited(80279)`` anyway — it compares the window length against
+    ``max_ratelimit_timeout`` before it looks at ``remaining``. That is what made
+    a 250-channel pass build one channel.
+    """
+    from discord.http import Ratelimit
+
+    class Response:
+        def __init__(self, headers: dict) -> None:
+            self.headers = headers
+
+    live = Ratelimit(60)
+    live.update(Response({
+        "X-Ratelimit-Limit": "2000",
+        "X-Ratelimit-Remaining": "1550",
+        "X-Ratelimit-Reset-After": "80279.861",
+    }))
+    check("a live bucket keeps its token count", live.remaining == 1550, str(live.remaining))
+    check("an absurd window is capped while tokens remain",
+          live.reset_after <= 60.0, f"{live.reset_after:.1f}s")
+    check("a capped bucket does not advertise a 22-hour block",
+          live.expires - asyncio.get_running_loop().time() <= 61.0)
+
+    empty = Ratelimit(60)
+    empty.update(Response({
+        "X-Ratelimit-Limit": "2000",
+        "X-Ratelimit-Remaining": "0",
+        "X-Ratelimit-Reset-After": "80279.861",
+    }))
+    check("an empty bucket keeps its real window",
+          empty.reset_after > 60.0, f"{empty.reset_after:.1f}s")
+
+    # The patch must survive a second import and stay a single wrapper.
+    core._patch_ratelimit_expiry()
+    check("the patch installs once", getattr(Ratelimit, "_nukecord_patched", False) is True)
+
+
+# ------------------------------------------------------------------ scope line
+async def test_scope_line() -> None:
+    """A bot outside the picked guild must say so instead of closing silently."""
+
+    class Guild:
+        def __init__(self, gid: int, name: str) -> None:
+            self.id = gid
+            self.name = name
+
+    guilds = [Guild(1, "alpha"), Guild(2, "beta")]
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        kept = core.scope_line("[TEST]", guilds)
+    check("scope_line passes the guilds through", kept == guilds)
+    check("scope_line names what it will touch", "2 guild(s) in scope: alpha, beta" in said.getvalue(),
+          said.getvalue().strip()[:120])
+
+    said = io.StringIO()
+    with contextlib.redirect_stdout(said):
+        kept = core.scope_line("[TEST]", [])
+    check("an empty scope stays empty", kept == [])
+    check("an empty scope is never silent", "nothing to do" in said.getvalue(),
+          said.getvalue().strip()[:120])
+
+    saved = core.os.environ.pop("GUILD_IDS", None)
+    try:
+        core.os.environ["GUILD_IDS"] = "999"
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            core.scope_line("[TEST]", [])
+        check("a bot outside the picked guild says which one",
+              "not in 999" in said.getvalue(), said.getvalue().strip()[:120])
+    finally:
+        core.os.environ.pop("GUILD_IDS", None)
+        if saved is not None:
+            core.os.environ["GUILD_IDS"] = saved
+
+
+# ---------------------------------------------------------------- give-up line
+async def test_report_giveups() -> None:
+    """A run that lost calls must not print a bare 'complete'."""
+    saved = core._GAVE_UP[0]
+    try:
+        core._GAVE_UP[0] = 0
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            core.report_giveups("[TEST]")
+        check("a clean run says nothing extra", said.getvalue() == "", said.getvalue()[:120])
+
+        core._GAVE_UP[0] = 7
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            counted = core.report_giveups("[TEST]")
+        check("a lossy run reports the count", counted == 7, str(counted))
+        check("the loss line names the count", "7 call(s) abandoned" in said.getvalue(),
+              said.getvalue().strip()[:120])
+    finally:
+        core._GAVE_UP[0] = saved
+
+
 async def main() -> int:
     print("core selftest")
     test_helpers()
@@ -436,6 +602,9 @@ async def main() -> int:
     await test_throughput()
     await test_bounded_map()
     await test_call()
+    await test_ratelimit_cache()
+    await test_scope_line()
+    await test_report_giveups()
     await test_snapshots()
     print(f"\n{PASSED} passed, {FAILED_CHECKS} failed")
     return 0 if FAILED_CHECKS == 0 else 1

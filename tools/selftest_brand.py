@@ -50,6 +50,7 @@ os.environ["MEDIA_DIR"] = str(WORK / "media")
 
 import discord  # noqa: E402
 
+import core  # noqa: E402
 import nuke  # noqa: E402
 import omega  # noqa: E402
 import purge  # noqa: E402
@@ -205,10 +206,26 @@ def test_create_stops_on_a_closed_bucket() -> None:
             raise discord.RateLimited(68488.99)
 
     guild = ClosedBucketGuild()
-    report, said = quiet(omega.phase_create(guild))
+    # The probe window is a real sleep; a test does not need ten seconds of it.
+    saved_probe = core.RATELIMIT_PROBE
+    core.RATELIMIT_PROBE = 0.0
+    core._PROBE_WINDOW.clear()
+    core._PROBE_LEFT.clear()
+    try:
+        report, said = quiet(omega.phase_create(guild))
+    finally:
+        core.RATELIMIT_PROBE = saved_probe
+        core._PROBE_WINDOW.clear()
+        core._PROBE_LEFT.clear()
     budget = omega.CHANNEL_BUDGET
-    check("create tried the round only once", guild.create_calls == budget,
+    check("create tried the whole budget", guild.create_calls >= budget,
           f"{guild.create_calls} calls for a budget of {budget}")
+    # One round, not two: a closed bucket would answer the next round with the
+    # same refusals, so every extra call is a request spent on a known no. The
+    # allowance above the budget is the probe retries, which are bounded.
+    ceiling = budget * (core.PROBE_TRIES + 1)
+    check("create stopped after one round", guild.create_calls < ceiling,
+          f"{guild.create_calls} calls, ceiling {ceiling}")
     check("it says the bucket is closed", "bucket is closed" in said, said.strip()[-160:])
     check("nothing is reported as created", report.get("created") == 0, str(report))
 

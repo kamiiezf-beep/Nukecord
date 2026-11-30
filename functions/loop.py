@@ -14,14 +14,17 @@ import os
 import discord
 
 from core import (
-    FAILED,
-    RATELIMIT_WAIT,
+    bind_client,
     bounded_map,
     call,
     channel_snapshot,
+    FAILED,
     log,
+    RATELIMIT_WAIT,
     refresh_channels,
     render,
+    report_giveups,
+    scope_line,
     target_guilds,
     undeletable_channel_ids,
 )
@@ -162,11 +165,14 @@ async def nuke_loop(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, describe_speed())
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
-    tasks = [asyncio.create_task(nuke_loop(guild)) for guild in target_guilds(bot.guilds)]
+    tasks = [asyncio.create_task(nuke_loop(guild))
+             for guild in scope_line(TAG, target_guilds(bot.guilds))]
     if CYCLES:
         await asyncio.gather(*tasks)
+        report_giveups(TAG)
         await bot.close()
         log(TAG, "gateway closed — exiting")
 

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, bounded_map, call, log, target_guilds
+from core import FAILED, RATELIMIT_WAIT, bind_client, bounded_map, call, log, report_giveups, scope_line, target_guilds
 from settings import TOKEN
 
 TAG = "[CLEAN]"
@@ -36,14 +36,16 @@ async def clean_exit(guild: discord.Guild) -> bool:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"{bot.user} — {len(bot.guilds)} guild(s)")
     await bounded_map(
         clean_exit,
-        target_guilds(bot.guilds),
+        scope_line(TAG, target_guilds(bot.guilds)),
         concurrency=3,
         label=f"{TAG} exit",
         progress_every=0,
     )
+    report_giveups(TAG)
     await bot.close()
 
 

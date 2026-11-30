@@ -20,20 +20,21 @@ import time
 import discord
 
 from core import (
-    FAILED,
-    GOVERNOR,
-    RATELIMIT_WAIT,
-    THROUGHPUT,
     all_members,
+    bind_client,
     bounded_map,
     call,
     channel_snapshot,
     client_proxy,
+    FAILED,
     giveups,
+    GOVERNOR,
     log,
     pick,
+    RATELIMIT_WAIT,
     render,
     sendable_text_channels,
+    THROUGHPUT,
     undeletable_channel_ids,
 )
 import media
@@ -841,6 +842,7 @@ async def takeover(guild: discord.Guild) -> dict:
 # --------------------------------------------------------------------------
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"{bot.user} online — {len(bot.guilds)} guild(s)")
     log(TAG, f"phases: {', '.join(_phase_plan())}")
     log(

@@ -12,7 +12,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, all_members, bounded_map, call, log, pick, render, target_guilds
+from core import FAILED, RATELIMIT_WAIT, all_members, bind_client, bounded_map, call, log, pick, render, report_giveups, scope_line, target_guilds
 from settings import TOKEN, get_dm_messages, get_speed_preset
 
 TAG = "[DM]"
@@ -56,6 +56,7 @@ async def blast(guild: discord.Guild) -> int:
 
 @bot.event
 async def on_ready() -> None:
+    bind_client(bot)
     log(TAG, f"{bot.user} ready — {len(bot.guilds)} guild(s)")
     if not POOL:
         log(TAG, "no dm_messages configured — skipping")
@@ -63,7 +64,7 @@ async def on_ready() -> None:
         log(TAG, "gateway closed — exiting")
         return
     total = 0
-    for guild in target_guilds(bot.guilds):
+    for guild in scope_line(TAG, target_guilds(bot.guilds)):
         try:
             total += await blast(guild)
             await asyncio.sleep(speeds.get("guild_spacing", 0.5))
@@ -71,6 +72,7 @@ async def on_ready() -> None:
             raise
         except Exception as exc:
             log(TAG, f"{guild.id}: {exc}")
+    report_giveups(TAG)
     log(TAG, f"done — {total} DMs")
     await bot.close()
     log(TAG, "gateway closed — exiting")
