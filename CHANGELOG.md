@@ -4,6 +4,24 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.8 — 2026-11-30
+
+The packaging suite assumed the vendored runtime was checked out. CI is not.
+
+### Fixed
+
+- **`selftest_package.py` failed on a clean checkout.** `web/electron/runtime/`
+  is gitignored — a vendored interpreter built into place, absent from CI — and
+  the new suite asserted it existed. Both CI jobs on 2.2.7 went red for it. The
+  runtime is now reported as `skip` when absent, and its interpreter and
+  `Lib/site-packages` are only asserted when it is present. The filters, which
+  are the part that must hold everywhere, are asserted unconditionally.
+
+Both branches are proven locally: with the runtime in place and with it renamed
+away, `selftest_package.py` exits 0.
+
+---
+
 ## 2.2.7 — 2026-11-30
 
 The installer carries source, not the bytecode of whoever last ran the tests.
