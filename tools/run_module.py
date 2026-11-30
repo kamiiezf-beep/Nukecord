@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -46,11 +47,42 @@ def parse_sets(pairs: list[str]) -> dict[str, str]:
     return values
 
 
+# The shapes the modules use to report what they sent. One line can match more
+# than one, so the maximum on the line is the count - never the sum.
+COUNT_SHAPES = (
+    re.compile(r"'pings':\s*(\d+)"),
+    re.compile(r"'messages':\s*(\d+)"),
+    re.compile(r"\bsent\s+(\d[\d,]*)\s+messages\b"),
+    re.compile(r"\bdone\s*-\s*(\d[\d,]*)\s+webhook messages\b"),
+    re.compile(r"(\d[\d,]*)\s+pings\b"),
+    re.compile(r"(\d[\d,]*)\s+messages\b"),
+)
+
+# One high-water mark per bot. A bot reports its running total more than once
+# (a phase dict per step, a summary at the end), and only the last one is the
+# whole truth; summing every report would multiply the count by the lines.
+STATS: dict[str, int] = {}
+STATS_LOCK = threading.Lock()
+
+
+def note_counts(name: str, line: str) -> None:
+    best = 0
+    for shape in COUNT_SHAPES:
+        for raw in shape.findall(line):
+            best = max(best, int(raw.replace(",", "")))
+    if best <= 0:
+        return
+    with STATS_LOCK:
+        if best > STATS.get(name, 0):
+            STATS[name] = best
+
+
 def relay(name: str, proc: subprocess.Popen) -> None:
     for line in iter(proc.stdout.readline, ""):
         if not line:
             break
         if line.strip():
+            note_counts(name, line)
             print(f"[{name}] {line.rstrip()}", flush=True)
     proc.stdout.close()
 
@@ -168,6 +200,14 @@ def main() -> int:
     print(f"\n{module['name']} finished in {elapsed:.1f}s", flush=True)
     for key, code in codes:
         print(f"  {key}  exit {code}", flush=True)
+    # The panel's headline stat is a fleet number. Per-bot lines only give it
+    # the busiest bot, so the launcher prints the sum the same way nuke_fleet
+    # does and the parser reads it as the authoritative value.
+    if STATS:
+        print("", flush=True)
+        for key in sorted(STATS):
+            print(f"  {key:<20} {STATS[key]:>6,} pings", flush=True)
+        print(f"  total pings       : {sum(STATS.values()):,}", flush=True)
     failed = [key for key, code in codes if code != 0]
     if failed:
         print(f"failed: {', '.join(failed)}", flush=True)

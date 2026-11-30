@@ -224,6 +224,33 @@ out = (done.stdout or "") + (done.stderr or "")
 check("a missing config exits 2", done.returncode == 2, str(done.returncode))
 check("the error names the path", "no config at" in out, out.strip()[-200:])
 
+print("=== the launcher totals what its bots reported ===")
+# The panel's headline stat is a fleet number, and per-bot lines only give it
+# the busiest bot. The launcher keeps one high-water mark per bot and prints
+# the sum in the same shape nuke_fleet uses.
+import run_module as L  # noqa: E402
+
+L.STATS.clear()
+L.note_counts("b1", "[NUKE] sent 20 messages")
+L.note_counts("b1", "[NUKE] media: one file every 2 send(s) - 4 ready")
+check("a nuke report is counted", L.STATS.get("b1") == 20, str(L.STATS))
+L.note_counts("b1", "[NUKE] sent 4 messages")
+check("a later smaller total never wins", L.STATS.get("b1") == 20, str(L.STATS))
+L.note_counts("b2", "[OMEGA] flood: {'messages': 512, 'pings': 400, 'files': 4, 'failed': 0}")
+check("an omega dict names the bot's total", L.STATS.get("b2") == 512, str(L.STATS))
+L.note_counts("b3", "[WEBHOOK] done - 480 webhook messages")
+check("a webhook run counts", L.STATS.get("b3") == 480, str(L.STATS))
+L.note_counts("b4", "[SUPER_NUKE] done - 240 pings, 0 failed")
+check("a super nuke counts", L.STATS.get("b4") == 240, str(L.STATS))
+L.note_counts("b5", "[LOOP] cycle done - 3 channels, 12 messages")
+check("a loop cycle counts its messages", L.STATS.get("b5") == 12, str(L.STATS))
+L.note_counts("b6", "[NUKE] sent 1,200 messages")
+check("commas are stripped", L.STATS.get("b6") == 1200, str(L.STATS))
+check("the fleet total is the sum of the bots", sum(L.STATS.values()) == 2464, str(L.STATS))
+L.note_counts("b7", "[NUKE] ready as someone - 2 guild(s)")
+check("a line with no count adds no bot", "b7" not in L.STATS, str(L.STATS))
+L.STATS.clear()
+
 print("=== a dry run writes nothing ===")
 before = sorted(path.name for path in TMP.iterdir())
 done = run("--module", "omega", "--set", "oneshot=0", "--dry-run")

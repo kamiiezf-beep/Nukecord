@@ -4,6 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.7 - 2026-11-30
+
+A two-bot run that sent 14 messages reported 8.
+
+### Fixed
+
+- **The fleet total was the busiest bot, not the fleet.** `run_module.py` fans
+  out one child per bot and relays each child's lines; the panel's parser kept a
+  single high-water mark across all of them, so a two-bot run that sent 6 and 8
+  read `pings 8`. The launcher now keeps one high-water mark per bot and prints
+  `total pings : N` at the end — the same shape `nuke_fleet.py` already used —
+  and the panel reads that as the authoritative number.
+- **The panel did not read `total pings : N` at all.** The fleet launcher and
+  the autopilot child both print that line, and the regex wanted `<n> pings`, so
+  the fleet's own summary was ignored. `TOTAL_PINGS_RE` reads it now, and it
+  arrives last, so it wins the high-water mark.
+
+### Tests
+
+- `selftest_modules.py` drives the launcher's counting offline: a nuke report,
+  a later smaller report (which must not win), an Omega dict, a webhook run, a
+  super nuke, a loop cycle, a thousands separator, and the sum across bots.
+- `selftest_api.py` asserts the panel reads `total pings : 8,400` over the
+  busiest bot's row.
+
+---
+
 ## 2.3.6 - 2026-11-30
 
 The pings chip counted zero while the log said twenty.

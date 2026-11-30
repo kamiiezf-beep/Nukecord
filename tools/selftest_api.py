@@ -847,6 +847,15 @@ check("a smaller later count never lowers the chip", A.METRICS["pings"] == 1200,
       str(A.METRICS["pings"]))
 A.parse_metrics("[b1] [OMEGA] flood: {'messages': 6144, 'pings': 5000}")
 check("a bigger count still raises it", A.METRICS["pings"] == 6144, str(A.METRICS["pings"]))
+# A fleet run prints one row per bot, then the sum. Rows alone would stop at
+# the busiest bot; the summary is the number the operator is looking for.
+A.METRICS["pings"] = 0
+A.parse_metrics("  b1                     20 pings   3.2 msg/s")
+A.parse_metrics("  b2                     64 pings   4.0 msg/s")
+check("a fleet row counts its bot", A.METRICS["pings"] == 64, str(A.METRICS["pings"]))
+A.parse_metrics("  total pings       : 8,400")
+check("the fleet total beats the busiest bot", A.METRICS["pings"] == 8400,
+      str(A.METRICS["pings"]))
 A.METRICS["bans"] = 0
 A.parse_metrics("[b1] [OMEGA] ban: {'banned': 7, 'failed': 0}")
 check("bans are counted from the dict too", A.METRICS["bans"] == 7, str(A.METRICS["bans"]))

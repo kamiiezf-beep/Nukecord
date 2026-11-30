@@ -1435,6 +1435,11 @@ PINGS_RE = re.compile(r"(\d[\d,]*)\s+pings\b")
 # nuke that sent 20.
 SENT_RE = re.compile(r"\bsent\s+(\d[\d,]*)\s+messages\b")
 WEBHOOK_SENT_RE = re.compile(r"\bdone\s*-\s*(\d[\d,]*)\s+webhook messages\b")
+# The fleet launcher prints one table row per bot and then the sum. The rows
+# match "<n> pings", so the high-water mark below would stop at the busiest
+# single bot: ten bots that each sent 20 would read 20, not 200. The summary is
+# the true number and it arrives last.
+TOTAL_PINGS_RE = re.compile(r"\btotal pings\s*:\s*([\d,]+)")
 RATE_RE = re.compile(r"([\d.]+)\s+msg/s")
 GOV_RE = re.compile(r"gov=(\d+)rps")
 PHASE_RE = re.compile(r"\[OMEGA\]\s+([a-z_]+)\s*:")
@@ -1482,6 +1487,9 @@ def parse_metrics(line: str) -> None:
     webhook = WEBHOOK_SENT_RE.search(line)
     if webhook:
         _bump("pings", _count(webhook.group(1)))
+    total = TOTAL_PINGS_RE.search(line)
+    if total:
+        _bump("pings", _count(total.group(1)))
     # Omega and the fleet report totals as a dict that Python prints in single
     # quotes. "messages" is the same number under the name the phase uses.
     for key, field in (("pings", "pings"), ("pings", "messages"), ("bans", "banned")):
