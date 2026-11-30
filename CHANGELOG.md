@@ -4,6 +4,32 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.2.2 — 2026-11-30
+
+The target picker in the Modules view now picks a target.
+
+### Fixed
+
+- **the server dropdown was a painted control.** `#mod-guild` had no `change`
+  listener at all, and every render wrote `S.modGuild` back over the selection,
+  so a pick lasted until the next paint and a run always went to the first
+  server in the list. Found by driving the installed build: the scope line, the
+  spec and the launcher argv all named the guild that happened to be first, no
+  matter what had been picked. The handler is bound once at load, beside the dry
+  run switch, and the pick survives the render.
+- **the run spec printed the bare server name.** With two servers sharing a name
+  the confirm dialog said `target · faggot` and could not tell you which one was
+  about to be hit. Picker rows, the scope note and the spec now share one
+  `guildLabel()` helper, so all three say `faggot · 457858`.
+
+### Changed
+
+- **`tools/uitest/run.cjs`** drives the picker now: pick the second server,
+  assert the scope note follows, assert the pick survives a repaint, switch back.
+  259 checks.
+
+---
+
 ## 2.2.1 — 2026-11-30
 
 Two servers with the same name are two servers, and the panel now says so.

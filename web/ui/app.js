@@ -1588,6 +1588,15 @@ $("mod-dry").addEventListener("click", () => {
   renderModules();
 });
 
+// Same reason: the target picker is static markup, so the handler belongs here
+// and not inside the render. Without it the select was a painted control with
+// no listener at all — every pick was overwritten by the next render and the
+// run always went to whatever guild happened to be first.
+$("mod-guild").addEventListener("change", (event) => {
+  S.modGuild = event.target.value;
+  renderModules();
+});
+
 // The ten original attacks. Names, summaries, fields and defaults all come from
 // tools/modules.py, so a card here and the process it starts cannot disagree.
 async function loadModules() {
@@ -1605,27 +1614,26 @@ async function loadModules() {
   }
 }
 
+// A name is only useful when it is unique. Two servers can share one — a fleet
+// in a nuked range guild and the operator's own guild both called the same thing
+// is the normal case, not a corner one — so the id tail is appended whenever the
+// name repeats. The picker, the scope note and the spec all call this, or the
+// panel can name three different targets with the same word.
+function guildLabel(guild, guilds) {
+  if (!guild) return "every server the fleet is in";
+  const name = (guild.name || "").toLowerCase();
+  const dupes = (guilds || []).filter((g) => (g.name || "").toLowerCase() === name).length > 1;
+  return `${guild.name}${dupes ? ` · ${String(guild.id).slice(-6)}` : ""}`;
+}
+
 function renderModules() {
   const grid = $("mod-grid");
   const sel = $("mod-guild");
   const guilds = S.guilds || [];
-  // Two servers can share a name — a fleet in a nuked range guild and the
-  // operator's own guild both called the same thing is the normal case, not a
-  // corner one. Without a suffix the dropdown is two identical rows and the
-  // scope line cannot say which one a run is aimed at.
-  const counts = guilds.reduce((acc, g) => {
-    const key = (g.name || "").toLowerCase();
-    acc[key] = (acc[key] || 0) + 1;
-    return acc;
-  }, {});
-  const guildLabel = (g) => {
-    const dupes = counts[(g.name || "").toLowerCase()] > 1;
-    return `${esc(g.name)}${dupes ? ` · ${esc(String(g.id).slice(-6))}` : ""}`;
-  };
   if (!sel.dataset.built || sel.dataset.built !== guilds.map((g) => g.id).join(",")) {
     sel.innerHTML = [
       `<option value="">every server the fleet is in</option>`,
-      ...guilds.map((g) => `<option value="${g.id}">${guildLabel(g)}${g.operator ? "" : " · bot only"}</option>`),
+      ...guilds.map((g) => `<option value="${g.id}">${esc(guildLabel(g, guilds))}${g.operator ? "" : " · bot only"}</option>`),
     ].join("");
     sel.dataset.built = guilds.map((g) => g.id).join(",");
   }
@@ -1647,12 +1655,9 @@ function renderModules() {
 
   const scope = S.modGuild ? guilds.find((g) => g.id === S.modGuild) : null;
   const live = bots.filter((bot) => picked.has(bot.key) && bot.ok).length;
-  // textContent, not innerHTML: the label must stay unescaped here.
-  const scopeName = scope
-    ? `${scope.name}${counts[(scope.name || "").toLowerCase()] > 1 ? ` · ${String(scope.id).slice(-6)}` : ""}`
-    : "all servers";
+  // textContent, not innerHTML: guildLabel returns the raw name.
   const note = bots.length
-    ? `${picked.size} bot(s) picked · ${live} live · ${scopeName}`
+    ? `${picked.size} bot(s) picked · ${live} live · ${guildLabel(scope, guilds)}`
     : "Add a bot token in Fleet, then invite it to the server.";
   $("mod-scope-note").textContent = S.modDry ? `${note} · dry run` : note;
   $("mod-dry").classList.toggle("on", !!S.modDry);
@@ -1736,7 +1741,7 @@ function runModule(key) {
     title: `Run ${mod.name}?`,
     body: mod.detail || mod.summary,
     kv: [
-      `<div>target · <b>${esc(guild ? guild.name : "every server the fleet is in")}</b></div>`,
+      `<div>target · <b>${esc(guildLabel(guild, S.guilds))}</b></div>`,
       `<div>bots · <b>${bots.join(", ")}</b></div>`,
       `<div>mode · <b>${S.modDry ? "dry run — plan only, nothing is sent" : "live"}</b></div>`,
       ...Object.entries(values).map(([k, v]) => `<div>${esc(k)} · <b>${esc(v)}</b></div>`),

@@ -764,6 +764,36 @@ async function main() {
   check("the scope note names the server it is aimed at",
     /· [0-9]{6}/.test(scopeNote), scopeNote);
 
+  // The picker was a painted control: it had no listener at all, and every
+  // render wrote S.modGuild back over whatever had been picked, so a run always
+  // went to the first server in the list. Drive it the way a hand does and make
+  // sure the note follows.
+  const otherGuild = await d.evaluate(
+    '[...document.querySelectorAll("#mod-guild option")].map((el) => el.value).filter(Boolean).pop()');
+  const otherLabel = (await d.evaluate(
+    `[...document.querySelectorAll("#mod-guild option")].find((el) => el.value === ${JSON.stringify(otherGuild)})?.textContent.trim() || ""`))
+    .replace(" · bot only", "");
+  check("there is a second server to aim at", Boolean(otherGuild) && otherGuild !== modGuild,
+    `${otherGuild} vs ${modGuild}`);
+  await d.evaluate(`(() => {
+    const el = document.getElementById("mod-guild");
+    el.value = ${JSON.stringify(otherGuild)};
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await sleep(250);
+  check("picking another server moves the scope note",
+    (await textOf("#mod-scope-note")).includes(otherLabel), `${await textOf("#mod-scope-note")} vs ${otherLabel}`);
+  check("the pick survives the next render",
+    (await value("#mod-guild")) === otherGuild, `${await value("#mod-guild")} vs ${otherGuild}`);
+  await d.evaluate(`(() => {
+    const el = document.getElementById("mod-guild");
+    el.value = ${JSON.stringify(modGuild)};
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await sleep(250);
+  check("and switching back sticks too",
+    (await value("#mod-guild")) === modGuild, `${await value("#mod-guild")} vs ${modGuild}`);
+
   console.log("\n=== modules: the field a card shows is the field it sends ===");
   check("super nuke shows its channel budget",
     (await value('[data-mod="super_nuke"][data-field="channels"]')) === "250",
