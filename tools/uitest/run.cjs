@@ -791,6 +791,45 @@ async function main() {
   check("the toast names the module that started",
     (await toastLog()).some((line) => /Super Nuke started/.test(line)), JSON.stringify(await toastLog()));
 
+  console.log("\n=== modules: dry run plans the run instead of starting it ===");
+  // The backend has always taken dry_run; the panel had no way to ask for it, so
+  // the only way to preview a run was the command line.
+  check("dry run is off by default",
+    (await d.evaluate('document.getElementById("mod-dry").classList.contains("on")')) === false);
+  await d.click({ selector: "#mod-dry" });
+  await sleep(200);
+  check("clicking it arms dry run",
+    (await d.evaluate('document.getElementById("mod-dry").classList.contains("on")')) === true);
+  check("the scope note says so",
+    /dry run/.test(await textOf("#mod-scope-note")), await textOf("#mod-scope-note"));
+
+  await d.click({ selector: '[data-mod-card="silent"] [data-run]' });
+  await sleep(350);
+  const dryTitle = await textOf("#modal-title");
+  check("the spec still names the module", dryTitle === "Run Silent Ban?", dryTitle);
+  const dryKv = await textOf("#modal-kv");
+  check("the spec says it is a dry run", /dry run — plan only/.test(dryKv),
+    dryKv.replace(/\s+/g, " "));
+  check("the confirm button says dry run",
+    (await textOf("#modal-go")).trim().toLowerCase().startsWith("dry run"),
+    await textOf("#modal-go"));
+  await d.click({ selector: "#modal-go" });
+  await sleep(1000);
+  const dryCalls = await recordedFor("/api/module");
+  check("a second module call was sent", dryCalls.length === 2, String(dryCalls.length));
+  const dryBody = dryCalls[1]?.body || {};
+  check("the dry-run flag travelled", dryBody.dry_run === true, String(dryBody.dry_run));
+  check("it is the module that was picked", dryBody.module === "silent", String(dryBody.module));
+  check("the toast says planned, not started",
+    (await toastLog()).some((line) => /Silent Ban planned/.test(line)), JSON.stringify(await toastLog()));
+
+  await d.click({ selector: "#mod-dry" });
+  await sleep(200);
+  check("clicking it again disarms dry run",
+    (await d.evaluate('document.getElementById("mod-dry").classList.contains("on")')) === false);
+  check("the scope note drops the suffix",
+    !/dry run/.test(await textOf("#mod-scope-note")), await textOf("#mod-scope-note"));
+
   console.log("\n=== palette: typing an attack name finds it, with the description ===");
   // The reported bug: "purge" showed nothing, so the operator concluded the
   // module did not exist. The menu has to answer a bare word.

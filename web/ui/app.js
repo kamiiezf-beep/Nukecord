@@ -38,6 +38,7 @@ const S = {
   modGuild: "",
   modBots: new Set(),
   modValues: {},
+  modDry: false,
   cmdRows: [],
   cmdIndex: -1,
 };
@@ -1579,6 +1580,14 @@ $("account-chip").addEventListener("click", () => {
 });
 
 /* ---------------------------------------------------------------- modules */
+// Bound once, at load. The button is part of the static scope bar; renderModules
+// repaints the note beside it, not the button, so re-binding inside the render
+// would stack one handler per paint.
+$("mod-dry").addEventListener("click", () => {
+  S.modDry = !S.modDry;
+  renderModules();
+});
+
 // The ten original attacks. Names, summaries, fields and defaults all come from
 // tools/modules.py, so a card here and the process it starts cannot disagree.
 async function loadModules() {
@@ -1626,9 +1635,11 @@ function renderModules() {
 
   const scope = S.modGuild ? guilds.find((g) => g.id === S.modGuild) : null;
   const live = bots.filter((bot) => picked.has(bot.key) && bot.ok).length;
-  $("mod-scope-note").textContent = bots.length
+  const note = bots.length
     ? `${picked.size} bot(s) picked · ${live} live · ${scope ? esc(scope.name) : "all servers"}`
     : "Add a bot token in Fleet, then invite it to the server.";
+  $("mod-scope-note").textContent = S.modDry ? `${note} · dry run` : note;
+  $("mod-dry").classList.toggle("on", !!S.modDry);
 
   if (!S.modules.length) {
     grid.innerHTML = `<div class="empty">Reading the module catalogue…</div>`;
@@ -1711,17 +1722,20 @@ function runModule(key) {
     kv: [
       `<div>target · <b>${esc(guild ? guild.name : "every server the fleet is in")}</b></div>`,
       `<div>bots · <b>${bots.join(", ")}</b></div>`,
+      `<div>mode · <b>${S.modDry ? "dry run — plan only, nothing is sent" : "live"}</b></div>`,
       ...Object.entries(values).map(([k, v]) => `<div>${esc(k)} · <b>${esc(v)}</b></div>`),
     ].join(""),
-    label: `Run ${mod.name}`,
+    label: S.modDry ? `Dry run ${mod.name}` : `Run ${mod.name}`,
     go: () => dispatchModule(key, bots, guild ? guild.id : "", values),
   });
 }
 
 async function dispatchModule(key, bots, guild, values) {
-  const res = await api("/api/module", { module: key, bots, guild, all: !guild, values });
+  const res = await api("/api/module", {
+    module: key, bots, guild, all: !guild, values, dry_run: !!S.modDry,
+  });
   if (!res.ok) return toast(res.error || "module refused", true);
-  toast(`${res.module || key} started`);
+  toast(S.modDry ? `${res.module || key} planned — see the log` : `${res.module || key} started`);
   setTimeout(() => boot(), 500);
 }
 

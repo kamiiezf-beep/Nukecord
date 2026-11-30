@@ -4,6 +4,27 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.1.1 — 2026-11-29
+
+The Modules view can plan a run before it starts one.
+
+### Added
+
+- **dry run in the Modules view** — a switch in the scope bar. While it is on the
+  note reads `dry run`, the spec says *plan only, nothing is sent*, and the
+  confirm button reads `Dry run <module>`. The request carries `dry_run: true`,
+  so the launcher prints the argv it would have started and exits without
+  touching a token. `/api/module` already accepted the flag; the panel had no
+  way to ask for it, which left the command line as the only preview.
+
+### Changed
+
+- **README** points at the two sections that do most of the work — §6.2 Modules
+  and §6.4 Fleet — and lists `tools/modules.py` / `tools/run_module.py` in the
+  layout.
+
+---
+
 ## 2.1.0 — 2026-11-29
 
 Every original module is now reachable from the window, under the name it

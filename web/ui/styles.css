@@ -783,6 +783,25 @@ canvas.spark { width: 100%; height: 90px; display: block; }
 }
 .mod-bot.on { border-color: var(--mint-dim); color: var(--mint); background: rgba(61,220,151,.06); }
 .mod-bot.dead { opacity: .45; }
+/* Dry run sits in the scope bar because it changes what Run does, not what one
+   card does: the plan for every card in the view. */
+.mod-dry {
+  display: inline-flex; align-items: center; gap: 7px;
+  height: 32px; padding: 0 12px; border-radius: 8px;
+  border: 1px solid var(--line); background: var(--panel-2);
+  font-size: 11.5px; color: var(--muted);
+  transition: border-color var(--fast) var(--ease), color var(--fast) var(--ease);
+}
+.mod-dry .dot {
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--muted-2); box-shadow: none;
+  transition: background var(--fast) var(--ease), box-shadow var(--fast) var(--ease);
+}
+.mod-dry.on {
+  border-color: var(--warn); color: var(--warn);
+  background: rgba(229,181,103,.08);
+}
+.mod-dry.on .dot { background: var(--warn); box-shadow: 0 0 8px rgba(229,181,103,.55); }
 .mod-scope-note {
   margin-left: auto; font-size: 11.5px; color: var(--muted-2); text-align: right; max-width: 340px;
 }

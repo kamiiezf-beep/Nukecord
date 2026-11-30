@@ -241,6 +241,10 @@ field for the full description.
 - **Run** — opens the spec (`target`, `bots`, every field), then starts
   `tools/run_module.py`, which spawns one child per bot. Stop still kills the
   whole tree, because the launcher is the single child the control plane owns.
+- **dry run** — the switch in the scope bar. While it is on, the note reads
+  `dry run`, the spec says *plan only, nothing is sent*, and Run passes
+  `--dry-run` to the launcher: it prints the argv it would have started and
+  exits without a token being used. Arm it once before an unfamiliar config.
 - The note under each card says whether it is `one pass` or `until stopped`;
   Omega adds `phases in Settings`.
 
