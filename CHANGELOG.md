@@ -4,6 +4,34 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.1 — 2026-11-30
+
+A config deleted by hand came back as a file holding nothing but the panel.
+
+### Fixed
+
+- **A half-written config never healed.** `read_config()` returns `{}` when the
+  file is missing, and `write_panel()` merges the panel block into that base — so
+  deleting `config.json` and pressing Save wrote a ~41-byte file with no brand
+  name, no channel budget and no omega block, and because the file then existed
+  nothing ever restored the rest. Everything downstream ran on engine defaults
+  and the operator's module toggles were gone.
+  The server now heals at startup: `ensure_config()` reads the shipped seed and
+  adds every top-level key the live file is missing, **additively**. Values the
+  operator set are never overwritten, a complete config is not rewritten, and a
+  second pass is a no-op. One log line names how many keys were filled.
+
+### Tests
+
+- `selftest_api.py` — a missing config is filled from the seed; a partial file
+  gets only its absent keys; an operator's own `server_name` and panel block
+  survive; a complete config reports zero; a second pass changes nothing.
+- Proven live: a 41-byte file (`{"panel":{"dry_run":true,"tokens":[]}}`) became
+  1,488 bytes on boot, `server_name` came back as `nuked`, channels as `100`, and
+  `dry_run` stayed `true`. Log: `[config] filled 20 missing key(s)`.
+
+---
+
 ## 2.3.0 — 2026-11-30
 
 The retry ladder was a constant. Now it is a dial, twenty by default.

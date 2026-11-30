@@ -147,6 +147,17 @@ directory at once and is what the packaged app uses so state lands in
 `config.json` is the whole state. The panel rewrites it; you can also edit it by
 hand while the app is closed. Unknown keys are preserved.
 
+The server heals a short config at startup. If the file is missing or was
+replaced by a fragment — deleting it and pressing Save used to write a file
+holding nothing but the `panel` block — every top-level key the file lacks is
+copied from the shipped seed before the panel boots. **Additive only:** a value
+you set is never overwritten, a complete config is not touched, and a second
+pass changes nothing. The log says how many keys were filled:
+
+```
+[config] filled 20 missing key(s) from the shipped defaults
+```
+
 ### 5.1 Root keys
 
 | key | type | meaning |

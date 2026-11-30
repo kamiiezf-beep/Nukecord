@@ -1379,6 +1379,40 @@ finally:
     if saved_data_env is not None:
         os.environ["NUKECORD_DATA"] = saved_data_env
 
+print("=== a half-written config heals at startup ===")
+# Delete config.json, press Save, and the panel used to write a file holding
+# nothing but the `panel` block - no brand name, no channel budget - and never
+# put the rest back, because the file existed. Startup now seeds what is absent.
+heal_dir = Path(tempfile.mkdtemp(prefix="nuke-heal-"))
+heal_cfg = heal_dir / "config.json"
+saved_heal_env = os.environ.get("CONFIG_PATH")
+os.environ["CONFIG_PATH"] = str(heal_cfg)
+try:
+    check("a missing config is filled", A.ensure_config() > 0, str(A.ensure_config()))
+    live = json.loads(heal_cfg.read_text(encoding="utf-8"))
+    check("the brand name came back", live.get("server_name") == "nuked", repr(live.get("server_name")))
+    check("the channel budget came back", live.get("channel_count") == 100, str(live.get("channel_count")))
+    check("the modules block came back", isinstance(live.get("modules"), dict), str(type(live.get("modules"))))
+    check("the omega block came back", isinstance(live.get("omega"), dict), str(type(live.get("omega"))))
+    check("a complete config is left alone", A.ensure_config() == 0, str(A.ensure_config()))
+
+    # A partial file: the operator's own value wins, the rest is filled in.
+    heal_cfg.write_text(json.dumps({"panel": {"dry_run": True}, "server_name": "mine"}),
+                        encoding="utf-8")
+    filled = A.ensure_config()
+    live = json.loads(heal_cfg.read_text(encoding="utf-8"))
+    check("only the missing keys are filled", filled > 0, str(filled))
+    check("the operator's value is not overwritten", live.get("server_name") == "mine", repr(live.get("server_name")))
+    check("the operator's panel block survives", live.get("panel", {}).get("dry_run") is True,
+          str(live.get("panel")))
+    check("the absent keys arrive", live.get("channel_count") == 100, str(live.get("channel_count")))
+    check("a second pass changes nothing", A.ensure_config() == 0, str(A.ensure_config()))
+finally:
+    if saved_heal_env is None:
+        os.environ.pop("CONFIG_PATH", None)
+    else:
+        os.environ["CONFIG_PATH"] = saved_heal_env
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

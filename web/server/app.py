@@ -146,6 +146,57 @@ def config_path() -> Path:
     return Path(override) if override else deploy.CONFIG_PATH
 
 
+def seed_config_path() -> Path | None:
+    """The shipped config, wherever this build keeps it.
+
+    Packaged, Electron copies `seed/` to the resource root; a source checkout
+    keeps it beside the Electron app. Either is valid; neither is required.
+    """
+    for candidate in (
+        ROOT / "seed" / "config.json",
+        ROOT / "electron" / "seed" / "config.json",
+        ROOT / "web" / "electron" / "seed" / "config.json",
+    ):
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def ensure_config() -> int:
+    """Fill in whatever the live config is missing. Additive only.
+
+    A config deleted by hand and then saved came back as a file holding just the
+    `panel` block: every other key was gone, including the brand name and the
+    channel budget, and nothing ever put them back because the file existed.
+    The panel now heals itself at startup the same way it repairs interrupted
+    runs - seed what is absent, never overwrite what the operator set.
+    """
+    seed_path = seed_config_path()
+    if seed_path is None:
+        return 0
+    try:
+        seed = json.loads(seed_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return 0
+    if not isinstance(seed, dict):
+        return 0
+    live = read_cfg()
+    if not isinstance(live, dict):
+        live = {}
+    filled = 0
+    for key, value in seed.items():
+        if key in live:
+            continue
+        live[key] = value
+        filled += 1
+    if not filled:
+        return 0
+    if write_cfg(live):
+        log(f"[config] filled {filled} missing key(s) from the shipped defaults", "warn")
+        return filled
+    return 0
+
+
 def child_cmd(script: str) -> list[str]:
     """How to invoke a pipeline script.
 
@@ -2912,6 +2963,7 @@ async def main() -> None:
     interrupted = mark_interrupted_runs()
     if interrupted:
         log(f"[history] {interrupted} run(s) interrupted by a restart", "warn")
+    ensure_config()
     runner = web.AppRunner(build_app(), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, args.host, args.port)
