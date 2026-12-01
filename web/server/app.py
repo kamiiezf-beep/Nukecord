@@ -749,10 +749,8 @@ async def api_guild_settings(request: web.Request) -> web.Response:
     if bot is None:
         return web.json_response({"ok": False, "error": "no bot token in the config"}, status=400)
 
-    body: dict = {}
-    if request.method == "POST" and request.can_read_body:
-        body = await request.json() or {}
-    guild_id = brand_guild_id(body if isinstance(body, dict) else {}, cfg)
+    body: dict = await request_body(request) if request.method == "POST" else {}
+    guild_id = brand_guild_id(body, cfg)
     if request.method == "GET":
         guild_id = str(request.query.get("guild") or "").strip() or guild_id
     if not guild_id:
@@ -2214,6 +2212,10 @@ async def pump(proc, label: str) -> None:
         RUN.update({"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [],
                     "row": None, "stopped": False})
         supervisor().note_exit(code, stopped=stopped)
+        # The strip is a rate, not a memory: a finished run must not leave
+        # "12.4 m/s" lit as if messages were still landing. The ping total stays
+        # because it is the run's own count and the history row carries it too.
+        METRICS.update({"msg_s": 0.0, "bans": 0, "phase": ""})
     if stopped:
         # The operator pressed Stop. That is the ending they asked for, so the
         # line is neutral and the code is not painted red — a chosen stop is not
@@ -2435,7 +2437,9 @@ async def api_settings(request: web.Request) -> web.Response:
 
 async def api_nuke(request: web.Request) -> web.Response:
     body = await request.json()
-    selected, unknown = resolve_bots(body.get("bots"))
+    selected, unknown, bad = bots_from_body(body)
+    if bad:
+        return web.json_response({"ok": False, "error": bad}, status=400)
     if unknown:
         log(f"[api] dropping unknown bot key(s): {', '.join(unknown)}", "warn")
     if not selected:
@@ -2537,7 +2541,9 @@ async def api_module(request: web.Request) -> web.Response:
             status=400,
         )
 
-    selected, unknown = resolve_bots(body.get("bots"))
+    selected, unknown, bad = bots_from_body(body)
+    if bad:
+        return web.json_response({"ok": False, "error": bad}, status=400)
     if unknown:
         log(f"[api] dropping unknown bot key(s): {', '.join(unknown)}", "warn")
     if not selected and not deploy.bot_roster(read_cfg()):
@@ -2767,6 +2773,9 @@ async def api_autopilot(request: web.Request) -> web.Response:
         return web.json_response({"ok": True})
     if action != "start":
         return web.json_response({"ok": False, "error": "unknown action"}, status=400)
+    _selected, _unknown, bad = bots_from_body(body)
+    if bad:
+        return web.json_response({"ok": False, "error": bad}, status=400)
     return web.json_response(await start_autopilot(body))
 
 
@@ -2807,12 +2816,9 @@ async def api_supervisor(request: web.Request) -> web.Response:
         if raw_spec and not isinstance(raw_spec, dict):
             return web.json_response({"ok": False, "error": "spec must be an object"}, status=400)
         spec_body = raw_spec or body
-        requested = spec_body.get("bots")
-        if requested is not None and not isinstance(requested, list):
-            # resolve_bots() iterates its input; a string would arm one "bot"
-            # per character and then report every one of them as unknown.
-            return web.json_response({"ok": False, "error": "bots must be a list"}, status=400)
-        _valid, unknown = resolve_bots(requested)
+        _valid, unknown, bad = bots_from_body(spec_body)
+        if bad:
+            return web.json_response({"ok": False, "error": bad}, status=400)
         if unknown:
             return web.json_response(
                 {"ok": False, "error": f"unknown bot(s): {', '.join(unknown)}"}, status=400
@@ -2846,7 +2852,13 @@ async def api_supervisor(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 
     if action == "retries":
-        sup.set_retries(clamp_retries(body.get("retries")))
+        try:
+            count = int(body.get("retries"))
+        except (TypeError, ValueError):
+            # clamp_retries() would answer 20 for a typo and quietly replace a
+            # budget the operator chose. Say the field is wrong instead.
+            return web.json_response({"ok": False, "error": "retries must be a number"}, status=400)
+        sup.set_retries(count)
         await broadcast_state()
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 
@@ -3007,6 +3019,20 @@ def resolve_bots(selected) -> tuple[list[str], list[str]]:
     return [key for key in wanted if key in known], [key for key in wanted if key not in known]
 
 
+def bots_from_body(body: dict) -> tuple[list[str], list[str], str]:
+    """(known, unknown, error) for a body's ``bots`` field.
+
+    ``resolve_bots`` iterates whatever it is handed, so a string used to become
+    one key per character and every one of them "unknown". A value that is not a
+    list is a typo, and the caller says so instead of dropping the run.
+    """
+    raw = body.get("bots")
+    if raw is not None and not isinstance(raw, list):
+        return [], [], "bots must be a list"
+    known, unknown = resolve_bots(raw)
+    return known, unknown, ""
+
+
 def effective_bot_count(selected: list[str]) -> int:
     """How many bots a run will actually use.
 
@@ -3161,7 +3187,10 @@ def build_spec(text: str) -> dict:
 
 async def api_spec(request: web.Request) -> web.Response:
     body = await request.json()
-    text = (body.get("text") or "").strip()
+    raw = body.get("text")
+    if not isinstance(raw, str):
+        return web.json_response({"ok": False, "error": "text must be a string"}, status=400)
+    text = raw.strip()
     if not text:
         return web.json_response({"ok": False, "error": "say what you want built"}, status=400)
     if not STATE.get("data"):

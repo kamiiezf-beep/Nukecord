@@ -4,6 +4,40 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.14 - 2026-11-30
+
+2.3.12 fixed the body for seven routes and missed the eighth. Guild Settings
+has been reading `{}` on every Save since 2.3.11, and the strip kept a dead
+run's rate lit. Both are fixed.
+
+### Fixed
+
+- **Guild Settings never saw its own body.** `POST /api/settings/guild` still
+  guarded with `request.can_read_body`, which is False after the app-wide
+  guard parses the payload, so every Save arrived as `{}` and answered "pick a
+  server first". It uses `request_body()` now, like the other routes.
+- **The meters kept a finished run's rate lit.** `msg_s` and `bans` were never
+  cleared when the child exited, so the strip read "12.4 m/s" as live with
+  nothing running. `pump()` zeroes both and clears the phase on exit; the ping
+  total stays because it is the run's own count.
+- **`/api/spec` crashed on a non-string sentence.** `{"text": 7}` was a 500
+  from `.strip()`; it is a 400 saying `text must be a string`.
+- **A `bots` string was walked character by character.** `/api/autopilot`,
+  `/api/nuke` and `/api/module` now share `bots_from_body()`, so a value that
+  is not a list is a 400 instead of a run built from letters.
+- **A junk retry budget silently reset to 20.** `/api/supervisor` `retries`
+  with `"lots"` replaced the operator's budget and answered ok. It is a 400
+  now, and the stored budget is untouched.
+
+### Tests
+
+`selftest_api.py` gained twelve checks, including a request stub whose
+`can_read_body` is False — the exact state the guard leaves behind — so the
+Guild Settings regression cannot come back unnoticed, and a fake child driven
+through `pump()` that proves the strip goes back to idle when a run exits.
+
+---
+
 ## 2.3.13 - 2026-11-30
 
 Four routes answered a type slip with a 500. They answer with a 400 and a

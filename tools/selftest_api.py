@@ -236,6 +236,10 @@ check("error names the keys", "b9" in payload["error"] and "b10" in payload["err
 check("error names the roster", "b1" in payload["error"], payload.get("error", ""))
 
 print("=== POST /api/nuke drops the stale key and keeps the good one ===")
+status, payload = call(A.api_nuke, {"bots": "b1", "guild": "1"})
+check("a bots value that is not a list is a 400", status == 400, str(status))
+check("the error names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
+
 calls: list[dict] = []
 
 
@@ -291,6 +295,9 @@ status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": 7, "
 check("a non-list bots is a 400", status == 400, str(status))
 check("the reason names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
 check("the supervisor stayed disarmed", A.supervisor().state["enabled"] is False)
+status, payload = call(A.api_autopilot, {"action": "start", "bots": "b1", "guild": "1"})
+check("autopilot refuses a bots string before spawning", status == 400, str(status))
+check("the reason names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
 status, payload = call(A.api_supervisor, {"action": "target", "cycles": "x"})
 check("a junk cycle target is a 400", status == 400, str(status))
 check("the reason names the number", payload.get("error") == "cycles must be a number", payload.get("error", ""))
@@ -332,6 +339,10 @@ check("arming again did not reset the counters", payload["supervisor"]["enabled"
 status, payload = call(A.api_supervisor, {"action": "retries", "retries": -1})
 check("a negative budget floors at zero", payload["supervisor"]["retries"] == 0,
       str(payload["supervisor"].get("retries")))
+status, payload = call(A.api_supervisor, {"action": "retries", "retries": "lots"})
+check("a junk budget is a 400, not a silent reset", status == 400, str(status))
+check("the reason names the field", payload.get("error") == "retries must be a number", payload.get("error", ""))
+check("the stored budget survived the refusal", A.supervisor().retries() == 0, str(A.supervisor().retries()))
 A.supervisor().disarm("test")
 
 print("=== POST /api/spec uses the same bounds as the sliders ===")
@@ -345,6 +356,9 @@ check("a preset word still outranks the live config", payload["spec"]["preset"] 
 check("the preset's own numbers are not clamped away", (payload["spec"]["channels"], payload["spec"]["messages"]) == (400, 20),
       str((payload["spec"]["channels"], payload["spec"]["messages"])))
 check("phases come from the cleaned config", payload["spec"]["phases"] == ["flood", "god"], str(payload["spec"]["phases"]))
+status, payload = call(A.api_spec, {"text": 7})
+check("a non-string sentence is a 400", status == 400, str(status))
+check("the reason names the text", payload.get("error") == "text must be a string", payload.get("error", ""))
 
 print("=== the spec agrees with itself about how many bots run ===")
 # An empty pick is not zero bots: the launcher falls back to every token in the
@@ -1036,6 +1050,42 @@ A.parse_metrics("[b1] [SILENT] banning 40")
 check("a plan to ban is not a ban", A.METRICS["bans"] == 12, str(A.METRICS["bans"]))
 A.METRICS.update({"pings": 0, "bans": 0})
 
+print("=== a finished run does not leave its rate on the strip ===")
+
+
+class _FakeStdout:
+    def __init__(self, lines):
+        self.lines = list(lines)
+
+    async def readline(self):
+        return self.lines.pop(0) if self.lines else b""
+
+
+class _FakeProc:
+    """Enough of a subprocess for pump(): a line stream and an exit code."""
+
+    def __init__(self, lines):
+        self.stdout = _FakeStdout(lines)
+
+    async def wait(self):
+        return 0
+
+
+saved_proc = A.RUN.get("proc")
+proc = _FakeProc([b"12.3 msg/s\n", b"done - 240 pings, 0 failed\n"])
+A.RUN.update({"proc": proc, "kind": "test", "started": 0.0, "argv": [], "row": None,
+              "stopped": False})
+A.METRICS.update({"msg_s": 12.3, "bans": 5, "phase": "flood", "pings": 0})
+try:
+    asyncio.run(A.pump(proc, "TEST"))
+finally:
+    A.RUN["proc"] = saved_proc
+check("the rate is cleared on exit", A.METRICS["msg_s"] == 0.0, str(A.METRICS["msg_s"]))
+check("the ban rate is cleared too", A.METRICS["bans"] == 0, str(A.METRICS["bans"]))
+check("the phase goes back to idle", A.METRICS["phase"] == "", str(A.METRICS["phase"]))
+check("the run's ping total stays", A.METRICS["pings"] == 240, str(A.METRICS["pings"]))
+A.METRICS.update({"pings": 0, "bans": 0, "msg_s": 0.0, "phase": ""})
+
 print("=== GET /api/log/export is the whole ring as a file ===")
 A.LOG.clear()
 A.log("hello from the selftest")
@@ -1308,6 +1358,19 @@ check("an empty settings block names itself",
       "nothing to change" in (payload.get("error") or ""), str(payload.get("error")))
 status, payload = call(A.api_guild_settings, {"guild": "42", "settings": {"verification_level": 9}})
 check("a bad level is a 400 from the handler", status == 400, f"{status} {payload}")
+
+
+class _ConsumedReq(Req):
+    """A POST whose payload the guard already read: can_read_body is False."""
+
+    can_read_body = False
+
+
+res = asyncio.run(A.api_guild_settings(_ConsumedReq({"guild": "42", "settings": {}})))
+payload = json.loads(res.text)
+check("guild settings still reads a body the guard consumed",
+      res.status == 400 and "nothing to change" in (payload.get("error") or ""),
+      f"{res.status} {payload}")
 write_cfg({"channels": 10})
 
 print("=== preview: the placeholders a real run would expand ===")
@@ -1501,6 +1564,10 @@ check("the error says how to mean every server",
 
 status, payload = call(A.api_module, {"module": "nuke", "guild": "11", "values": ["x"]})
 check("values that are not an object are a 400", status == 400, str(status))
+
+status, payload = call(A.api_module, {"module": "nuke", "guild": "11", "bots": "b1"})
+check("a bots value that is not a list is a 400", status == 400, str(status))
+check("the error names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
 
 status, payload = call(A.api_module, {"module": "super_nuke", "guild": "11", "values": {"bogus": 1}})
 check("an unknown field is a 400", status == 400, str(status))
