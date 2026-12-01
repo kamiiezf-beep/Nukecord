@@ -153,6 +153,12 @@ class Supervisor:
         spec = dict(spec or {})
         target = int(spec.get("cycles") or 0)
         pool = spec.get("egress") or self._pool_from_env()
+        # Arming is a new run, not a continuation of the last one. Without this
+        # reset, a fresh "1 cycle" arm after a finished run saw cycles_ok >=
+        # target and spawned with `--cycles 0` — an open-ended run the operator
+        # never asked for. A panel restart resumes from disk without calling
+        # arm(), so the resume path keeps its counters.
+        self.reset_counters()
         self.state.update(
             {
                 "enabled": True,
@@ -231,6 +237,11 @@ class Supervisor:
         self.state["history"] = []
         self.state["last_cycle"] = {}
         self.state["live_cycle"] = {}
+        # A learned channel ceiling belongs to the guild the last run measured,
+        # and a restart request belongs to the last spec. Neither may carry into
+        # a new arm against a different guild.
+        self.state["ceiling"] = {}
+        self.state["restart"] = False
         self.save()
         return self.snapshot()
 

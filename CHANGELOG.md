@@ -4,6 +4,43 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.17 - 2026-11-30
+
+The loop expected an icon the config could never produce. Every cycle failed on
+`no guild icon`, healed into the same failure, and burned the retry budget on a
+guild that was never going to get one.
+
+### Fixed
+
+- **The autopilot expected branding the config cannot land.** `spec_from()`
+  defaulted `expect_icon` and `expect_topics` to `True` while the panel sent
+  neither, so a clean run was held to an icon it never set and topics it never
+  wrote. `brand_expectations(cfg)` asks what this config can produce: the icon
+  is expected only when `server_icon_path` resolves to a file or a bundled
+  fallback exists (and never under `keep_branding`), topics only when
+  `channel_topic` has text.
+- **The command box would have overridden the new default.** `build_spec()`
+  hard-coded both flags to `True`; it uses the same helper now.
+- **An armed spec from an older build inherited "expect everything".**
+  `start_autopilot()` falls back to `brand_expectations()` instead of `True`
+  for a spec that predates the keys.
+- **Arming again after a finished target spawned an endless run.** `arm()`
+  kept the previous run's counters, so a second 1-cycle arm found
+  `cycles_ok >= target`, `remaining()` answered 0, and autopilot was spawned
+  with `--cycles 0` — until stopped. `arm()` resets the counters, the learned
+  channel ceiling and the restart flag now; a panel restart still resumes from
+  disk without calling `arm()`.
+
+### Tests
+
+`selftest_api.py` gained fifteen checks covering each icon source,
+`keep_branding`, a blank topic, an explicit body value, the command box, an old
+spec through `start_autopilot()` with the spawned argv recorded, and a re-arm
+after a finished target. `selftest_supervisor.py` gained eight checks for the
+arm reset.
+
+---
+
 ## 2.3.16 - 2026-11-30
 
 A hand-edited config with a numeric token took the whole state endpoint down.

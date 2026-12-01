@@ -489,6 +489,43 @@ def brand_guild_id(body: dict, cfg: dict) -> str:
     return guild_id
 
 
+def brand_icon_path(cfg: dict) -> Path | None:
+    """The file omega.py would upload as the guild icon, or None if there is none.
+
+    Same three sources and the same relative-path rule as ``api_brand``: the
+    configured path wins, then the two bundled names ``load_guild_icon`` falls
+    back to. A path that does not resolve to a file is not an icon.
+    """
+    raw = str(cfg.get("server_icon_path") or "").strip()
+    if raw:
+        target = Path(raw).expanduser()
+        if not target.is_absolute():
+            target = (ROOT / raw).resolve()
+        if target.is_file():
+            return target
+    for name in ("custom_icon.png", "nuke_bot.png"):
+        candidate = FUNCTIONS / name
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def brand_expectations(cfg: dict) -> tuple[bool, bool]:
+    """Whether a run against this config can actually land an icon and topics.
+
+    verify.py fails a cycle on ``no guild icon`` / ``no channel topics``, and the
+    autopilot retries whatever failed. Expecting something the config cannot
+    produce turns every cycle into a failure that heals into the same failure —
+    the live probe burned its whole retry budget on a guild with no icon and no
+    icon source. Ask what this config can land, not what a healthy guild has.
+    """
+    # keep_branding leaves the icon exactly as it is, so the run makes no claim
+    # about one and a missing icon must not fail it.
+    icon = False if cfg.get("keep_branding") else brand_icon_path(cfg) is not None
+    topics = bool(str(cfg.get("channel_topic") or "").strip())
+    return icon, topics
+
+
 async def api_brand_pull(request: web.Request) -> web.Response:
     """Read the live guild so the Brand section can start from the truth.
 
@@ -2753,9 +2790,13 @@ async def start_autopilot(spec: dict) -> dict:
         argv += ["--guilds", guild]
     if spec.get("expect_name"):
         argv += ["--expect-name", str(spec["expect_name"])]
-    if spec.get("expect_icon", True):
+    # A spec that predates the keys (an armed supervisor.json from an older
+    # build) must not inherit "expect everything": ask the same question the
+    # spec builder asks, so a guild with no icon is never held to one.
+    icon_default, topics_default = brand_expectations(cfg)
+    if spec.get("expect_icon", icon_default):
         argv.append("--expect-icon")
-    if spec.get("expect_topics", True):
+    if spec.get("expect_topics", topics_default):
         argv.append("--expect-topics")
 
     env_extra = {}
@@ -2790,7 +2831,9 @@ async def api_autopilot(request: web.Request) -> web.Response:
 # ---------------------------------------------------------------------------
 def spec_from(body: dict) -> dict:
     """Normalise whatever the caller sent into the one spec the supervisor runs."""
-    omega = read_cfg().get("omega") or {}
+    cfg = read_cfg()
+    omega = cfg.get("omega") or {}
+    icon_default, topics_default = brand_expectations(cfg)
     bots, _unknown = resolve_bots(body.get("bots"))
     return {
         "guild": "" if body.get("all") else str(body.get("guild") or ""),
@@ -2803,8 +2846,8 @@ def spec_from(body: dict) -> dict:
         "cycles": max(0, _int_or(body.get("cycles"))),
         "retries": clamp_retries(body.get("retries")),
         "expect_name": body.get("expect_name") or "",
-        "expect_icon": bool(body.get("expect_icon", True)),
-        "expect_topics": bool(body.get("expect_topics", True)),
+        "expect_icon": bool(body.get("expect_icon", icon_default)),
+        "expect_topics": bool(body.get("expect_topics", topics_default)),
         "egress": [str(p) for p in body.get("egress") or []],
     }
 
@@ -3111,6 +3154,7 @@ def build_spec(text: str) -> dict:
     # omega at run time (see api_nuke), so seeding the spec from omega here is
     # what keeps the preview and the actual run reporting the same numbers.
     omega_cfg = read_cfg().get("omega") or {}
+    icon_default, topics_default = brand_expectations(read_cfg())
     preset_key = "config"
     channels = clamp_or("channels", omega_cfg.get("channels"))
     messages = clamp_or("messages_per_channel", omega_cfg.get("messages_per_channel"))
@@ -3163,8 +3207,8 @@ def build_spec(text: str) -> dict:
         "preset": preset_key,
         "phases": clean_phases(omega_cfg.get("phases")) or list(OMEGA_PHASES),
         "expect_name": "",
-        "expect_icon": True,
-        "expect_topics": True,
+        "expect_icon": icon_default,
+        "expect_topics": topics_default,
     }
 
     bot_count = effective_bot_count(bots)

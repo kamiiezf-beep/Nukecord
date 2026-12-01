@@ -319,6 +319,111 @@ check("bot count matches the live keys", spec["bot_count"] == 2, str(spec["bot_c
 spec = A.spec_from({"bots": ["b9"], "guild": "1"})
 check("stale keys are dropped at arm time", spec["bots"] == [], str(spec["bots"]))
 
+print("=== the spec only expects branding the config can land ===")
+# The live probe burned its whole retry budget on a guild with no icon: every
+# cycle failed on "no guild icon", healed, failed the same way again. The spec
+# has to ask what this config can produce, not what a healthy guild has.
+real_functions = A.FUNCTIONS
+empty_functions = TMP / "functions-empty"
+empty_functions.mkdir(exist_ok=True)
+A.FUNCTIONS = empty_functions
+try:
+    write_cfg({"channels": 10})
+    spec = A.spec_from({"bots": ["b1"], "guild": "1"})
+    check("no icon source means no icon expectation", spec["expect_icon"] is False,
+          str(spec["expect_icon"]))
+    check("no channel topic means no topic expectation", spec["expect_topics"] is False,
+          str(spec["expect_topics"]))
+    check("an explicit body value still wins",
+          A.spec_from({"bots": ["b1"], "guild": "1", "expect_icon": True})["expect_icon"] is True,
+          "explicit expect_icon was overridden")
+
+    icon_file = TMP / "icon.png"
+    icon_file.write_bytes(b"\x89PNG\r\n\x1a\n")
+    write_cfg({"channels": 10}, server_icon_path=str(icon_file))
+    check("a configured icon file is expected",
+          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_icon"] is True, "icon not expected")
+
+    write_cfg({"channels": 10}, server_icon_path=str(TMP / "gone.png"))
+    check("a path that is not a file is not an icon",
+          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_icon"] is False, "missing file expected")
+
+    write_cfg({"channels": 10}, server_icon_path=str(icon_file), keep_branding=True)
+    check("keep_branding claims nothing about the icon",
+          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_icon"] is False, "kept icon expected")
+
+    write_cfg({"channels": 10}, channel_topic="nuke-{i}")
+    check("a configured topic is expected",
+          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_topics"] is True, "topic not expected")
+    write_cfg({"channels": 10}, channel_topic="   ")
+    check("a blank topic is not a topic",
+          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_topics"] is False, "blank topic expected")
+
+    (empty_functions / "nuke_bot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
+    write_cfg({"channels": 10})
+    check("a bundled fallback icon counts",
+          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_icon"] is True, "bundled icon missed")
+
+    write_cfg({"channels": 10}, channel_topic="nuke-{i}")
+    built = A.build_spec("nuke 40 channels 3 messages")
+    check("the command box mirrors the same defaults",
+          (built["expect_icon"], built["expect_topics"]) == (True, True),
+          str((built["expect_icon"], built["expect_topics"])))
+    (empty_functions / "nuke_bot.png").unlink()
+    write_cfg({"channels": 10})
+    built = A.build_spec("nuke 40 channels 3 messages")
+    check("a config with no icon source builds no icon claim", built["expect_icon"] is False,
+          str(built["expect_icon"]))
+finally:
+    A.FUNCTIONS = real_functions
+write_cfg(BASE_OMEGA, speed_preset="max")
+
+print("=== a spec that predates the expect keys does not inherit them ===")
+
+
+class _SpawnRecorder:
+    def __init__(self):
+        self.argv = None
+
+    async def __call__(self, argv, kind, env_extra=None):
+        self.argv = list(argv)
+        return {"ok": True, "pid": 4242}
+
+
+recorder = _SpawnRecorder()
+saved_spawn = A.spawn
+saved_child = A.child_alive
+A.spawn = recorder
+A.child_alive = lambda: False
+try:
+    write_cfg({"channels": 10})
+    asyncio.run(A.start_autopilot({"bots": ["b1"], "guild": "1", "cycles": 1}))
+    check("an old spec gets no --expect-icon", "--expect-icon" not in (recorder.argv or []),
+          str(recorder.argv))
+    check("an old spec gets no --expect-topics", "--expect-topics" not in (recorder.argv or []),
+          str(recorder.argv))
+    write_cfg({"channels": 10}, channel_topic="nuke-{i}")
+    asyncio.run(A.start_autopilot({"bots": ["b1"], "guild": "1", "cycles": 1}))
+    check("a configured topic still arms --expect-topics", "--expect-topics" in (recorder.argv or []),
+          str(recorder.argv))
+finally:
+    A.spawn = saved_spawn
+    A.child_alive = saved_child
+
+print("=== arming again after a finished target starts a new count ===")
+# Live: a finished 1-cycle run left cycles_ok=1, so remaining() answered 0 and
+# the next arm spawned autopilot with --cycles 0, which means "until stopped".
+sup = A.supervisor()
+sup.arm(A.spec_from({"bots": ["b1"], "guild": "1", "cycles": 1}))
+sup.state["cycles_ok"] = 1
+sup.state["cycles_done"] = 1
+sup.arm(A.spec_from({"bots": ["b1"], "guild": "1", "cycles": 1}))
+check("the new arm owes a cycle", sup.remaining() == 1, str(sup.remaining()))
+check("the new arm counts from zero", sup.state["cycles_ok"] == 0, str(sup.state["cycles_ok"]))
+check("the new arm still spawns", sup.decide(now=A.time.time()) == "spawn", sup.decide(now=A.time.time()))
+sup.disarm("test done")
+write_cfg(BASE_OMEGA, speed_preset="max")
+
 print("=== the retry budget is part of the spec ===")
 spec = A.spec_from({"bots": ["b1"], "guild": "1"})
 check("no retries in the body means twenty", spec["retries"] == 20, str(spec["retries"]))

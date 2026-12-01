@@ -188,6 +188,27 @@ with tempfile.TemporaryDirectory() as td:
     check("restart requested", sup.state["restart"] is True)
     check("note explains it", any("ceiling learned" in t for _, t in lines), str(lines[-1:]))
 
+    print("=== a fresh arm starts its own count ===")
+    # The live probe finished a 1-cycle run, then armed another 1-cycle run:
+    # cycles_ok was still 1, so remaining() answered 0 and autopilot was spawned
+    # with --cycles 0, which means "until stopped". A new arm is a new run.
+    sup, lines = fresh(tmp, "rearm.json")
+    sup.arm({"bots": ["b1"], "cycles": 1, "interval": 30})
+    sup.note_line("cycle 1 ok · guild GETFUCKED · 3 channels")
+    sup.note_exit(0)
+    check("the finished run counted its cycle", sup.state["cycles_ok"] == 1,
+          str(sup.state["cycles_ok"]))
+    sup.state["ceiling"] = {"value": 12, "seen": 1, "want": 46}
+    sup.state["restart"] = True
+    sup.arm({"bots": ["b1"], "cycles": 1, "interval": 30})
+    check("a new arm clears the cycle count", sup.state["cycles_ok"] == 0, str(sup.state["cycles_ok"]))
+    check("a new arm clears the done count", sup.state["cycles_done"] == 0, str(sup.state["cycles_done"]))
+    check("remaining is the new target", sup.remaining() == 1, str(sup.remaining()))
+    check("the new run spawns", sup.decide(now=NOW) == "spawn", sup.decide(now=NOW))
+    check("a new arm clears the last exit", sup.state["last_exit"] is None, str(sup.state["last_exit"]))
+    check("a new arm clears the learned ceiling", sup.state["ceiling"] == {}, str(sup.state["ceiling"]))
+    check("a new arm clears a restart request", sup.state["restart"] is False, str(sup.state["restart"]))
+
     print("=== decide: failures stop the run ===")
     sup, lines = fresh(tmp, "stop.json")
     sup.arm({"bots": ["b1"], "cycles": 0})
