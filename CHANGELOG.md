@@ -4,6 +4,27 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.25 - 2026-11-30
+
+### Fixed
+
+- **A valid save could be refused on Windows.** 2.3.24's atomic write ends in
+  `Path.replace()`, which maps to `MoveFileEx` and fails with `PermissionError`
+  while another process holds the destination open — and every module child and
+  every read-back opens `config.json` for a few milliseconds. A save landing in
+  that window answered 500 for perfectly good input. `atomic_write_json()` now
+  retries the replace four times, 20 ms apart; any other `OSError` still raises
+  immediately, and the fourth failure still raises so a caller never believes a
+  write landed when it did not.
+
+### Tests
+
+`selftest_api.py` gained three checks against a `Path.replace` that raises
+`PermissionError` twice then succeeds: the save is retried, the payload landed,
+and no `.tmp` is left behind.
+
+---
+
 ## 2.3.24 - 2026-11-30
 
 ### Fixed

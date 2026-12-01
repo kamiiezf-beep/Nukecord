@@ -175,7 +175,18 @@ def atomic_write_json(target: Path, payload) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_suffix(target.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
-    tmp.replace(target)
+    # Windows refuses to replace a file another process has open without
+    # FILE_SHARE_DELETE, and a child reading its config holds it for a few
+    # milliseconds. Three short retries cover the read instead of turning a
+    # save into an error the operator cannot do anything about.
+    for attempt in range(4):
+        try:
+            tmp.replace(target)
+            return
+        except PermissionError:
+            if attempt == 3:
+                raise
+            time.sleep(0.02)
 
 
 def seed_config_path() -> Path | None:

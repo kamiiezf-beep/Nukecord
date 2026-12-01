@@ -1396,6 +1396,31 @@ check("a failed replace raises instead of lying", raised)
 check("the live config survived the failed write", CFG.read_text(encoding="utf-8") == saved_text)
 (TMP / "config.json.tmp").unlink(missing_ok=True)
 
+# Windows fails a replace while another process holds the target open; a reader
+# that is a few milliseconds into config.json must not turn a save into an error.
+calls = {"n": 0}
+
+
+def _busy_once(self, target):
+    calls["n"] += 1
+    if calls["n"] < 3:
+        raise PermissionError("held open")
+    return real_replace(self, target)
+
+
+Path.replace = _busy_once
+try:
+    A.atomic_write_json(CFG, {"bots": BOTS, "omega": BASE_OMEGA, "panel": {"selected": ["b1"]}})
+    retried = True
+except OSError:
+    retried = False
+finally:
+    Path.replace = real_replace
+check("a busy target is retried", retried and calls["n"] == 3, str(calls["n"]))
+check("the retry wrote the payload",
+      json.loads(CFG.read_text(encoding="utf-8"))["panel"]["selected"] == ["b1"])
+check("the retry left no temp file", not (TMP / "config.json.tmp").exists())
+
 print("=== GET /api/log: the cursor is a number or a 400 ===")
 A.LOG.clear()
 A.log("first line")
