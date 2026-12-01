@@ -4,6 +4,20 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.21 - 2026-11-30
+
+### Fixed
+
+- **The shell could run twice against one profile.** The backend binds port 0,
+  so a second launch came up cleanly and shared `supervisor.json`, `runs.json`
+  and `verify.json` with the first. Two supervisor loops, one second apart,
+  each spawning its own fleet into the same guild — and two panels disagreeing
+  about what was running. `app.requestSingleInstanceLock()` now quits the
+  second copy before it spawns anything and focuses the window that is already
+  open.
+
+---
+
 ## 2.3.20 - 2026-11-30
 
 ### Fixed

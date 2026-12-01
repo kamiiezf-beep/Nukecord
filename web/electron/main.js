@@ -16,6 +16,25 @@ let backend = null;
 let window = null;
 let shuttingDown = false;
 
+/* One shell owns the profile.
+ *
+ * The backend binds port 0, so two instances both come up and neither notices
+ * the other. They then share supervisor.json, runs.json and verify.json: two
+ * supervisor loops, each one second apart, both deciding the same spec is due
+ * and both spawning a cycle into the same guild. A second launch is a request
+ * to see the panel that is already open, not to run the nuke twice. */
+const ownsProfile = app.requestSingleInstanceLock();
+if (!ownsProfile) {
+  app.quit();
+} else {
+  app.on("second-instance", () => {
+    if (!window) return;
+    if (window.isMinimized()) window.restore();
+    window.show();
+    window.focus();
+  });
+}
+
 const ROOT = app.isPackaged
   ? path.join(process.resourcesPath, "..", "..")
   : path.resolve(__dirname, "..", "..");
@@ -178,6 +197,7 @@ function killBackend() {
 }
 
 app.whenReady().then(async () => {
+  if (!ownsProfile) return;
   try {
     const port = await startBackend();
     createWindow(port);
