@@ -4,6 +4,24 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.23 - 2026-11-30
+
+### Fixed
+
+- **The verdict column showed discord.py transport noise.** A rate-limited run
+  ends on `[WARNING ] discord.webhook.async_: Webhook ID … is rate limited`,
+  and `verdict_text()` kept it as the last real line, so the history row said
+  "rate limited" about a run whose actual result was further up. Lines carrying
+  a discord.py logger name in a `[LEVEL ]` frame are skipped now; a module's own
+  failure line still wins.
+
+### Tests
+
+`selftest_api.py` gained two skip cases (rate limit, gateway error) and one
+control (`[NUKE] created 3, failed 1` is kept).
+
+---
+
 ## 2.3.22 - 2026-11-30
 
 ### Fixed

@@ -1102,6 +1102,12 @@ for text, want in (
     ("[b1] [DM] done \u2014 120 DMs", True),
     ("[b1] [SILENT] 1576: no targets \u2014 walked 5 member(s): 4 bot(s), 1 admin", True),
     ("[b1] [NUKE] sent 1,200 messages", True),
+    # discord.py transport noise is not a verdict.
+    ("[b1] [2026-11-30 19:26:38] [WARNING ] discord.webhook.async_: Webhook ID 1 is "
+     "rate limited. Retrying in 1.79 seconds.", False),
+    ("[b1] [2026-11-30 19:26:38] [ERROR   ] discord.gateway: Shard ID None has "
+     "connected to Discord", False),
+    ("[b1] [NUKE] created 3, failed 1", True),
 ):
     check(f"verdict {'keeps' if want else 'skips'}: {text[:52]}", A.verdict_text(text) is want)
 A.write_history([])

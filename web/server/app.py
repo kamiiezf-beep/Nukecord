@@ -2249,6 +2249,12 @@ def verdict_text(line: str) -> bool:
         return False
     if "guild(s) in scope" in text or "gateway closed" in text:
         return False
+    # discord.py's own loggers are transport noise: a rate limit, a reconnect,
+    # a shard resuming. They are the last thing a struggling run prints, so the
+    # verdict column ended up reading "Webhook ID … is rate limited" instead of
+    # what the run actually did.
+    if re.search(r"\[(?:DEBUG|INFO|WARNING|ERROR)\s*\]\s*discord(?:\.|$)", text):
+        return False
     return True
 
 
