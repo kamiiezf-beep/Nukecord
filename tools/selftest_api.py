@@ -281,6 +281,23 @@ check("400", status == 400, str(status))
 check("error names the key", "b9" in payload.get("error", ""), payload.get("error", ""))
 check("supervisor stayed disarmed", A.supervisor().state["enabled"] is False)
 
+print("=== POST /api/supervisor refuses the wrong shape instead of crashing ===")
+# Every one of these used to be a 500: `.get` on an int spec, `int()` on a
+# word, `resolve_bots` walking a number's digits. A typo is a 400.
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": 7})
+check("a non-object spec is a 400", status == 400, str(status))
+check("the reason names the spec", payload.get("error") == "spec must be an object", payload.get("error", ""))
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": 7, "guild": "1"}})
+check("a non-list bots is a 400", status == 400, str(status))
+check("the reason names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
+check("the supervisor stayed disarmed", A.supervisor().state["enabled"] is False)
+status, payload = call(A.api_supervisor, {"action": "target", "cycles": "x"})
+check("a junk cycle target is a 400", status == 400, str(status))
+check("the reason names the number", payload.get("error") == "cycles must be a number", payload.get("error", ""))
+status, payload = call(A.api_supervisor, {"action": "target", "cycles": "3"})
+check("a numeric string still sets the target",
+      status == 200 and payload["supervisor"]["cycles_target"] == 3, str(payload.get("supervisor")))
+
 print("=== spec_from clamps what the supervisor will run ===")
 spec = A.spec_from({"bots": ["b1", "b2"], "guild": "1", "channels": 9000, "messages": 500, "interval": 0})
 check("channels clamped", spec["channels"] == 500, str(spec["channels"]))
@@ -1106,6 +1123,11 @@ check("the bots are still there", len(disk["bots"]) == 4, str(len(disk.get("bots
 
 status, payload = call(A.api_content, {"channel_messages": "not a list"})
 check("a non-list pool is a 400", status == 400, str(status))
+status, payload = call(A.api_content, {"media": [7, {}]})
+check("a media list with nothing usable is a 400, not a silent wipe",
+      status == 400, str(status))
+status, payload = call(A.api_content, {"media": []})
+check("an explicit empty list still clears the pool", status == 200, str(status))
 status, payload = call(A.api_content, {"attach_every": "lots"})
 check("a non-numeric knob is a 400", status == 400, str(status))
 status, payload = call(A.api_content, {})
@@ -1556,6 +1578,10 @@ async def _stub_bot_hydrate(force=False):
 A.deploy.probe_account = _stub_probe
 A.hydrate = _stub_bot_hydrate
 try:
+    status, payload = call(A.api_bots, {"action": "add", "token": 7})
+    check("a non-string token is a 400", status == 400, str(status))
+    check("the reason names the type", payload.get("error") == "token must be a string", payload.get("error", ""))
+
     status, payload = call(A.api_bots, {"action": "add", "token": "   "})
     check("an empty token is a 400", status == 400, str(status))
 
@@ -1607,10 +1633,27 @@ try:
     status, payload = call(A.api_bots, {"action": "remove", "key": "b9"})
     check("removing a ghost key is a 404", status == 404, str(status))
 
+    status, payload = call(A.api_bots, {"action": "remove", "token": 7})
+    check("a non-string token on remove is a 404, not a crash", status == 404, str(status))
+
     status, payload = call(A.api_bots, {"action": "levitate", "key": "b1"})
     check("an unknown action is a 400", status == 400, str(status))
 finally:
     A.deploy.probe_account = saved_probe
+    A.hydrate = saved_hydrate
+
+print("=== POST /api/tokens: a pasted token is typed before it is probed ===")
+A.hydrate = _stub_bot_hydrate
+try:
+    status, payload = call(A.api_tokens, {"action": "add", "token": 7})
+    check("a non-string token is a 400", status == 400, str(status))
+    check("the reason names the type", payload.get("error") == "token must be a string",
+          payload.get("error", ""))
+    check("nothing was saved", not [t for t in A.deploy.read_panel(A.config_path()).get("tokens") or []
+                                    if t.get("token") == 7], "token 7 on disk")
+    status, payload = call(A.api_tokens, {"action": "remove", "token": 7})
+    check("a non-string token on remove is a 200, not a crash", status == 200, str(status))
+finally:
     A.hydrate = saved_hydrate
 
 print("=== one profile is one directory ===")

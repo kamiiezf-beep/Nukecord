@@ -391,7 +391,10 @@ async def api_content(request: web.Request) -> web.Response:
             saved[key] = cleaned
     if "media" in body:
         cleaned = clean_media_refs(body["media"])
-        if cleaned is None:
+        # A non-empty list that cleans to nothing is a typo, not "clear the
+        # pool": saving [] would quietly throw away every reference the caller
+        # sent and report success for it.
+        if cleaned is None or (not cleaned and body["media"]):
             return web.json_response(
                 {"ok": False, "error": "media must be a list of URLs or filenames"}, status=400
             )
@@ -2366,7 +2369,11 @@ async def api_tokens(request: web.Request) -> web.Response:
     panel = deploy.read_panel(config_path())
     saved = [t for t in (panel.get("tokens") or []) if isinstance(t, dict)]
     if action == "add":
-        token = (body.get("token") or "").strip()
+        raw = body.get("token")
+        if not isinstance(raw, str):
+            # `7` has no .strip(); a type slip is the caller's typo, not a 500.
+            return web.json_response({"ok": False, "error": "token must be a string"}, status=400)
+        token = raw.strip()
         if not token:
             return web.json_response({"ok": False, "error": "empty token"}, status=400)
         if any(t.get("token") == token for t in saved):
@@ -2589,7 +2596,10 @@ async def api_bots(request: web.Request) -> web.Response:
     bots = [bot for bot in (cfg.get("bots") or []) if isinstance(bot, dict)]
 
     if action == "add":
-        token = (body.get("token") or "").strip()
+        raw = body.get("token")
+        if not isinstance(raw, str):
+            return web.json_response({"ok": False, "error": "token must be a string"}, status=400)
+        token = raw.strip()
         if not token:
             return web.json_response({"ok": False, "error": "empty token"}, status=400)
         if any((bot.get("token") or "").strip() == token for bot in bots):
@@ -2635,7 +2645,8 @@ async def api_bots(request: web.Request) -> web.Response:
     if action == "remove":
         target = bot_by_key(cfg, str(body.get("key") or ""))
         if target is None:
-            token = (body.get("token") or "").strip()
+            raw = body.get("token")
+            token = raw.strip() if isinstance(raw, str) else ""
             target = next((b for b in deploy.bot_roster(cfg) if b["token"] == token), None)
         if target is None:
             return web.json_response({"ok": False, "error": "no such bot"}, status=404)
@@ -2792,13 +2803,21 @@ async def api_supervisor(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 
     if action == "arm":
-        requested = (body.get("spec") or body).get("bots")
+        raw_spec = body.get("spec")
+        if raw_spec and not isinstance(raw_spec, dict):
+            return web.json_response({"ok": False, "error": "spec must be an object"}, status=400)
+        spec_body = raw_spec or body
+        requested = spec_body.get("bots")
+        if requested is not None and not isinstance(requested, list):
+            # resolve_bots() iterates its input; a string would arm one "bot"
+            # per character and then report every one of them as unknown.
+            return web.json_response({"ok": False, "error": "bots must be a list"}, status=400)
         _valid, unknown = resolve_bots(requested)
         if unknown:
             return web.json_response(
                 {"ok": False, "error": f"unknown bot(s): {', '.join(unknown)}"}, status=400
             )
-        spec = spec_from(body.get("spec") or body)
+        spec = spec_from(spec_body)
         if not spec["bots"]:
             return web.json_response({"ok": False, "error": _no_bots_error([])}, status=400)
         if not spec["guild"] and not spec["all"]:
@@ -2818,7 +2837,11 @@ async def api_supervisor(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 
     if action == "target":
-        sup.set_target(int(body.get("cycles") or 0))
+        try:
+            cycles = int(body.get("cycles") or 0)
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "cycles must be a number"}, status=400)
+        sup.set_target(cycles)
         await broadcast_state()
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 

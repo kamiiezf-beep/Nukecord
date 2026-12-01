@@ -4,6 +4,38 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.13 - 2026-11-30
+
+Four routes answered a type slip with a 500. They answer with a 400 and a
+reason now, and a media list that cleans to nothing no longer wipes the pool
+and reports success.
+
+### Fixed
+
+- **A pasted token of the wrong type crashed the handler.** `POST /api/tokens`
+  and `POST /api/bots` with `{"action":"add","token":7}` called `.strip()` on
+  an int and returned 500. Both now check `isinstance(token, str)` and answer
+  `token must be a string`. The token-based `remove` in `/api/bots` reads it
+  through the same check, so a bad body is a 404 for a bot that does not exist.
+- **A junk supervisor body crashed the handler.** `{"action":"target",
+  "cycles":"x"}` was a 500 from `int()`; it is now a 400 saying
+  `cycles must be a number`, and a numeric string still sets the target.
+  `{"action":"arm","spec":7}` and `{"spec":{"bots":7}}` were 500s from `.get`
+  on an int; the spec must be an object and `bots` must be a list before
+  `resolve_bots()` sees it — a string used to arm one "bot" per character.
+- **A media list with nothing usable wiped the pool and said ok.**
+  `{"media":[7,{}]}` cleaned to `[]` and was written over the operator's
+  references with a 200. A non-empty list that cleans to nothing is now a 400;
+  an explicit `[]` still clears the pool.
+
+### Tests
+
+`selftest_api.py` gained ten checks: each new 400 with its exact message, the
+disarmed supervisor after a refused arm, a numeric-string cycle target, the
+media refusal and the explicit clear, and the token type guard on both routes.
+
+---
+
 ## 2.3.12 - 2026-11-30
 
 2.3.11 fixed the 500s and broke every POST body in the process. Caught live,
