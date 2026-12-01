@@ -4,6 +4,30 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.27 - 2026-11-30
+
+### Fixed
+
+- **The loop would arm against a server id that is not an id.** The arm
+  handler validated the bot keys, the `all` flag and the cycles, then took
+  `guild` verbatim — so `{"guild":"abc"}` armed, spawned a cycle, failed,
+  retried, and paid an interval and a rate-limit slice every time to learn what
+  a regex already knew. The 2.3.26 snowflake check now guards both the arm
+  handler (400 before `sup.arm()`, nothing stored) and `start_autopilot()`,
+  which covers the Loop button and the supervisor's own retry path in one
+  place. `all: true` still bypasses it.
+
+### Tests
+
+`selftest_api.py` gained five checks; the 33 `"guild": "1"` placeholders in the
+suite became valid-shaped ids.
+
+- **A finished Loop row's verdict was its own report path.** `report       :
+  C:\…\autopilot.jsonl` is the launcher's last line, so it hid `cycles : 1 (1
+  verified)`. `verdict_text()` now skips a `key : <absolute path>` line.
+
+---
+
 ## 2.3.26 - 2026-11-30
 
 ### Fixed

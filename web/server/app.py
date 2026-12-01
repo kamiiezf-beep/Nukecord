@@ -2310,6 +2310,11 @@ def verdict_text(line: str) -> bool:
     # what the run actually did.
     if re.search(r"\[(?:DEBUG|INFO|WARNING|ERROR)\s*\]\s*discord(?:\.|$)", text):
         return False
+    # A launcher's closing bookkeeping block ends on the path of its own report
+    # ("report       : C:\\…\\autopilot.jsonl"). That is a filename, not a
+    # result — it was hiding the cycle line that said what actually happened.
+    if re.match(r"^\s*[A-Za-z][\w .-]{0,24}\s*:\s*(?:[A-Za-z]:[\\/]|/)", text):
+        return False
     return True
 
 
@@ -2855,6 +2860,11 @@ async def start_autopilot(spec: dict) -> dict:
     if child_alive():
         return {"ok": False, "error": "a run is already active"}
     guild = "" if spec.get("all") else str(spec.get("guild") or "")
+    if guild and not guild_id_ok(guild):
+        # A loop armed against a string that is not an id pays for it every
+        # interval; refuse at the one door both the button and the supervisor
+        # come through.
+        return {"ok": False, "error": "that server id is not a discord id"}
 
     # autopilot re-reads the config every cycle and hands a copy to both the
     # fleet and the verifier, so the bot selection has to live in the file it
@@ -2981,6 +2991,12 @@ async def api_supervisor(request: web.Request) -> web.Response:
             return web.json_response({"ok": False, "error": _no_bots_error([])}, status=400)
         if not spec["guild"] and not spec["all"]:
             return web.json_response({"ok": False, "error": "pick a server, or nuke all"}, status=400)
+        if spec["guild"] and not guild_id_ok(spec["guild"]):
+            # Arming against a string that is not an id costs a cycle, a retry
+            # and a slice of the rate-limit budget to learn what the shape
+            # already says — and the loop keeps paying it every interval.
+            return web.json_response(
+                {"ok": False, "error": "that server id is not a discord id"}, status=400)
         sup.arm(spec)
         await broadcast_state()
         if not child_alive():

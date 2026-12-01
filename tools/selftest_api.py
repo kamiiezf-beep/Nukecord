@@ -230,13 +230,13 @@ check("state reports the real preset",
       A.build_state(A.STATE["data"])["omega"]["speed_preset"] == "max")
 
 print("=== POST /api/nuke refuses a roster that has none of the keys ===")
-status, payload = call(A.api_nuke, {"bots": ["b9", "b10"], "guild": "1"})
+status, payload = call(A.api_nuke, {"bots": ["b9", "b10"], "guild": "123456789012345678"})
 check("400", status == 400, str(status))
 check("error names the keys", "b9" in payload["error"] and "b10" in payload["error"], payload.get("error", ""))
 check("error names the roster", "b1" in payload["error"], payload.get("error", ""))
 
 print("=== POST /api/nuke drops the stale key and keeps the good one ===")
-status, payload = call(A.api_nuke, {"bots": "b1", "guild": "1"})
+status, payload = call(A.api_nuke, {"bots": "b1", "guild": "123456789012345678"})
 check("a bots value that is not a list is a 400", status == 400, str(status))
 check("the error names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
 status, payload = call(A.api_nuke, {"bots": ["b1"], "all": "false"})
@@ -254,7 +254,7 @@ async def fake_spawn(argv, kind, env_extra=None):
 real_spawn = A.spawn
 A.spawn = fake_spawn
 try:
-    status, payload = call(A.api_nuke, {"bots": ["b1", "b9"], "guild": "1", "dry_run": True})
+    status, payload = call(A.api_nuke, {"bots": ["b1", "b9"], "guild": "123456789012345678", "dry_run": True})
     check("200", status == 200, str(status))
     check("spawned once", len(calls) == 1)
     argv = calls[0]["argv"] if calls else []
@@ -264,7 +264,7 @@ try:
 
     print("=== start_autopilot filters the same way ===")
     calls.clear()
-    result = asyncio.run(A.start_autopilot({"bots": ["b2", "b9"], "guild": "1", "channels": 9000,
+    result = asyncio.run(A.start_autopilot({"bots": ["b2", "b9"], "guild": "123456789012345678", "channels": 9000,
                                             "messages": 500, "interval": 1, "cycles": 2}))
     check("it spawns", result.get("ok") is True, str(result))
     argv = calls[0]["argv"] if calls else []
@@ -276,14 +276,14 @@ try:
           [bot["token"] for bot in written["bots"]] == ["token-2"], str(written.get("bots")))
 
     calls.clear()
-    result = asyncio.run(A.start_autopilot({"bots": ["b9"], "guild": "1"}))
+    result = asyncio.run(A.start_autopilot({"bots": ["b9"], "guild": "123456789012345678"}))
     check("an all-stale selection is refused", result.get("ok") is False and "b9" in result.get("error", ""), str(result))
     check("nothing spawned", calls == [])
 finally:
     A.spawn = real_spawn
 
 print("=== POST /api/supervisor arm refuses a stale key before arming ===")
-status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b9"], "guild": "1"}})
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b9"], "guild": "123456789012345678"}})
 check("400", status == 400, str(status))
 check("error names the key", "b9" in payload.get("error", ""), payload.get("error", ""))
 check("supervisor stayed disarmed", A.supervisor().state["enabled"] is False)
@@ -294,14 +294,14 @@ print("=== POST /api/supervisor refuses the wrong shape instead of crashing ==="
 status, payload = call(A.api_supervisor, {"action": "arm", "spec": 7})
 check("a non-object spec is a 400", status == 400, str(status))
 check("the reason names the spec", payload.get("error") == "spec must be an object", payload.get("error", ""))
-status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": 7, "guild": "1"}})
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": 7, "guild": "123456789012345678"}})
 check("a non-list bots is a 400", status == 400, str(status))
 check("the reason names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
 check("the supervisor stayed disarmed", A.supervisor().state["enabled"] is False)
-status, payload = call(A.api_autopilot, {"action": "start", "bots": "b1", "guild": "1"})
+status, payload = call(A.api_autopilot, {"action": "start", "bots": "b1", "guild": "123456789012345678"})
 check("autopilot refuses a bots string before spawning", status == 400, str(status))
 check("the reason names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
-status, payload = call(A.api_autopilot, {"action": "start", "bots": ["b1"], "guild": "1", "cycles": -3})
+status, payload = call(A.api_autopilot, {"action": "start", "bots": ["b1"], "guild": "123456789012345678", "cycles": -3})
 check("autopilot refuses a negative cycle count", status == 400, str(status))
 check("the reason says zero or more", payload.get("error") == "cycles must be 0 or more",
       payload.get("error", ""))
@@ -318,24 +318,42 @@ check("a negative target is a 400, not forever", status == 400, str(status))
 check("the reason says zero or more", payload.get("error") == "cycles must be 0 or more", payload.get("error", ""))
 check("the stored target survived", A.supervisor().state["cycles_target"] == 3,
       str(A.supervisor().state.get("cycles_target")))
-status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "1", "cycles": -1}})
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "123456789012345678", "cycles": -1}})
 check("arming with a negative cycle count is a 400", status == 400, str(status))
 check("the arm refusal says zero or more", payload.get("error") == "cycles must be 0 or more",
       payload.get("error", ""))
-status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "1", "cycles": "lots"}})
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "123456789012345678", "cycles": "lots"}})
 check("arming with junk cycles is a 400, not an endless run", status == 400, str(status))
 check("the arm refusal names the number", payload.get("error") == "cycles must be a number",
       payload.get("error", ""))
 check("a refused arm left the supervisor alone", A.supervisor().state["enabled"] is False,
       str(A.supervisor().state.get("enabled")))
 
+# The same regex the guild-settings card uses. An arm against "abc" used to be
+# accepted, spawn a cycle, fail, retry — and pay for it again every interval.
+print("=== the loop refuses a server id that is not an id ===")
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "abc"}})
+check("arming a word is a 400", status == 400, str(status))
+check("the arm refusal names the id",
+      "not a discord id" in payload.get("error", ""), payload.get("error", ""))
+check("the junk arm left the supervisor disarmed",
+      A.supervisor().state["enabled"] is False, str(A.supervisor().state.get("enabled")))
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "42"}})
+check("arming a short number is a 400", status == 400, str(status))
+status, payload = call(A.api_autopilot, {"action": "start", "bots": ["b1"], "guild": "abc"})
+check("the autopilot button refuses a junk id",
+      payload.get("ok") is False
+      and payload.get("error") == "that server id is not a discord id", str(payload))
+check("nothing was left running after the junk start",
+      A.RUN["proc"] is None, str(A.RUN["proc"]))
+
 print("=== spec_from clamps what the supervisor will run ===")
-spec = A.spec_from({"bots": ["b1", "b2"], "guild": "1", "channels": 9000, "messages": 500, "interval": 0})
+spec = A.spec_from({"bots": ["b1", "b2"], "guild": "123456789012345678", "channels": 9000, "messages": 500, "interval": 0})
 check("channels clamped", spec["channels"] == 500, str(spec["channels"]))
 check("messages clamped", spec["messages"] == 100, str(spec["messages"]))
 check("interval floored", spec["interval"] == 5.0, str(spec["interval"]))
 check("bot count matches the live keys", spec["bot_count"] == 2, str(spec["bot_count"]))
-spec = A.spec_from({"bots": ["b9"], "guild": "1"})
+spec = A.spec_from({"bots": ["b9"], "guild": "123456789012345678"})
 check("stale keys are dropped at arm time", spec["bots"] == [], str(spec["bots"]))
 
 print("=== the spec only expects branding the config can land ===")
@@ -348,40 +366,40 @@ empty_functions.mkdir(exist_ok=True)
 A.FUNCTIONS = empty_functions
 try:
     write_cfg({"channels": 10})
-    spec = A.spec_from({"bots": ["b1"], "guild": "1"})
+    spec = A.spec_from({"bots": ["b1"], "guild": "123456789012345678"})
     check("no icon source means no icon expectation", spec["expect_icon"] is False,
           str(spec["expect_icon"]))
     check("no channel topic means no topic expectation", spec["expect_topics"] is False,
           str(spec["expect_topics"]))
     check("an explicit body value still wins",
-          A.spec_from({"bots": ["b1"], "guild": "1", "expect_icon": True})["expect_icon"] is True,
+          A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "expect_icon": True})["expect_icon"] is True,
           "explicit expect_icon was overridden")
 
     icon_file = TMP / "icon.png"
     icon_file.write_bytes(b"\x89PNG\r\n\x1a\n")
     write_cfg({"channels": 10}, server_icon_path=str(icon_file))
     check("a configured icon file is expected",
-          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_icon"] is True, "icon not expected")
+          A.spec_from({"bots": ["b1"], "guild": "123456789012345678"})["expect_icon"] is True, "icon not expected")
 
     write_cfg({"channels": 10}, server_icon_path=str(TMP / "gone.png"))
     check("a path that is not a file is not an icon",
-          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_icon"] is False, "missing file expected")
+          A.spec_from({"bots": ["b1"], "guild": "123456789012345678"})["expect_icon"] is False, "missing file expected")
 
     write_cfg({"channels": 10}, server_icon_path=str(icon_file), keep_branding=True)
     check("keep_branding claims nothing about the icon",
-          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_icon"] is False, "kept icon expected")
+          A.spec_from({"bots": ["b1"], "guild": "123456789012345678"})["expect_icon"] is False, "kept icon expected")
 
     write_cfg({"channels": 10}, channel_topic="nuke-{i}")
     check("a configured topic is expected",
-          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_topics"] is True, "topic not expected")
+          A.spec_from({"bots": ["b1"], "guild": "123456789012345678"})["expect_topics"] is True, "topic not expected")
     write_cfg({"channels": 10}, channel_topic="   ")
     check("a blank topic is not a topic",
-          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_topics"] is False, "blank topic expected")
+          A.spec_from({"bots": ["b1"], "guild": "123456789012345678"})["expect_topics"] is False, "blank topic expected")
 
     (empty_functions / "nuke_bot.png").write_bytes(b"\x89PNG\r\n\x1a\n")
     write_cfg({"channels": 10})
     check("a bundled fallback icon counts",
-          A.spec_from({"bots": ["b1"], "guild": "1"})["expect_icon"] is True, "bundled icon missed")
+          A.spec_from({"bots": ["b1"], "guild": "123456789012345678"})["expect_icon"] is True, "bundled icon missed")
 
     write_cfg({"channels": 10}, channel_topic="nuke-{i}")
     built = A.build_spec("nuke 40 channels 3 messages")
@@ -416,13 +434,13 @@ A.spawn = recorder
 A.child_alive = lambda: False
 try:
     write_cfg({"channels": 10})
-    asyncio.run(A.start_autopilot({"bots": ["b1"], "guild": "1", "cycles": 1}))
+    asyncio.run(A.start_autopilot({"bots": ["b1"], "guild": "123456789012345678", "cycles": 1}))
     check("an old spec gets no --expect-icon", "--expect-icon" not in (recorder.argv or []),
           str(recorder.argv))
     check("an old spec gets no --expect-topics", "--expect-topics" not in (recorder.argv or []),
           str(recorder.argv))
     write_cfg({"channels": 10}, channel_topic="nuke-{i}")
-    asyncio.run(A.start_autopilot({"bots": ["b1"], "guild": "1", "cycles": 1}))
+    asyncio.run(A.start_autopilot({"bots": ["b1"], "guild": "123456789012345678", "cycles": 1}))
     check("a configured topic still arms --expect-topics", "--expect-topics" in (recorder.argv or []),
           str(recorder.argv))
 finally:
@@ -433,10 +451,10 @@ print("=== arming again after a finished target starts a new count ===")
 # Live: a finished 1-cycle run left cycles_ok=1, so remaining() answered 0 and
 # the next arm spawned autopilot with --cycles 0, which means "until stopped".
 sup = A.supervisor()
-sup.arm(A.spec_from({"bots": ["b1"], "guild": "1", "cycles": 1}))
+sup.arm(A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "cycles": 1}))
 sup.state["cycles_ok"] = 1
 sup.state["cycles_done"] = 1
-sup.arm(A.spec_from({"bots": ["b1"], "guild": "1", "cycles": 1}))
+sup.arm(A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "cycles": 1}))
 check("the new arm owes a cycle", sup.remaining() == 1, str(sup.remaining()))
 check("the new arm counts from zero", sup.state["cycles_ok"] == 0, str(sup.state["cycles_ok"]))
 check("the new arm still spawns", sup.decide(now=A.time.time()) == "spawn", sup.decide(now=A.time.time()))
@@ -444,20 +462,20 @@ sup.disarm("test done")
 write_cfg(BASE_OMEGA, speed_preset="max")
 
 print("=== the retry budget is part of the spec ===")
-spec = A.spec_from({"bots": ["b1"], "guild": "1"})
+spec = A.spec_from({"bots": ["b1"], "guild": "123456789012345678"})
 check("no retries in the body means twenty", spec["retries"] == 20, str(spec["retries"]))
-check("an explicit budget is kept", A.spec_from({"bots": ["b1"], "guild": "1", "retries": 7})["retries"] == 7,
-      str(A.spec_from({"bots": ["b1"], "guild": "1", "retries": 7})["retries"]))
+check("an explicit budget is kept", A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "retries": 7})["retries"] == 7,
+      str(A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "retries": 7})["retries"]))
 check("a negative budget floors at zero",
-      A.spec_from({"bots": ["b1"], "guild": "1", "retries": -5})["retries"] == 0, "0")
+      A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "retries": -5})["retries"] == 0, "0")
 check("an absurd budget caps",
-      A.spec_from({"bots": ["b1"], "guild": "1", "retries": 10 ** 6})["retries"] == A.clamp_retries(10 ** 6),
+      A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "retries": 10 ** 6})["retries"] == A.clamp_retries(10 ** 6),
       str(A.clamp_retries(10 ** 6)))
 check("junk falls back to the default",
-      A.spec_from({"bots": ["b1"], "guild": "1", "retries": "lots"})["retries"] == 20, "20")
+      A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "retries": "lots"})["retries"] == 20, "20")
 
 print("=== POST /api/supervisor can move the budget while armed ===")
-A.supervisor().arm(A.spec_from({"bots": ["b1"], "guild": "1", "retries": 4}))
+A.supervisor().arm(A.spec_from({"bots": ["b1"], "guild": "123456789012345678", "retries": 4}))
 status, payload = call(A.api_supervisor, {"action": "retries", "retries": 9})
 check("200", status == 200, str(status))
 check("the snapshot carries the new budget", payload["supervisor"]["retries"] == 9,
@@ -818,7 +836,7 @@ for bad in ([], "x", 7, None, True):
     check("and the refusal names the shape",
           b"body must be a JSON object" in response.body, str(response.body[:60]))
 
-response = asyncio.run(A.json_body_guard(_Req({"guild": "1"}), _records))
+response = asyncio.run(A.json_body_guard(_Req({"guild": "123456789012345678"}), _records))
 check("a JSON object still runs the handler", response.status == 200 and called, str(response.status))
 
 response = asyncio.run(A.json_body_guard(_Req(None, content_type="text/plain"), _raises_json))
@@ -1108,6 +1126,10 @@ for text, want in (
     ("[b1] [2026-11-30 19:26:38] [ERROR   ] discord.gateway: Shard ID None has "
      "connected to Discord", False),
     ("[b1] [NUKE] created 3, failed 1", True),
+    ("report       : C:\\Users\\x\\AppData\\Local\\Temp\\opencode\\autopilot.jsonl", False),
+    ("cycles       : 1 (1 verified)", True),
+    # The ping total is already the row's own counter; it is not a verdict.
+    ("total pings  : 15", False),
 ):
     check(f"verdict {'keeps' if want else 'skips'}: {text[:52]}", A.verdict_text(text) is want)
 A.write_history([])
