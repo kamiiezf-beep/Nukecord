@@ -680,6 +680,53 @@ sup.state["enabled"] = False
 status, payload = call(A.api_verify, {"guild": "555"})
 check("disarming lets the read-back through", status == 200, str(status))
 
+print("=== the supervisor holds a spawn while a read-back runs ===")
+# The run's own read-back lands after note_exit, and note_exit already set
+# next_at. With a short interval the next spawn used to land in the middle of
+# that 45s read and rewrite the room under it.
+saved_start = A.start_autopilot
+saved_sleep = A.asyncio.sleep
+spawned = []
+
+
+async def _fake_start(spec):
+    spawned.append(spec)
+    return {"ok": True}
+
+
+ticks = {"n": 0}
+
+
+async def _fake_sleep(_seconds):
+    ticks["n"] += 1
+    if ticks["n"] > 2:
+        raise A.asyncio.CancelledError
+
+
+sup = A.supervisor()
+sup.reset_counters()
+sup.state.update({"enabled": True, "next_at": 0.0, "cycles_target": 0, "fails": 0})
+A.start_autopilot = _fake_start
+A.asyncio.sleep = _fake_sleep
+A.VERIFY["busy"] = True
+try:
+    asyncio.run(A.supervisor_loop())
+except A.asyncio.CancelledError:
+    pass
+check("a held tick spawns nothing", spawned == [], str(spawned))
+A.VERIFY["busy"] = False
+spawned.clear()
+ticks["n"] = 0
+try:
+    asyncio.run(A.supervisor_loop())
+except A.asyncio.CancelledError:
+    pass
+check("the tick after the read-back spawns", len(spawned) >= 1, str(spawned))
+A.asyncio.sleep = saved_sleep
+A.start_autopilot = saved_start
+A.VERIFY["busy"] = False
+sup.disarm("selftest done")
+
 print("=== a sweep drops guild ids that are not ids ===")
 A._verify_child = _stub_child
 A.VERIFY["by_guild"].clear()

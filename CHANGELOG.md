@@ -4,6 +4,26 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.20 - 2026-11-30
+
+### Fixed
+
+- **The loop could spawn into its own read-back.** The post-run read-back
+  happens after `note_exit()`, which has already set `next_at`. With a short
+  interval the next cycle started while the read was still sampling the guild,
+  so the badge described a room the next cycle had rewritten.
+  `supervisor_loop()` now holds the spawn while `VERIFY["busy"]`, says so once,
+  and re-decides on the next tick — `decide()` does not consume `next_at` when
+  it answers `spawn`, so nothing is lost.
+
+### Tests
+
+`selftest_api.py` drives the real `supervisor_loop()` with a stubbed
+`asyncio.sleep`: a busy read-back produces zero spawns, the tick after it
+produces one.
+
+---
+
 ## 2.3.19 - 2026-11-30
 
 Three more wrong answers from the control plane, all in the same neighbourhood.

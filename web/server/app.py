@@ -2959,6 +2959,7 @@ async def api_supervisor(request: web.Request) -> web.Response:
 async def supervisor_loop() -> None:
     """One hertz. Decide, spawn, and never let a dead child be the end of it."""
     last = ""
+    held = False
     while True:
         await asyncio.sleep(1.0)
         sup = supervisor()
@@ -2977,7 +2978,17 @@ async def supervisor_loop() -> None:
                 last = action
                 await broadcast_state()
             if action != "spawn":
+                held = False
                 continue
+            if VERIFY["busy"]:
+                # The run's own read-back is sampling the guild. Spawning into
+                # it rewrites the room under the reader and stamps a badge for
+                # a room that no longer exists. The next tick decides again.
+                if not held:
+                    held = True
+                    log("[SUP] holding the spawn — a read-back is running")
+                continue
+            held = False
             result = await start_autopilot({**sup.state.get("spec", {}), "cycles": sup.remaining()})
             if not result.get("ok"):
                 log(f"[SUP] spawn refused: {result.get('error')}", "bad")
