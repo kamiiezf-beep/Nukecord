@@ -2823,6 +2823,9 @@ async def api_autopilot(request: web.Request) -> web.Response:
     _selected, _unknown, bad = bots_from_body(body)
     if bad:
         return web.json_response({"ok": False, "error": bad}, status=400)
+    _cycles, bad_cycles = clean_cycles(body.get("cycles"))
+    if bad_cycles:
+        return web.json_response({"ok": False, "error": bad_cycles}, status=400)
     return web.json_response(await start_autopilot(body))
 
 
@@ -2870,6 +2873,9 @@ async def api_supervisor(request: web.Request) -> web.Response:
             return web.json_response({"ok": False, "error": bad}, status=400)
         if "all" in spec_body and not isinstance(spec_body.get("all"), bool):
             return web.json_response({"ok": False, "error": "all must be true or false"}, status=400)
+        _cycles, bad_cycles = clean_cycles(spec_body.get("cycles"))
+        if bad_cycles:
+            return web.json_response({"ok": False, "error": bad_cycles}, status=400)
         if unknown:
             return web.json_response(
                 {"ok": False, "error": f"unknown bot(s): {', '.join(unknown)}"}, status=400
@@ -2894,11 +2900,10 @@ async def api_supervisor(request: web.Request) -> web.Response:
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 
     if action == "target":
-        try:
-            cycles = int(body.get("cycles") or 0)
-        except (TypeError, ValueError):
-            return web.json_response({"ok": False, "error": "cycles must be a number"}, status=400)
-        sup.set_target(cycles)
+        cycles, bad_cycles = clean_cycles(body.get("cycles"))
+        if bad_cycles:
+            return web.json_response({"ok": False, "error": bad_cycles}, status=400)
+        sup.set_target(cycles or 0)
         await broadcast_state()
         return web.json_response({"ok": True, "supervisor": sup.snapshot(live_state())})
 
@@ -3043,6 +3048,24 @@ def _int_or(value, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def clean_cycles(value) -> tuple[int | None, str]:
+    """A cycle target, or the reason it is not one. None means "not sent".
+
+    ``_int_or`` answers 0 for junk and 0 means "until stopped", so a typo used
+    to turn a bounded run into an open-ended one. A negative target is the same
+    footgun from the other side: it clamps to 0 and runs forever.
+    """
+    if value is None:
+        return None, ""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None, "cycles must be a number"
+    if number < 0:
+        return None, "cycles must be 0 or more"
+    return number, ""
 
 
 def clean_phases(value) -> list[str]:

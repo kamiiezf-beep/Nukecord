@@ -4,6 +4,31 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.18 - 2026-11-30
+
+`0` means "until stopped" in the supervisor, so anything that quietly turned a
+cycle count into `0` turned a bounded run into an endless one. Two ways in, both
+closed.
+
+### Fixed
+
+- **A junk cycle count armed an endless run.** `spec_from()` ran the target
+  through `_int_or`, which answers `0` for a string it cannot parse, so
+  `{"cycles": "ten"}` armed with `cycles_target 0` and spawned autopilot with
+  `--cycles 0`. It is a 400 saying `cycles must be a number` now.
+- **A negative target cleared the target to forever.** `{"action": "target",
+  "cycles": -2}` clamped to `0`, which the panel reads as "runs until stopped".
+  It is a 400 saying `cycles must be 0 or more`, and the stored target
+  survives the refusal. The arm and legacy autopilot routes use the same
+  `clean_cycles()` helper.
+
+### Tests
+
+`selftest_api.py` gained six checks across the three routes, including that a
+refused arm leaves the supervisor disarmed and the stored target intact.
+
+---
+
 ## 2.3.17 - 2026-11-30
 
 The loop expected an icon the config could never produce. Every cycle failed on

@@ -301,6 +301,10 @@ check("the supervisor stayed disarmed", A.supervisor().state["enabled"] is False
 status, payload = call(A.api_autopilot, {"action": "start", "bots": "b1", "guild": "1"})
 check("autopilot refuses a bots string before spawning", status == 400, str(status))
 check("the reason names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
+status, payload = call(A.api_autopilot, {"action": "start", "bots": ["b1"], "guild": "1", "cycles": -3})
+check("autopilot refuses a negative cycle count", status == 400, str(status))
+check("the reason says zero or more", payload.get("error") == "cycles must be 0 or more",
+      payload.get("error", ""))
 status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "all": "false"}})
 check("a string all flag is a 400, not a fleet arm", status == 400, str(status))
 status, payload = call(A.api_supervisor, {"action": "target", "cycles": "x"})
@@ -309,6 +313,21 @@ check("the reason names the number", payload.get("error") == "cycles must be a n
 status, payload = call(A.api_supervisor, {"action": "target", "cycles": "3"})
 check("a numeric string still sets the target",
       status == 200 and payload["supervisor"]["cycles_target"] == 3, str(payload.get("supervisor")))
+status, payload = call(A.api_supervisor, {"action": "target", "cycles": -2})
+check("a negative target is a 400, not forever", status == 400, str(status))
+check("the reason says zero or more", payload.get("error") == "cycles must be 0 or more", payload.get("error", ""))
+check("the stored target survived", A.supervisor().state["cycles_target"] == 3,
+      str(A.supervisor().state.get("cycles_target")))
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "1", "cycles": -1}})
+check("arming with a negative cycle count is a 400", status == 400, str(status))
+check("the arm refusal says zero or more", payload.get("error") == "cycles must be 0 or more",
+      payload.get("error", ""))
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "1", "cycles": "lots"}})
+check("arming with junk cycles is a 400, not an endless run", status == 400, str(status))
+check("the arm refusal names the number", payload.get("error") == "cycles must be a number",
+      payload.get("error", ""))
+check("a refused arm left the supervisor alone", A.supervisor().state["enabled"] is False,
+      str(A.supervisor().state.get("enabled")))
 
 print("=== spec_from clamps what the supervisor will run ===")
 spec = A.spec_from({"bots": ["b1", "b2"], "guild": "1", "channels": 9000, "messages": 500, "interval": 0})
