@@ -1730,6 +1730,13 @@ try:
 finally:
     A.hydrate = saved_hydrate
 
+print("=== a hand-edited config cannot take the roster down ===")
+junk_cfg = {"bots": [{"token": 7, "name": 9}, {"token": "  "}, "flat", {"token": " ok ", "name": None}]}
+roster = A.deploy.bot_roster(junk_cfg)
+check("a numeric token is coerced, not crashed",
+      [bot["token"] for bot in roster] == ["7", "ok"], str(roster))
+check("every name is a string", all(isinstance(bot["name"], str) for bot in roster), str(roster))
+
 print("=== one profile is one directory ===")
 # The panel used to answer this question three ways: NUKECORD_DATA for the
 # supervisor, deploy.CONF for tokens, config_path().parent for runs/verify/

@@ -4,6 +4,30 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.16 - 2026-11-30
+
+A hand-edited config with a numeric token took the whole state endpoint down.
+The roster coerces what it reads now.
+
+### Fixed
+
+- **`bot_roster()` crashed on a non-string token or name.** `"token": 7` raised
+  `AttributeError` on `.strip()` during `/api/state`, so the panel opened to a
+  500 with no fleet and no explanation. Both fields are read through `str(...)`
+  now, and every name the panel renders is a string.
+- **`operator_tokens()` trusted the harvest file's shape.** A non-object entry
+  or a `validation` block of the wrong type raised on `.get`. Entries that are
+  not objects are skipped and a non-object validation block is treated as
+  empty.
+
+### Tests
+
+`selftest_api.py` feeds `bot_roster()` a config holding a numeric token, a
+numeric name, a blank token, a flat string and a null name; it must return the
+two real tokens, coerced, with string names.
+
+---
+
 ## 2.3.15 - 2026-11-30
 
 A string is truthy, and the flag it landed on means every server the fleet is

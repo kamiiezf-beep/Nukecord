@@ -129,13 +129,13 @@ def bot_roster(cfg: dict) -> list[dict]:
     for index, bot in enumerate(cfg.get("bots") or []):
         if not isinstance(bot, dict):
             continue
-        token = (bot.get("token") or "").strip()
+        token = str(bot.get("token") or "").strip()
         if not token:
             continue
         roster.append(
             {
                 "key": f"b{index + 1}",
-                "name": bot.get("name") or f"bot{index + 1}",
+                "name": str(bot.get("name") or f"bot{index + 1}"),
                 "token": token,
                 # application_id is what the grant needs; bot_id is written by
                 # the older validate path in the GUI and holds the same value.
@@ -156,10 +156,14 @@ def operator_tokens(cfg: dict) -> list[dict]:
         except (OSError, ValueError):
             data = {}
         for entry in data.get("valid") or []:
-            token = (entry.get("token") or "").strip()
+            if not isinstance(entry, dict):
+                continue
+            token = str(entry.get("token") or "").strip()
             if not token or token in seen:
                 continue
-            validation = entry.get("validation") or {}
+            validation = entry.get("validation")
+            if not isinstance(validation, dict):
+                validation = {}
             if validation.get("bot"):
                 continue
             seen.add(token)
