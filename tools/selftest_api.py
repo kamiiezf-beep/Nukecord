@@ -1367,6 +1367,35 @@ check("each line is stamped", exported.splitlines()[0][:4].isdigit(), exported.s
 check("the level rides along", "warn" in exported)
 check("the file ends in one newline", exported.endswith("\n") and not exported.endswith("\n\n"))
 
+print("=== config writes are atomic ===")
+# A child opens config.json at start-up and verify.py opens it on every
+# read-back. write_text truncates first: a save landing in that window left the
+# reader with half a file.
+A.atomic_write_json(CFG, {"bots": BOTS, "omega": BASE_OMEGA})
+check("the written file is valid JSON",
+      json.loads(CFG.read_text(encoding="utf-8"))["omega"]["channels"] == BASE_OMEGA["channels"])
+check("no temp file is left behind", not (TMP / "config.json.tmp").exists())
+saved_text = CFG.read_text(encoding="utf-8")
+real_replace = Path.replace
+
+
+def _boom(self, target):
+    raise OSError("disk full")
+
+
+Path.replace = _boom
+try:
+    try:
+        A.atomic_write_json(CFG, {"bots": [], "omega": {"channels": 1}})
+        raised = False
+    except OSError:
+        raised = True
+finally:
+    Path.replace = real_replace
+check("a failed replace raises instead of lying", raised)
+check("the live config survived the failed write", CFG.read_text(encoding="utf-8") == saved_text)
+(TMP / "config.json.tmp").unlink(missing_ok=True)
+
 print("=== GET /api/log: the cursor is a number or a 400 ===")
 A.LOG.clear()
 A.log("first line")

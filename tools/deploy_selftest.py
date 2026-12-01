@@ -114,6 +114,7 @@ def main() -> int:
         panel["auto"] = True
         deploy.write_panel(panel, path)
         check("auto round trip", deploy.read_panel(path)["auto"] is True)
+        check("write_panel leaves no temp file", not (Path(tmp) / "config.json.tmp").exists())
         # A panel token must show up in the inventory and survive a re-read.
         again["panel"]["tokens"] = [{"token": "panel-token-xyz", "name": "pasted"}]
         path.write_text(json.dumps(again), encoding="utf-8")

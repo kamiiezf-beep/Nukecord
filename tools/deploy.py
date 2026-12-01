@@ -113,8 +113,12 @@ def write_panel(panel: dict, path: str | os.PathLike | None = None) -> bool:
     merged.update({k: panel[k] for k in PANEL_DEFAULTS if k in panel})
     data["panel"] = merged
     try:
+        # Temp file then replace: a child that opens the config while the panel
+        # is saving must see the old file or the new one, never half of either.
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp = target.with_suffix(target.suffix + ".tmp")
+        tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        tmp.replace(target)
         return True
     except OSError:
         return False

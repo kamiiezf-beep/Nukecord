@@ -4,6 +4,27 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.24 - 2026-11-30
+
+### Fixed
+
+- **A JSON save could be caught half-written by its own readers.**
+  `Path.write_text()` truncates first, and every child reads `config.json` at
+  start-up while `verify.py` reads it on every read-back — so a save landing in
+  that window made a module die on the first key it wanted, which the
+  supervisor counted as a failed cycle. `runs.json` and `verify.json` had the
+  same window. All of them now go through `atomic_write_json()` (temp file in
+  the same directory, then `replace()`), as does `deploy.write_panel()` and the
+  filtered autopilot config.
+
+### Tests
+
+`selftest_api.py` gained four checks (valid output, no leftover temp, a failed
+`replace()` raises, the live config survives that failure); `deploy_selftest.py`
+gained one (no temp file after `write_panel()`).
+
+---
+
 ## 2.3.23 - 2026-11-30
 
 ### Fixed

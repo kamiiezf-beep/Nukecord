@@ -163,6 +163,21 @@ def config_path() -> Path:
     return Path(override) if override else deploy.CONFIG_PATH
 
 
+def atomic_write_json(target: Path, payload) -> None:
+    """Write JSON so a reader never sees half a file.
+
+    Every child process opens config.json at start-up and verify.py opens it on
+    every read-back. ``Path.write_text`` truncates first and fills after, so a
+    module that started in that window parsed an empty or half-written file and
+    died on the first key it wanted. The temp file lives in the same directory
+    so the replace stays on one volume and is atomic.
+    """
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_suffix(target.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    tmp.replace(target)
+
+
 def seed_config_path() -> Path | None:
     """The shipped config, wherever this build keeps it.
 
@@ -451,7 +466,7 @@ async def api_content(request: web.Request) -> web.Response:
     if not saved:
         return web.json_response({"ok": False, "error": "nothing to save"}, status=400)
     try:
-        config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        atomic_write_json(config_path(), cfg)
     except OSError as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=500)
     log("[api] content saved")
@@ -1328,7 +1343,7 @@ def write_history(rows: list[dict]) -> None:
     target = history_path()
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(rows[-HISTORY_LIMIT:], indent=2), encoding="utf-8")
+        atomic_write_json(target, rows[-HISTORY_LIMIT:])
     except OSError as exc:
         log(f"[history] could not save: {exc}", "warn")
 
@@ -1818,7 +1833,7 @@ def save_verify() -> None:
     }
     try:
         verify_path().parent.mkdir(parents=True, exist_ok=True)
-        verify_path().write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        atomic_write_json(verify_path(), payload)
     except OSError as exc:
         log(f"[verify] could not save the read-back: {exc}", "warn")
 
@@ -2504,7 +2519,7 @@ async def api_settings(request: web.Request) -> web.Response:
         cfg["speed_preset"] = speed.strip().lower()
         saved["speed_preset"] = cfg["speed_preset"]
     try:
-        config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        atomic_write_json(config_path(), cfg)
     except OSError as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=500)
     log("[api] settings saved")
@@ -2561,7 +2576,7 @@ def invite_url(app_id: str) -> str:
 def write_cfg(cfg: dict) -> bool:
     """Persist config.json. Same file, same encoding, as every other writer."""
     try:
-        config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        atomic_write_json(config_path(), cfg)
         return True
     except OSError as exc:
         log(f"[api] could not write {config_path()}: {exc}", "bad")
@@ -2811,7 +2826,7 @@ async def start_autopilot(spec: dict) -> dict:
         if f"b{index + 1}" in wanted
     ]
     filtered = TEMP / "web_autopilot_cfg.json"
-    filtered.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+    atomic_write_json(filtered, cfg)
 
     omega = cfg.get("omega") or {}
     channels = clamp_or("channels", spec.get("channels"), omega.get("channels"))
