@@ -371,7 +371,7 @@ def content_snapshot(cfg: dict | None = None) -> dict:
 
 
 async def api_content(request: web.Request) -> web.Response:
-    body = await request.json() if request.can_read_body else {}
+    body = await request_body(request)
     body = body or {}
     cfg = read_cfg()
     omega = cfg.setdefault("omega", {})
@@ -553,7 +553,7 @@ async def api_brand(request: web.Request) -> web.Response:
     tier-0 guild comes back 200 with no banner. So the answer is a read-back,
     not a status code — every field is compared against what the API returns.
     """
-    body = await request.json() if request.can_read_body else {}
+    body = await request_body(request)
     body = body or {}
     cfg = read_cfg()
     bot = _first_bot(cfg)
@@ -930,7 +930,7 @@ async def api_preview(request: web.Request) -> web.Response:
     """Send one message — with one pooled attachment — so the pool can be seen
     in Discord without running a nuke. Bot token, guild and channel come from
     the config; nothing here writes to it."""
-    body = await request.json() if request.can_read_body else {}
+    body = await request_body(request)
     body = body or {}
     cfg = read_cfg()
     bot = _first_bot(cfg)
@@ -1032,7 +1032,7 @@ async def api_media_fetch(request: web.Request) -> web.Response:
     the operator wants the bytes on disk — a link that may rot, or a file they
     want to see sitting in the pool as a real size.
     """
-    body = await request.json() if request.can_read_body else {}
+    body = await request_body(request)
     body = body or {}
     raw = body.get("urls") if isinstance(body.get("urls"), list) else [body.get("url")]
     wanted: list[str] = []
@@ -1957,7 +1957,7 @@ async def update_verify(guild: str, expect_channels=None, flags: dict | None = N
 
 
 async def api_verify(request: web.Request) -> web.Response:
-    body = await request.json() if request.can_read_body else {}
+    body = await request_body(request)
     body = body or {}
     guild = str(body.get("guild") or "").strip()
     panel = deploy.read_panel(config_path())
@@ -2046,7 +2046,7 @@ def sweep_summary(results: list[dict]) -> str:
 
 
 async def api_verify_all(request: web.Request) -> web.Response:
-    body = await request.json() if request.can_read_body else {}
+    body = await request_body(request)
     body = body or {}
     if VERIFY["busy"]:
         return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
@@ -2784,7 +2784,7 @@ def spec_from(body: dict) -> dict:
 
 
 async def api_supervisor(request: web.Request) -> web.Response:
-    body = await request.json() if request.can_read_body else {}
+    body = await request_body(request)
     action = (body or {}).get("action") or "status"
     sup = supervisor()
 
@@ -3225,6 +3225,23 @@ async def api_stream(request: web.Request) -> web.StreamResponse:
 
 async def api_metrics(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "metrics": METRICS, "run": run_snapshot()})
+
+
+async def request_body(request: web.Request) -> dict:
+    """The request's JSON object, or an empty dict when there is no body.
+
+    The old ``await request.json() if request.can_read_body else {}`` pattern
+    reads aiohttp's payload state, and the app-wide guard has already consumed
+    the payload by the time a handler runs — so ``can_read_body`` was False and
+    every such handler silently acted on an empty body. Check the headers
+    instead; aiohttp caches the bytes, so ``request.json()`` still returns the
+    object the client sent.
+    """
+    chunked = "chunked" in (request.headers.get("Transfer-Encoding") or "").lower()
+    if not (request.content_length or chunked):
+        return {}
+    body = await request.json()
+    return body if isinstance(body, dict) else {}
 
 
 @web.middleware

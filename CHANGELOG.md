@@ -4,6 +4,32 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.12 - 2026-11-30
+
+2.3.11 fixed the 500s and broke every POST body in the process. Caught live,
+fixed, and this build proves the body arrives.
+
+### Fixed
+
+- **The guard consumed the body and every guarded handler saw an empty one.**
+  aiohttp's `request.can_read_body` is `not payload.at_eof()`; once the
+  app-wide guard parsed the body, that turned False. Seven routes used
+  `await request.json() if request.can_read_body else {}`, so after 2.3.11
+  `/api/settings`, `/api/module`, `/api/nuke`, `/api/verify`, `/api/preview`,
+  `/api/content` and `/api/supervisor` silently acted on `{}` — the panel's
+  Save did nothing, a module run ignored its guild and bots, Verify read the
+  last guild instead of the picked one, and `arm` answered 200 without arming.
+  `request_body()` checks the headers (`Content-Length`, chunked encoding)
+  instead of payload state; aiohttp caches the bytes, so `request.json()`
+  still returns the object the client sent.
+
+### Tests
+
+- `selftest_api.py` drives `request_body()` with a consumed payload, a bodyless
+  POST, a chunked body and a non-object body.
+
+---
+
 ## 2.3.11 - 2026-11-30
 
 A POST body of `[]` answered 500 on ten routes, and on two of them it did

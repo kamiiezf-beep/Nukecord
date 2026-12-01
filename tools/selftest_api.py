@@ -71,6 +71,10 @@ class Req:
         self.query = query or {}
         self.method = method
         self._raw = raw if raw is not None else b""
+        # aiohttp's payload state turns can_read_body False once the guard has
+        # read it; the header is what request_body() checks instead.
+        self.content_length = 1
+        self.headers = {}
 
     async def json(self):
         return self._body
@@ -590,6 +594,35 @@ check("a non-JSON content type is still a 400", response.status == 400, str(resp
 response = asyncio.run(A.json_body_guard(_Req(None, raises=ContentTypeError(None, ())), _records))
 check("a decode error raised inside the handler is still a 400",
       response.status == 400, str(response.status))
+
+print("=== the guard reading the body does not hide it from the handler ===")
+
+
+class _ReadReq:
+    """A request whose payload the guard already consumed: can_read_body False."""
+
+    method = "POST"
+    content_type = "application/json"
+    can_read_body = False
+
+    def __init__(self, body, length=20, encoding=""):
+        self._body = body
+        self.content_length = length
+        self.headers = {"Transfer-Encoding": encoding} if encoding else {}
+
+    async def json(self):
+        return self._body
+
+
+body = asyncio.run(A.request_body(_ReadReq({"guild": "42"})))
+check("a consumed payload still yields its object", body == {"guild": "42"}, json.dumps(body))
+body = asyncio.run(A.request_body(_ReadReq({"guild": "42"}, length=0)))
+check("a bodyless POST is an empty dict, not a 500", body == {}, json.dumps(body))
+body = asyncio.run(A.request_body(_ReadReq({"guild": "42"}, length=0, encoding="chunked")))
+check("a chunked body is read even without a length", body == {"guild": "42"}, json.dumps(body))
+body = asyncio.run(A.request_body(_ReadReq([1, 2], length=20)))
+check("a non-object body falls back to empty here (the guard 400s it first)",
+      body == {}, json.dumps(body))
 
 A._verify_child = original_child
 
