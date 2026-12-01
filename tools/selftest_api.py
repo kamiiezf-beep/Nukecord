@@ -239,6 +239,9 @@ print("=== POST /api/nuke drops the stale key and keeps the good one ===")
 status, payload = call(A.api_nuke, {"bots": "b1", "guild": "1"})
 check("a bots value that is not a list is a 400", status == 400, str(status))
 check("the error names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
+status, payload = call(A.api_nuke, {"bots": ["b1"], "all": "false"})
+check("a string all flag is a 400, not a nuke-all", status == 400, str(status))
+check("the error names the flag", payload.get("error") == "all must be true or false", payload.get("error", ""))
 
 calls: list[dict] = []
 
@@ -298,6 +301,8 @@ check("the supervisor stayed disarmed", A.supervisor().state["enabled"] is False
 status, payload = call(A.api_autopilot, {"action": "start", "bots": "b1", "guild": "1"})
 check("autopilot refuses a bots string before spawning", status == 400, str(status))
 check("the reason names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "all": "false"}})
+check("a string all flag is a 400, not a fleet arm", status == 400, str(status))
 status, payload = call(A.api_supervisor, {"action": "target", "cycles": "x"})
 check("a junk cycle target is a 400", status == 400, str(status))
 check("the reason names the number", payload.get("error") == "cycles must be a number", payload.get("error", ""))
@@ -1568,6 +1573,8 @@ check("values that are not an object are a 400", status == 400, str(status))
 status, payload = call(A.api_module, {"module": "nuke", "guild": "11", "bots": "b1"})
 check("a bots value that is not a list is a 400", status == 400, str(status))
 check("the error names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
+status, payload = call(A.api_module, {"module": "nuke", "all": "false"})
+check("a string all flag is a 400, not a fleet run", status == 400, str(status))
 
 status, payload = call(A.api_module, {"module": "super_nuke", "guild": "11", "values": {"bogus": 1}})
 check("an unknown field is a 400", status == 400, str(status))

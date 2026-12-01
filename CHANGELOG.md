@@ -4,6 +4,27 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.15 - 2026-11-30
+
+A string is truthy, and the flag it landed on means every server the fleet is
+in. `{"all": "false"}` armed a fleet run. It is a 400 now.
+
+### Fixed
+
+- **A non-boolean `all` armed every server.** `/api/nuke`, `/api/module` and
+  `/api/supervisor` arm read the flag with a truthiness check, so `"false"`,
+  `"no"` or an object counted as yes. All three require a real boolean now and
+  answer `all must be true or false` otherwise. The panel always sent one, but
+  a saved snippet or a client bug could turn a single-server run into a fleet
+  run.
+
+### Tests
+
+`selftest_api.py` gained three checks, one per route: a string `all` is a 400
+and never reaches a spawn or an arm.
+
+---
+
 ## 2.3.14 - 2026-11-30
 
 2.3.12 fixed the body for seven routes and missed the eighth. Guild Settings

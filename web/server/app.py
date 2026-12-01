@@ -2440,6 +2440,10 @@ async def api_nuke(request: web.Request) -> web.Response:
     selected, unknown, bad = bots_from_body(body)
     if bad:
         return web.json_response({"ok": False, "error": bad}, status=400)
+    if "all" in body and not isinstance(body.get("all"), bool):
+        # "false" is a truthy string, and this flag means every server the
+        # fleet is in. A value that is not a boolean is never an arm.
+        return web.json_response({"ok": False, "error": "all must be true or false"}, status=400)
     if unknown:
         log(f"[api] dropping unknown bot key(s): {', '.join(unknown)}", "warn")
     if not selected:
@@ -2544,6 +2548,8 @@ async def api_module(request: web.Request) -> web.Response:
     selected, unknown, bad = bots_from_body(body)
     if bad:
         return web.json_response({"ok": False, "error": bad}, status=400)
+    if "all" in body and not isinstance(body.get("all"), bool):
+        return web.json_response({"ok": False, "error": "all must be true or false"}, status=400)
     if unknown:
         log(f"[api] dropping unknown bot key(s): {', '.join(unknown)}", "warn")
     if not selected and not deploy.bot_roster(read_cfg()):
@@ -2819,6 +2825,8 @@ async def api_supervisor(request: web.Request) -> web.Response:
         _valid, unknown, bad = bots_from_body(spec_body)
         if bad:
             return web.json_response({"ok": False, "error": bad}, status=400)
+        if "all" in spec_body and not isinstance(spec_body.get("all"), bool):
+            return web.json_response({"ok": False, "error": "all must be true or false"}, status=400)
         if unknown:
             return web.json_response(
                 {"ok": False, "error": f"unknown bot(s): {', '.join(unknown)}"}, status=400
