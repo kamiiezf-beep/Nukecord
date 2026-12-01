@@ -1295,6 +1295,10 @@ RUN: dict = {"proc": None, "kind": "", "started": 0.0, "cmd": [], "argv": [], "r
              "stopped": False}
 # One identity per row, even when two rows are opened in the same millisecond.
 RUN_SEQ = itertools.count(1)
+# child_alive() is read, then process creation awaits. Two requests that arrive
+# in the same tick both passed the check, the second overwrote RUN, and the
+# first child kept nuking with nothing tracking it and nothing able to stop it.
+SPAWN_LOCK = asyncio.Lock()
 METRICS: dict = {"msg_s": 0.0, "pings": 0, "bans": 0, "rps": 48.0, "phase": "", "bot": ""}
 
 # ---------------------------------------------------------------------------
@@ -2318,34 +2322,35 @@ async def pump(proc, label: str) -> None:
 
 
 async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> dict:
-    if child_alive():
-        return {"ok": False, "error": "a run is already active"}
-    env = os.environ.copy()
-    env["PYTHONIOENCODING"] = "utf-8"
-    env["PYTHONUNBUFFERED"] = "1"
-    env["CONFIG_PATH"] = str(config_path())
-    if env_extra:
-        env.update(env_extra)
-    log(f"[run] {' '.join(Path(argv[0]).name if i == 0 else a for i, a in enumerate(argv))}")
-    proc = await asyncio.create_subprocess_exec(
-        *argv,
-        cwd=str(ROOT),
-        env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.STDOUT,
-        creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0),
-    )
-    RUN.update({"proc": proc, "kind": kind, "started": time.time(), "argv": argv,
-                "row": open_run(argv, kind), "stopped": False})
-    # The job is what survives a panel that is killed outright: without it a
-    # hard-closed panel left omega.py running against Discord for hours.
-    _adopt_into_job(proc.pid)
-    METRICS.update({"msg_s": 0.0, "pings": 0, "bans": 0, "phase": "", "bot": ""})
-    if kind == "autopilot":
-        supervisor().note_spawn(supervisor().remaining())
-    asyncio.create_task(pump(proc, kind.upper()))
-    await broadcast_state()
-    return {"ok": True, "pid": proc.pid}
+    async with SPAWN_LOCK:
+        if child_alive():
+            return {"ok": False, "error": "a run is already active"}
+        env = os.environ.copy()
+        env["PYTHONIOENCODING"] = "utf-8"
+        env["PYTHONUNBUFFERED"] = "1"
+        env["CONFIG_PATH"] = str(config_path())
+        if env_extra:
+            env.update(env_extra)
+        log(f"[run] {' '.join(Path(argv[0]).name if i == 0 else a for i, a in enumerate(argv))}")
+        proc = await asyncio.create_subprocess_exec(
+            *argv,
+            cwd=str(ROOT),
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+            creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0),
+        )
+        RUN.update({"proc": proc, "kind": kind, "started": time.time(), "argv": argv,
+                    "row": open_run(argv, kind), "stopped": False})
+        # The job is what survives a panel that is killed outright: without it a
+        # hard-closed panel left omega.py running against Discord for hours.
+        _adopt_into_job(proc.pid)
+        METRICS.update({"msg_s": 0.0, "pings": 0, "bans": 0, "phase": "", "bot": ""})
+        if kind == "autopilot":
+            supervisor().note_spawn(supervisor().remaining())
+        asyncio.create_task(pump(proc, kind.upper()))
+        await broadcast_state()
+        return {"ok": True, "pid": proc.pid}
 
 
 # ---------------------------------------------------------------------------

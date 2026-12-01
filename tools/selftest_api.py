@@ -1288,6 +1288,64 @@ check("the phase goes back to idle", A.METRICS["phase"] == "", str(A.METRICS["ph
 check("the run's ping total stays", A.METRICS["pings"] == 240, str(A.METRICS["pings"]))
 A.METRICS.update({"pings": 0, "bans": 0, "msg_s": 0.0, "phase": ""})
 
+print("=== two spawns in one tick cannot both win ===")
+# child_alive() is read, then process creation awaits. A double-click on Nuke
+# (or a click racing the supervisor) used to slip a second child past the
+# check; the second overwrote RUN and the first kept nuking untracked.
+saved_exec = A.asyncio.create_subprocess_exec
+saved_adopt = A._adopt_into_job
+launched = []
+
+
+release = asyncio.Event()
+
+
+class _RaceProc:
+    """A child that stays alive until the test lets it exit."""
+
+    pid = 4242
+    returncode = None
+
+    def __init__(self):
+        self.stdout = _FakeStdout([])
+
+    async def wait(self):
+        await release.wait()
+        return 0
+
+
+async def _slow_exec(*_argv, **_kwargs):
+    await asyncio.sleep(0.05)  # the window the second request used to slip through
+    proc = _RaceProc()
+    launched.append(proc)
+    return proc
+
+
+A.asyncio.create_subprocess_exec = _slow_exec
+A._adopt_into_job = lambda _pid: None
+try:
+    async def _both():
+        results = await asyncio.gather(
+            A.spawn(["python", "-c", "pass"], "test"),
+            A.spawn(["python", "-c", "pass"], "test"),
+        )
+        await asyncio.sleep(0.05)  # the loser's refusal has landed by now
+        release.set()
+        await asyncio.sleep(0.05)  # let the winning child's pump finish
+        return results
+
+    first, second = asyncio.run(_both())
+finally:
+    A.asyncio.create_subprocess_exec = saved_exec
+    A._adopt_into_job = saved_adopt
+check("exactly one spawn won", [first.get("ok"), second.get("ok")].count(True) == 1,
+      str([first, second]))
+check("exactly one child was launched", len(launched) == 1, str(len(launched)))
+check("the refusal names the active run",
+      "already active" in (first.get("error") or second.get("error") or ""),
+      str([first, second]))
+check("the run slot is clean again", A.RUN["proc"] is None, str(A.RUN["proc"]))
+
 print("=== GET /api/log/export is the whole ring as a file ===")
 A.LOG.clear()
 A.log("hello from the selftest")

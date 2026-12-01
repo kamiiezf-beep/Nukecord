@@ -4,6 +4,24 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.22 - 2026-11-30
+
+### Fixed
+
+- **Two spawns in the same tick both won.** `spawn()` checked `child_alive()`
+  and then awaited `create_subprocess_exec`; a double-click (or a click racing
+  the supervisor) passed the check twice, the second `RUN.update` overwrote the
+  first child, and the first kept nuking with no row, no verdict and no way to
+  stop it from the panel. `SPAWN_LOCK` serialises the check-and-spawn.
+
+### Tests
+
+`selftest_api.py` fires two `spawn()` calls in one `gather()` against a fake
+child that stays alive and a 50 ms process-creation delay: one wins, one is
+refused, one process is launched.
+
+---
+
 ## 2.3.21 - 2026-11-30
 
 ### Fixed
