@@ -1994,6 +1994,23 @@ async def update_verify(guild: str, expect_channels=None, flags: dict | None = N
         await broadcast_state()
 
 
+def verify_blocked() -> web.Response | None:
+    """The 409 a read-back gets while the loop owns the guild.
+
+    ``child_alive()`` only covers a run that is already writing. The supervisor
+    spends most of its life between cycles: armed, waiting, one tick away from
+    a spawn. A 45s read that starts in that gap samples a room the next cycle
+    is rewriting, and the badge it writes describes a room that no longer
+    exists. One reader at a time — the loop is the other reader.
+    """
+    if supervisor().state.get("enabled"):
+        return web.json_response(
+            {"ok": False, "error": "the loop is armed — disarm it before reading back"},
+            status=409,
+        )
+    return None
+
+
 async def api_verify(request: web.Request) -> web.Response:
     body = await request_body(request)
     body = body or {}
@@ -2007,6 +2024,9 @@ async def api_verify(request: web.Request) -> web.Response:
         )
     if VERIFY["busy"]:
         return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
+    blocked = verify_blocked()
+    if blocked is not None:
+        return blocked
     if child_alive():
         # A read while the fleet is writing reads a half-built room and calls
         # it broken. The run's own exit hook does the read-back instead.
@@ -2088,6 +2108,9 @@ async def api_verify_all(request: web.Request) -> web.Response:
     body = body or {}
     if VERIFY["busy"]:
         return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
+    blocked = verify_blocked()
+    if blocked is not None:
+        return blocked
     if child_alive():
         return web.json_response(
             {"ok": False, "error": "a run is active — verify after it exits"}, status=409
@@ -2103,7 +2126,14 @@ async def api_verify_all(request: web.Request) -> web.Response:
                 {"ok": False, "error": f"could not hydrate the fleet: {exc}"}, status=502
             )
         guilds = [row["id"] for row in inventory.get("guilds") or []]
-    guilds = [str(guild).strip() for guild in guilds if str(guild).strip()][:25]
+    # A guild id is a string or an int. str() on anything else turns None into
+    # "None" and a dict into its repr, which then spends a 45s verify child on
+    # an id Discord has never heard of.
+    guilds = [
+        str(guild).strip()
+        for guild in guilds
+        if isinstance(guild, (str, int)) and not isinstance(guild, bool) and str(guild).strip()
+    ][:25]
     if not guilds:
         return web.json_response({"ok": False, "error": "no servers to read back"}, status=400)
     results = await run_verify_sweep(guilds, body.get("expect_channels"))
@@ -3289,7 +3319,21 @@ async def api_stop(request: web.Request) -> web.Response:
 
 
 async def api_log(request: web.Request) -> web.Response:
-    since = int(request.query.get("since") or 0)
+    """The ring after a cursor. ``since`` is a sequence number, not a free field.
+
+    A hand-typed or stale ``since=abc`` used to raise inside the handler and
+    come back as a 500, which reads as "the panel is broken" when the log is
+    fine. Junk is a 400 that says so; a negative cursor is before the start of
+    time, so it means "everything" and floors at 0.
+    """
+    raw = request.query.get("since")
+    since = 0
+    if raw not in (None, ""):
+        try:
+            since = int(raw)
+        except (TypeError, ValueError):
+            return web.json_response({"ok": False, "error": "since must be a number"}, status=400)
+        since = max(0, since)
     rows = [row for row in LOG if row["seq"] > since]
     return web.json_response({"ok": True, "rows": rows, "seq": _seq})
 

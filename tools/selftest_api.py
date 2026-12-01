@@ -664,6 +664,32 @@ check("409 while a read-back runs", status == 409, str(status))
 check("the refusal is explained", "already running" in payload["error"], payload["error"])
 A.VERIFY.update({"busy": False, "last": {}, "at": 0.0, "guild": ""})
 
+print("=== an armed loop is the other reader ===")
+sup = A.supervisor()
+sup.state["enabled"] = True
+badges_before = set(A.VERIFY["by_guild"])
+status, payload = call(A.api_verify, {"guild": "555"})
+check("a read-back is refused while the loop is armed", status == 409, str(status))
+check("the refusal says to disarm", "armed" in payload["error"], payload["error"])
+status, payload = call(A.api_verify_all, {"guilds": ["111"]})
+check("a sweep is refused while the loop is armed", status == 409, str(status))
+check("the sweep refusal says to disarm", "armed" in payload["error"], payload["error"])
+check("neither refusal touched the badge map", set(A.VERIFY["by_guild"]) == badges_before,
+      str(sorted(set(A.VERIFY["by_guild"]) ^ badges_before)))
+sup.state["enabled"] = False
+status, payload = call(A.api_verify, {"guild": "555"})
+check("disarming lets the read-back through", status == 200, str(status))
+
+print("=== a sweep drops guild ids that are not ids ===")
+A._verify_child = _stub_child
+A.VERIFY["by_guild"].clear()
+status, payload = call(A.api_verify_all,
+                       {"guilds": ["111", None, {"id": "222"}, True, "  ", 333]})
+check("200 with the ids that are ids", status == 200, str(status))
+check("only the real ids were read", [row["guild"] for row in payload["results"]] == ["111", "333"],
+      str([row["guild"] for row in payload.get("results") or []]))
+A.VERIFY["by_guild"].clear()
+
 print("=== a finished run picks the guild it should read back ===")
 check("a live single-guild fleet run earns a read-back",
       A._auto_verify_guild(["nuke_fleet.py", "--bots", "b1", "--guilds", "123"]) == "123")
@@ -1229,6 +1255,31 @@ check("the lines are there", "hello from the selftest" in exported and "and a se
 check("each line is stamped", exported.splitlines()[0][:4].isdigit(), exported.splitlines()[0][:20])
 check("the level rides along", "warn" in exported)
 check("the file ends in one newline", exported.endswith("\n") and not exported.endswith("\n\n"))
+
+print("=== GET /api/log: the cursor is a number or a 400 ===")
+A.LOG.clear()
+A.log("first line")
+first_seq = A.LOG[-1]["seq"]
+A.log("second line")
+status, payload = call(A.api_log, query={"since": "abc"}, method="GET")
+check("junk since is a 400, not a 500", status == 400, str(status))
+check("the reason names the cursor", payload.get("error") == "since must be a number",
+      payload.get("error", ""))
+status, payload = call(A.api_log, query={"since": "0"}, method="GET")
+check("a zero cursor returns the ring", status == 200 and len(payload["rows"]) == 2,
+      str(payload.get("rows")))
+status, payload = call(A.api_log, query={"since": str(first_seq)}, method="GET")
+check("a cursor past a line skips it", [row["text"] for row in payload["rows"]] == ["second line"],
+      str([row["text"] for row in payload["rows"]]))
+status, payload = call(A.api_log, query={"since": "-5"}, method="GET")
+check("a negative cursor floors at zero", status == 200 and len(payload["rows"]) == 2,
+      str(payload.get("rows")))
+status, payload = call(A.api_log, query={}, method="GET")
+check("no cursor returns the ring", status == 200 and len(payload["rows"]) == 2,
+      str(payload.get("rows")))
+status, payload = call(A.api_log, query={"since": ""}, method="GET")
+check("a blank cursor returns the ring", status == 200 and len(payload["rows"]) == 2,
+      str(payload.get("rows")))
 
 print("=== content: the pools, the hook name, the knob ===")
 write_cfg({"channels": 20, "attach_every": 4},

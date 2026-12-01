@@ -4,6 +4,34 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.19 - 2026-11-30
+
+Three more wrong answers from the control plane, all in the same neighbourhood.
+
+### Fixed
+
+- **`/api/log?since=abc` was a 500.** The cursor went straight into `int()`.
+  It is a 400 saying `since must be a number` now, and a negative cursor floors
+  at `0` ("everything") instead of raising.
+- **A read-back could race an armed loop.** `/api/verify` and
+  `/api/verify_all` only checked `child_alive()`, so a read that started in the
+  gap between cycles sampled a room the next cycle was rewriting and stamped a
+  badge for a room that no longer existed. Both answer `409 the loop is armed —
+  disarm it before reading back` now. The supervisor's post-run read-back is a
+  separate path and still runs.
+- **A sweep trusted every item in its guild list.** `str()` turned `None` into
+  `"None"` and a dict into its repr, spending a 45-second verify child on an id
+  Discord has never heard of. Only strings and ints survive the list now.
+
+### Tests
+
+`selftest_api.py` gained eleven checks: junk/negative/missing/blank cursors, a
+cursor past a line, the armed refusals with the badge map untouched, the
+read-back after disarming, and a mixed junk guild list reading only its real
+ids.
+
+---
+
 ## 2.3.18 - 2026-11-30
 
 `0` means "until stopped" in the supervisor, so anything that quietly turned a
