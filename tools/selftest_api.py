@@ -45,6 +45,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import app as A  # noqa: E402
 import settings as S  # noqa: E402
+from aiohttp import ContentTypeError, web  # noqa: E402
 
 fails = 0
 
@@ -532,13 +533,63 @@ check("an all-guild module run has no single guild",
 print("=== a body that is not JSON is a 400, not a 500 ===")
 
 
+class _Req:
+    """The slice of aiohttp's Request the guard touches."""
+
+    method = "POST"
+    content_type = "application/json"
+    can_read_body = True
+
+    def __init__(self, body=None, raises=None, content_type=None):
+        self._body = body
+        self._raises = raises
+        if content_type is not None:
+            self.content_type = content_type
+
+    async def json(self):
+        if self._raises is not None:
+            raise self._raises
+        return self._body
+
+
 async def _raises_json(_request):
     raise json.JSONDecodeError("bad", "nope", 0)
 
 
-response = asyncio.run(A.json_body_guard(object(), _raises_json))
+async def _ok(_request):
+    return web.Response(text="ran")
+
+
+response = asyncio.run(A.json_body_guard(_Req(raises=json.JSONDecodeError("bad", "nope", 0)),
+                                         _raises_json))
 check("a malformed body is a 400", response.status == 400, str(response.status))
 check("and it says what was wrong", b"body must be JSON" in response.body, str(response.body[:60]))
+
+called = []
+
+
+async def _records(_request):
+    called.append(True)
+    return web.Response(text="ran")
+
+
+for bad in ([], "x", 7, None, True):
+    called.clear()
+    response = asyncio.run(A.json_body_guard(_Req(bad), _records))
+    check(f"a JSON {type(bad).__name__} body is refused before the handler",
+          response.status == 400 and not called, f"{response.status} called={bool(called)}")
+    check("and the refusal names the shape",
+          b"body must be a JSON object" in response.body, str(response.body[:60]))
+
+response = asyncio.run(A.json_body_guard(_Req({"guild": "1"}), _records))
+check("a JSON object still runs the handler", response.status == 200 and called, str(response.status))
+
+response = asyncio.run(A.json_body_guard(_Req(None, content_type="text/plain"), _raises_json))
+check("a non-JSON content type is still a 400", response.status == 400, str(response.status))
+
+response = asyncio.run(A.json_body_guard(_Req(None, raises=ContentTypeError(None, ())), _records))
+check("a decode error raised inside the handler is still a 400",
+      response.status == 400, str(response.status))
 
 A._verify_child = original_child
 

@@ -3229,13 +3229,30 @@ async def api_metrics(request: web.Request) -> web.Response:
 
 @web.middleware
 async def json_body_guard(request: web.Request, handler):
-    """A body that is not JSON is a 400, never a 500 with a traceback.
+    """A body that is not a JSON object is a 400, never a 500 with a traceback.
 
-    Every POST route starts with ``await request.json()``. A client that sends
-    text/plain, an empty body or a truncated payload raised straight out of the
-    handler, so the operator saw "500 Internal Server Error" and the log grew a
-    stack trace for what is only a malformed request.
+    Every POST route starts with ``await request.json()`` and then reads keys
+    off the result. A client that sends text/plain, an empty body or a
+    truncated payload raised the decode error straight out of the handler; a
+    client that sends valid JSON that is not an object (``[]``, ``"x"``, ``7``)
+    raised AttributeError on the first ``body.get``. Both were "500 Internal
+    Server Error" and a stack trace for what is only a malformed request.
+
+    Worse than the 500: ``body or {}`` in the routes that use it turned a JSON
+    array or null into an empty dict, so ``POST /api/verify []`` ran a real
+    read-back and ``POST /api/preview []`` sent a real message. The body is
+    checked once, before any handler can act on it.
     """
+    ctype = (request.content_type or "").lower()
+    wants_json = ctype == "application/json" or ctype.endswith("+json")
+    if wants_json and request.method in {"POST", "PUT", "PATCH"} and request.can_read_body:
+        try:
+            body = await request.json()
+        except (json.JSONDecodeError, ContentTypeError):
+            return web.json_response({"ok": False, "error": "body must be JSON"}, status=400)
+        if not isinstance(body, dict):
+            return web.json_response(
+                {"ok": False, "error": "body must be a JSON object"}, status=400)
     try:
         return await handler(request)
     except (json.JSONDecodeError, ContentTypeError):

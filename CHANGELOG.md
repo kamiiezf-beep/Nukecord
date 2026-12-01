@@ -4,6 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.11 - 2026-11-30
+
+A POST body of `[]` answered 500 on ten routes, and on two of them it did
+something worse than fail.
+
+### Fixed
+
+- **A JSON body that is not an object is a 400, not a 500.** Every POST route
+  read keys straight off `await request.json()`, so a client that sent `[]`,
+  `"x"`, `7` or `null` hit AttributeError and got "500 Internal Server Error".
+  A dozen routes did this, including `/api/settings`, `/api/tokens`,
+  `/api/nuke`, `/api/module`, `/api/bots` and `/api/panel`.
+- **The same malformed body could start real work.** `body or {}` turned a JSON
+  array or null into an empty dict, so `POST /api/verify []` ran a live
+  read-back and `POST /api/preview []` sent a real message to the guild. The
+  guard now validates the body once, before any handler can act on it, and
+  every route added later inherits the check.
+
+### Tests
+
+- `selftest_api.py` drives the middleware with a list, string, int, null and
+  bool body and asserts each is refused before the handler runs, that a JSON
+  object still reaches it, that a non-JSON content type is still a 400, and
+  that a decode error raised inside a handler is still mapped.
+
+---
+
 ## 2.3.10 - 2026-11-30
 
 A live Mass DM sent its message and the panel recorded zero pings, a silent ban
