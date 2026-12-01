@@ -4,6 +4,27 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.26 - 2026-11-30
+
+### Fixed
+
+- **The guild-settings card asked Discord a question a regex could answer, and
+  reported success for a server it could not read.** A junk id (`abc`, `42`, a
+  dict repr) was used as a path segment on `/guilds/<id>`, spending a real call
+  to learn it was 404 — and the read-back was `live = await res.json() if
+  res.status == 200 else {}`, so the handler then answered `ok: true`,
+  `"read only"`, with an empty guild object. `guild_id_ok()` refuses a
+  non-snowflake with a 400 before any network; a 404 from the read is now a 404
+  saying `no bot in the fleet can see that server`, and any other non-200 is a
+  502 naming the status.
+
+### Tests
+
+`selftest_api.py` gained seven checks (snowflake shape, junk on POST, and the
+two handler checks that used `"42"` as a throwaway id now use a real one).
+
+---
+
 ## 2.3.25 - 2026-11-30
 
 ### Fixed

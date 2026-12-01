@@ -1697,12 +1697,27 @@ status, payload = call(A.api_guild_settings, {}, method="GET")
 check("settings with no server picked is a 400", status == 400, f"{status} {payload}")
 check("the settings refusal says to pick a server",
       "pick a server" in (payload.get("error") or ""), str(payload.get("error")))
-status, payload = call(A.api_guild_settings, {"guild": "42", "settings": {}})
+REAL_GUILD = "1576774477264457858"
+status, payload = call(A.api_guild_settings, {"guild": REAL_GUILD, "settings": {}})
 check("an empty settings block is a 400", status == 400, f"{status} {payload}")
 check("an empty settings block names itself",
       "nothing to change" in (payload.get("error") or ""), str(payload.get("error")))
-status, payload = call(A.api_guild_settings, {"guild": "42", "settings": {"verification_level": 9}})
+status, payload = call(A.api_guild_settings,
+                       {"guild": REAL_GUILD, "settings": {"verification_level": 9}})
 check("a bad level is a 400 from the handler", status == 400, f"{status} {payload}")
+
+# A junk id used to spend a real API call and then report ok:true "read only"
+# for a server that does not exist.
+print("=== a server id that is not a snowflake never reaches discord ===")
+check("a real id passes", A.guild_id_ok("1576774477264457858"), "")
+check("a short number is refused", not A.guild_id_ok("42"), "")
+check("a word is refused", not A.guild_id_ok("abc"), "")
+check("a dict repr is refused", not A.guild_id_ok("{'id': '1'}"), "")
+check("blank is refused", not A.guild_id_ok(""), "")
+status, payload = call(A.api_guild_settings, {"guild": "abc", "settings": {"verification_level": 2}})
+check("junk on POST is a 400", status == 400, f"{status} {payload}")
+check("the junk refusal names the id",
+      "not a discord id" in (payload.get("error") or ""), str(payload.get("error")))
 
 
 class _ConsumedReq(Req):
@@ -1711,7 +1726,7 @@ class _ConsumedReq(Req):
     can_read_body = False
 
 
-res = asyncio.run(A.api_guild_settings(_ConsumedReq({"guild": "42", "settings": {}})))
+res = asyncio.run(A.api_guild_settings(_ConsumedReq({"guild": REAL_GUILD, "settings": {}})))
 payload = json.loads(res.text)
 check("guild settings still reads a body the guard consumed",
       res.status == 400 and "nothing to change" in (payload.get("error") or ""),

@@ -762,6 +762,18 @@ GUILD_SWITCH_LIMITS = {
 }
 GUILD_AFK_CHOICES = (60, 300, 900, 1800, 3600)
 GUILD_LOCALE = re.compile(r"^[a-z]{2,3}(-[A-Za-z]{2,4})?$")
+# Discord ids are snowflakes: 17-20 digits today, allow a little slack.
+GUILD_ID = re.compile(r"^[0-9]{15,21}$")
+
+
+def guild_id_ok(value: str) -> bool:
+    """A plausible snowflake, or something Discord would only answer 404 to.
+
+    Before this, ``GET /api/settings/guild?guild=abc`` spent a real API call to
+    learn what a regex already knows — and the read-back that followed reported
+    ``ok: true``, "read only", for a server that does not exist.
+    """
+    return bool(GUILD_ID.match(str(value or "")))
 
 
 def clean_guild_settings(body: dict) -> tuple[dict, str]:
@@ -818,6 +830,9 @@ async def api_guild_settings(request: web.Request) -> web.Response:
         guild_id = str(request.query.get("guild") or "").strip() or guild_id
     if not guild_id:
         return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
+    if not guild_id_ok(guild_id):
+        return web.json_response(
+            {"ok": False, "error": "that server id is not a discord id"}, status=400)
 
     wanted: dict[str, object] = {}
     if request.method == "POST":
@@ -832,6 +847,7 @@ async def api_guild_settings(request: web.Request) -> web.Response:
     api = "https://discord.com/api/v10"
     headers = {"Authorization": f"Bot {str(bot.get('token')).strip()}"}
     timeout = aiohttp.ClientTimeout(total=30)
+    read_status = 0
     try:
         async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
             if wanted:
@@ -860,9 +876,22 @@ async def api_guild_settings(request: web.Request) -> web.Response:
                         {"ok": False, "error": f"Discord refused the edit: {reason[:200]}"},
                         status=mirror)
             async with session.get(f"{api}/guilds/{guild_id}") as res:
+                read_status = res.status
                 live = await res.json() if res.status == 200 else {}
     except aiohttp.ClientError as exc:
         return web.json_response({"ok": False, "error": f"could not reach Discord: {exc}"}, status=502)
+
+    if read_status == 404:
+        # The honest answer, and the one the panel can act on. The old shape
+        # fell through with an empty body and reported ok:true "read only",
+        # which reads like a server with no switches rather than a server no
+        # bot in the fleet can see.
+        return web.json_response(
+            {"ok": False, "error": "no bot in the fleet can see that server"}, status=404)
+    if read_status and read_status != 200:
+        return web.json_response(
+            {"ok": False, "error": f"Discord answered {read_status} reading the server"},
+            status=502)
 
     keys = list(GUILD_SWITCH_LIMITS) + ["afk_timeout", "preferred_locale"]
     settings = {key: live.get(key) for key in keys}
