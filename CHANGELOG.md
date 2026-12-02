@@ -4,6 +4,35 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.41 - 2026-12-01
+
+### Fixed
+
+- **A timed-out cycle left its fleet running.** `autopilot.run_fleet()` waits on
+  `nuke_fleet.py` with `subprocess.run(timeout=900)`. When that fires it kills
+  that one process; the omega children are grandchildren to autopilot and
+  Windows does not walk down a `TerminateProcess`, so every bot kept its gateway
+  session and kept working the guild. The loop then moved on to the next cycle
+  and started a second fleet on top of the first — no log, no owner, nothing to
+  stop it short of killing the panel.
+  - `nuke_fleet.py --max-seconds N` starts a watchdog in the fleet itself, which
+    takes its own children down and exits `3`. That is the only process that
+    knows its children, so it is the one that does the killing.
+  - `autopilot.fleet_deadline()` gives the fleet `timeout - 20s` (never less than
+    30), so it expires before autopilot's own timeout and the cycle sees a
+    finished run instead of a corpse followed by orphans.
+  - Ctrl+C in the fleet now takes the children down too (`exit 130`) instead of
+    leaving them behind the interrupt.
+
+### Tests
+
+`selftest_autopilot.py` gained `[fleet deadline]`: the deadline sits 20 s inside
+the caller's, a short timeout still gets 30 s, no timeout means no deadline; and
+`nuke_fleet._expire` kills a live child, leaves an exited one alone, raises its
+flag and waits its time.
+
+---
+
 ## 2.3.40 - 2026-12-01
 
 ### Fixed

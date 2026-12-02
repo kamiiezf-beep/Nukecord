@@ -86,6 +86,20 @@ def cycle_config(base: dict, args, phases: list[str]) -> dict:
     return cfg
 
 
+def fleet_deadline(timeout: float) -> float:
+    """The fleet's own deadline, a margin inside this process's timeout.
+
+    nuke_fleet owns the omega children; a subprocess timeout here can only kill
+    nuke_fleet itself, because the gateways are grandchildren and Windows does
+    not walk down a TerminateProcess. So the fleet is told to expire first - it
+    takes its children with it, exits 3, and this process sees a finished run
+    rather than a corpse followed by orphans.
+    """
+    if not timeout or timeout <= 0:
+        return 0.0
+    return max(30.0, timeout - 20.0)
+
+
 def run_fleet(cfg: dict, guilds: str, timeout: float) -> dict:
     """Spawn the fleet, relay nothing, and return the parsed result."""
     path = Path(os.environ.get("TEMP", ".")) / "opencode" / "autopilot_cycle.json"
@@ -95,6 +109,9 @@ def run_fleet(cfg: dict, guilds: str, timeout: float) -> dict:
     cmd = [sys.executable, "-u", str(FLEET), "--config", str(path)]
     if guilds:
         cmd += ["--guilds", guilds]
+    deadline = fleet_deadline(timeout)
+    if deadline:
+        cmd += ["--max-seconds", f"{deadline:.0f}"]
     env = dict(os.environ, PYTHONIOENCODING="utf-8")
 
     started = time.perf_counter()

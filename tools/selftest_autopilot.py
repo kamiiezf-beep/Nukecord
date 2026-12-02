@@ -62,6 +62,42 @@ def test_phases() -> None:
     check("single-phase list survives", phases == ["flood"], str(phases))
 
 
+def test_fleet_deadline() -> None:
+    """The fleet takes its own children down before the caller gives up on it."""
+    import threading
+    import time
+
+    import nuke_fleet
+
+    check("a deadline sits inside the caller's", autopilot.fleet_deadline(900) == 880,
+          str(autopilot.fleet_deadline(900)))
+    check("a short timeout still gets a workable deadline",
+          autopilot.fleet_deadline(10) == 30, str(autopilot.fleet_deadline(10)))
+    check("no timeout means no deadline", autopilot.fleet_deadline(0) == 0,
+          str(autopilot.fleet_deadline(0)))
+
+    class _Proc:
+        def __init__(self, running: bool) -> None:
+            self.running = running
+            self.killed = 0
+
+        def poll(self):
+            return None if self.running else 0
+
+        def kill(self) -> None:
+            self.killed += 1
+
+    live, done = _Proc(True), _Proc(False)
+    fired = threading.Event()
+    started = time.perf_counter()
+    nuke_fleet._expire([("b1", live), ("b2", done)], 0.05, fired)
+    took = time.perf_counter() - started
+    check("the deadline kills a live child", live.killed == 1, str(live.killed))
+    check("a child that already exited is left alone", done.killed == 0, str(done.killed))
+    check("the deadline raises its flag", fired.is_set())
+    check("the deadline waits its time", took >= 0.05, f"{took:.2f}s")
+
+
 def test_parsers() -> None:
     # Real child output shapes, copied from a fleet log.
     flood = (
@@ -104,6 +140,7 @@ def test_config() -> None:
 def main() -> int:
     print("autopilot selftest")
     test_phases()
+    test_fleet_deadline()
     test_parsers()
     test_config()
     print(f"\n{PASSED} passed, {FAILED} failed")
