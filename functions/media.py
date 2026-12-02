@@ -21,6 +21,7 @@ import asyncio
 import io
 import os
 import re
+import time
 from pathlib import Path
 from urllib.parse import unquote
 
@@ -36,6 +37,13 @@ MAX_BYTES = 8 * 1024 * 1024
 MAX_REFS = 25
 TIMEOUT_SECONDS = 20.0
 POOL_CHAR_CAP = 64 * 1024 * 1024
+
+# The whole pool, not one file. MAX_REFS refs at 20 s each is eight minutes of
+# silence before a phase sends anything, and a host that accepts the connection
+# and then trickles is the usual way that happens. Whatever resolved inside the
+# budget rides along; the rest is logged and skipped. The refs that did not make
+# it are remembered, so the next phase does not stand in the same queue.
+POOL_SECONDS = 60.0
 
 # Discord renders these inline; anything else is either rejected at upload or
 # shows as a paperclip, which is not why the file is here.
@@ -258,18 +266,29 @@ async def load_pool() -> list[tuple[bytes, str]]:
         return _POOL
     loaded: list[tuple[bytes, str]] = []
     total = 0
+    deadline = time.monotonic() + POOL_SECONDS
     timeout = aiohttp.ClientTimeout(total=TIMEOUT_SECONDS)
     # trust_env keeps the fleet's proxy configuration working for media exactly
     # as it does for the Discord connection itself.
     async with aiohttp.ClientSession(timeout=timeout, trust_env=True) as session:
-        for ref in wanted:
+        for index, ref in enumerate(wanted):
             cached = _CACHE.get(ref)
             if cached is None:
+                left = deadline - time.monotonic()
+                if left <= 0.05:
+                    log(TAG, f"pool budget spent at ref {index + 1}/{len(wanted)} — "
+                             f"sending what loaded")
+                    break
                 local = _local_path(ref)
-                cached = (
-                    await _read_local(local) if local is not None
-                    else await _read_remote(session, ref)
+                read = (
+                    _read_local(local) if local is not None
+                    else _read_remote(session, ref)
                 )
+                try:
+                    cached = await asyncio.wait_for(read, left)
+                except TimeoutError:
+                    log(TAG, f"{ref}: cut at the {POOL_SECONDS:g}s pool budget")
+                    break
                 if cached is not None:
                     _CACHE[ref] = cached
             if cached is None:

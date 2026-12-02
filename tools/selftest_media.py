@@ -233,6 +233,50 @@ async def drain() -> None:
 
 asyncio.run(drain())
 
+print("=== the pool budget ===")
+# MAX_REFS broken refs at 20 s each is eight minutes before a phase sends a
+# single message. Whatever resolved inside the budget rides; the rest is
+# skipped, and the next phase does not stand in the same queue again.
+import contextlib  # noqa: E402
+import io  # noqa: E402
+import time  # noqa: E402
+
+saved_remote = media._read_remote
+saved_pool_seconds = media.POOL_SECONDS
+slow_calls: list[str] = []
+
+
+async def slow_remote(session, ref):
+    slow_calls.append(ref)
+    await asyncio.sleep(30)
+    return None
+
+
+async def budget_run():
+    media.reset()
+    media.POOL_SECONDS = 0.2
+    media._read_remote = slow_remote
+    started = time.perf_counter()
+    pool = await media.load_pool()
+    return pool, time.perf_counter() - started
+
+
+said = io.StringIO()
+with contextlib.redirect_stdout(said):
+    pool, took = asyncio.run(budget_run())
+logged = said.getvalue()
+names = [name for _data, name in pool]
+check("a stalled ref is cut at the pool budget", took < 3, f"{took:.2f}s")
+check("what loaded before the cut rides along", names == ["captured.png"], str(names))
+check("the cut says what happened", "cut at the 0.2s pool budget" in logged,
+      logged.strip()[:200])
+check("the pool key is remembered after a partial load",
+      asyncio.run(media.load_pool()) is pool)
+check("the stalled ref is not fetched twice", slow_calls == [
+    "https://example.test/a/b/cool pic.png?x=1"], str(slow_calls))
+
+media._read_remote = saved_remote
+media.POOL_SECONDS = saved_pool_seconds
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

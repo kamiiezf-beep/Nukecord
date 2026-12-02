@@ -4,6 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.39 - 2026-12-01
+
+### Fixed
+
+- **A phase could sit for eight minutes before sending anything.** `media.load_pool()`
+  resolves up to 25 refs at the top of every phase that sends, one after
+  another, each with a 20 s timeout of its own — and no ceiling on the total. A
+  host that accepted the connection and then trickled was the usual way that
+  happened, and the flood, webhook and thread phases all wait on it before their
+  first message.
+  - `media.POOL_SECONDS = 60.0` bounds the whole pool. Whatever resolved inside
+    the budget rides along, the rest is logged (`pool budget spent at ref N/M`)
+    and skipped.
+  - The ref in flight when the budget runs out is cut with `asyncio.wait_for`
+    against the time that is left, so the overrun is one ref, not the queue.
+  - A partial pool is still remembered: `_POOL_KEY` is set either way, so the
+    next phase does not stand in the same queue again.
+
+### Tests
+
+`selftest_media.py` gained `[the pool budget]`: with a stalled remote ref and a
+0.2 s budget, `load_pool` returns in under 3 s, keeps the file that had already
+loaded, logs `cut at the 0.2s pool budget`, returns the same pool object on the
+next call, and never fetches the stalled ref twice.
+
+---
+
 ## 2.3.38 - 2026-12-01
 
 ### Fixed
