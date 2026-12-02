@@ -4,6 +4,26 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.33 - 2026-12-01
+
+### Fixed
+
+- **A live bot token was left in `%TEMP%`.** `start_autopilot()` writes a config
+  copy so autopilot can carry the operator's bot selection into each cycle. That
+  copy holds every selected bot token, and it was written to
+  `%TEMP%\opencode\web_autopilot_cfg.json` — a folder that outlives the app.
+  Uninstalling Nukecord left a working token on disk, and anything that copies
+  temp before sweeping it copied the token too. The copy now lives in the
+  profile directory beside `config.json`, where the tokens already are, and the
+  boot sequence deletes the file an older build left behind.
+
+### Tests
+
+`selftest_api.py` asserts the filtered config is written under the profile
+directory and not under `TEMP`, and that a stale `%TEMP%` copy is removed.
+
+---
+
 ## 2.3.32 - 2026-12-01
 
 ### Fixed

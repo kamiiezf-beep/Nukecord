@@ -2964,13 +2964,19 @@ async def start_autopilot(spec: dict) -> dict:
     # autopilot re-reads the config every cycle and hands a copy to both the
     # fleet and the verifier, so the bot selection has to live in the file it
     # reads. Same reasoning as gui.py's _dp_auto_cmd.
+    #
+    # Beside the config, not in TEMP: this copy carries every live bot token,
+    # and %TEMP% outlives the app — an uninstall, a temp sweeper that copies
+    # before it deletes, a support bundle collected from that folder. The
+    # profile directory is where the tokens already live, so the copy adds no
+    # new exposure and leaves nothing behind when the profile is removed.
     wanted = set(selected)
     cfg = json.loads(json.dumps(read_cfg()))
     cfg["bots"] = [
         bot for index, bot in enumerate(cfg.get("bots") or [])
         if f"b{index + 1}" in wanted
     ]
-    filtered = TEMP / "web_autopilot_cfg.json"
+    filtered = state_home() / "run" / "autopilot_cfg.json"
     atomic_write_json(filtered, cfg)
 
     omega = cfg.get("omega") or {}
@@ -3749,6 +3755,21 @@ async def panel_watchdog() -> None:
         os._exit(0)
 
 
+def prune_temp_tokens() -> None:
+    """Delete the token copies this panel used to leave in %TEMP%.
+
+    ``web_autopilot_cfg.json`` held every live bot token and sat in the system
+    temp folder until something swept it — surviving an uninstall of the app
+    that wrote it. The copy lives in the profile directory now; this removes
+    the one an older build left behind.
+    """
+    for name in ("web_autopilot_cfg.json", "nukecord_autopilot_cfg.json"):
+        try:
+            (TEMP / name).unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
 async def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--port", type=int, default=0)
@@ -3759,6 +3780,7 @@ async def main() -> None:
     if interrupted:
         log(f"[history] {interrupted} run(s) interrupted by a restart", "warn")
     ensure_config()
+    prune_temp_tokens()
     runner = web.AppRunner(build_app(), access_log=None)
     await runner.setup()
     site = web.TCPSite(runner, args.host, args.port)

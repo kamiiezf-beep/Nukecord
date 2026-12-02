@@ -287,9 +287,19 @@ try:
     check("channels clamped in argv", argv[argv.index("--channels") + 1] == "500", str(argv))
     check("messages clamped in argv", argv[argv.index("--messages") + 1] == "100", str(argv))
     check("interval floored at 5s", argv[argv.index("--interval") + 1] == "5.0", str(argv))
-    written = json.loads((A.TEMP / "web_autopilot_cfg.json").read_text(encoding="utf-8"))
+    filtered = A.state_home() / "run" / "autopilot_cfg.json"
+    written = json.loads(filtered.read_text(encoding="utf-8"))
     check("only the live bot is written to the filtered config",
           [bot["token"] for bot in written["bots"]] == ["token-2"], str(written.get("bots")))
+    # This copy holds every live token. It belongs beside the config, not in
+    # the system temp folder that outlives an uninstall.
+    check("the token copy is not in TEMP", A.TEMP not in filtered.parents, str(filtered))
+
+    stale = A.TEMP / "web_autopilot_cfg.json"
+    stale.write_text('{"token": "left-behind"}', encoding="utf-8")
+    A.prune_temp_tokens()
+    check("the token copy an older build left in TEMP is removed",
+          not stale.exists(), str(stale))
 
     calls.clear()
     result = asyncio.run(A.start_autopilot({"bots": ["b9"], "guild": "123456789012345678"}))
