@@ -66,6 +66,11 @@ COUNT_SHAPES = (
 # messages". Summing those is the only way the total is the whole run.
 CYCLE_RE = re.compile(rf"\bcycle done\s*[{DASH}]\s*\d+\s+channels?,\s*(\d[\d,]*)\s+messages\b")
 
+# A scope the modules cannot match must be refused here, not filtered to
+# nothing: `core.scope_ids()` keeps whatever it is handed and every module then
+# finds no guild to work on.
+GUILD_ID_RE = re.compile(r"[0-9]+")
+
 # One high-water mark per bot. A bot reports its running total more than once
 # (a phase dict per step, a summary at the end), and only the last one is the
 # whole truth; summing every report would multiply the count by the lines.
@@ -128,7 +133,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="run one attack module across the fleet")
     ap.add_argument("--module", required=True, help=f"one of: {', '.join(catalogue.ORDER)}")
     ap.add_argument("--bots", default="", help="comma separated roster keys; empty = every bot")
-    ap.add_argument("--guild", default="", help="guild id to scope to; empty = every guild")
+    ap.add_argument("--guild", "--guilds", dest="guild", default="",
+                    help="guild id to scope to; empty = every guild")
     ap.add_argument("--config", default=None)
     ap.add_argument("--set", dest="sets", action="append", default=[],
                     help="module field, e.g. --set channels=250")
@@ -154,10 +160,16 @@ def main() -> int:
 
     wanted = {part.strip() for part in args.bots.split(",") if part.strip()}
     if wanted:
-        roster = [bot for bot in roster if bot["key"] in wanted]
-        if not roster:
-            print(f"no matching bots — asked for {', '.join(sorted(wanted))}", flush=True)
+        known = {bot["key"] for bot in roster}
+        missing = sorted(wanted - known)
+        if missing:
+            # Same rule as env_for: a key that does not exist is a refusal, not
+            # a smaller roster. `--bots b1,b9` used to run b1 and say nothing
+            # about b9, so the run looked like the one that was asked for.
+            print(f"no such bot(s): {', '.join(missing)} — known: {', '.join(sorted(known))}",
+                  flush=True)
             return 2
+        roster = [bot for bot in roster if bot["key"] in wanted]
 
     try:
         overrides = catalogue.env_for(module, parse_sets(args.sets))
@@ -170,7 +182,19 @@ def main() -> int:
         print(f"missing {script}", flush=True)
         return 2
 
-    guilds = ",".join(part.strip() for part in args.guild.split(",") if part.strip())
+    # A scope the modules cannot match fails closed but silently: `--guild
+    # notanid` filtered every guild out and the run reported 0 with no reason
+    # given. The API already refuses a bad id with a 400, so the launcher
+    # refuses the same thing on the command line instead of running nothing.
+    parts = [part.strip() for part in args.guild.split(",") if part.strip()]
+    if args.guild.strip() and not parts:
+        print(f"--guild had no server id in it: {args.guild!r}", flush=True)
+        return 2
+    junk = [part for part in parts if not GUILD_ID_RE.fullmatch(part)]
+    if junk:
+        print(f"--guild needs numeric discord ids, got {', '.join(junk)}", flush=True)
+        return 2
+    guilds = ",".join(parts)
     scope = f"{len(guilds.split(','))} guild(s)" if guilds else "every guild the bots are in"
     print(f"{module['name']} — {len(roster)} bot(s) · {scope}", flush=True)
     for key, value in overrides.items():

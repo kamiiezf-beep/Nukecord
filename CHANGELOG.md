@@ -4,6 +4,42 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.55 - 2026-12-01
+
+### Fixed
+
+- **`--bots b1,b9` ran b1 and dropped b9 without a word.** The launcher filtered
+  the roster, and a key that does not exist just disappeared — so the run looked
+  exactly like the one that was asked for.
+  - An unknown key now refuses the whole order and names it:
+    `no such bot(s): b9 — known: b1, b2, b3, b4`, exit 2. Same rule
+    `modules.env_for()` already applies to fields.
+- **`--guild notanid` ran nothing and reported zero.** `core.scope_ids()` keeps
+  whatever it is handed, so a scope that is not an id matched no guild, every
+  module did nothing, and the run looked like an empty server. The API already
+  refuses that with a 400; the command line was the only way in and it was the
+  one that stayed quiet.
+  - A `--guild` part that is not numeric is refused by name (`got notanid`),
+    exit 2. One bad id in a good list refuses the whole order and names only the
+    bad one — a half-run scope is a scope nobody asked for.
+  - `--guild ,,` (a comma string that yields no id) is refused rather than read
+    as "every guild".
+  - `--guilds` is accepted as a synonym for `--guild`; both spellings already
+    floated around the codebase but only one parsed.
+  - Short ids are still accepted on purpose: the panel's `guild_id_ok` owns the
+    15–21 digit snowflake rule.
+
+### Tests
+
+`selftest_modules.py` gained ten checks: a bad bot key in a good list exits 2,
+names the key and plans no child; a non-id guild does the same; one bad id in a
+good list names only the bad id; a scope with no id exits 2; `--guild 123,456`
+reports two guilds and passes `GUILD_IDS=123,456` down.
+
+Twelve suites green on 3.12 and 3.14.
+
+---
+
 ## 2.3.54 - 2026-12-01
 
 ### Fixed

@@ -215,6 +215,37 @@ out = (done.stdout or "") + (done.stderr or "")
 check("a bot key that is not in the roster exits 2", done.returncode == 2, str(done.returncode))
 check("the error names the key", "b9" in out, out.strip()[-200:])
 
+# `--bots b1,b9` used to run b1 and drop b9 without a word, so the run looked
+# like the one that was asked for. A key that does not exist is a refusal.
+done = run("--module", "super_nuke", "--bots", "b1,b9", "--dry-run")
+out = (done.stdout or "") + (done.stderr or "")
+check("one bad key in a good list still exits 2", done.returncode == 2, str(done.returncode))
+check("the refusal names the key that is missing", "b9" in out, out.strip()[-200:])
+check("a refused bot list plans nothing", "would run" not in out, out.strip()[-200:])
+
+# The modules filter GUILD_IDS, so a word there matched no guild and the run
+# reported zero with no reason given - a typo that looks like nothing to do.
+done = run("--module", "super_nuke", "--guild", "notanid", "--dry-run")
+out = (done.stdout or "") + (done.stderr or "")
+check("a guild that is not an id exits 2", done.returncode == 2, str(done.returncode))
+check("the refusal names the bad scope", "notanid" in out, out.strip()[-200:])
+check("a refused scope plans nothing", "would run" not in out, out.strip()[-200:])
+
+done = run("--module", "super_nuke", "--guild", "123,notanid", "--dry-run")
+out = (done.stdout or "") + (done.stderr or "")
+check("one bad id in a good list is refused", done.returncode == 2, str(done.returncode))
+after = out.split("got", 1)[1] if "got" in out else out
+check("the refusal names the bad id alone", "notanid" in after and "123" not in after,
+      out.strip()[-200:])
+
+done = run("--module", "super_nuke", "--guild", ",,", "--dry-run")
+check("a scope with no id in it exits 2", done.returncode == 2, str(done.returncode))
+
+done = run("--module", "super_nuke", "--guild", "123,456", "--dry-run")
+out = (done.stdout or "") + (done.stderr or "")
+check("two ids are two guilds", "2 guild(s)" in out, out.strip()[-200:])
+check("both ids reach the child", "GUILD_IDS=123,456" in out, out.strip()[-200:])
+
 EMPTY = TMP / "empty.json"
 EMPTY.write_text(json.dumps({"bots": []}), encoding="utf-8")
 done = subprocess.run(
