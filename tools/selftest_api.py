@@ -1939,6 +1939,29 @@ print("=== brand: the pull action reads before it edits ===")
 write_cfg({"channels": 10}, panel={"selected": []})
 check("an explicit guild wins over the remembered one",
       A.brand_guild_id({"guild": " 42 "}, {}) == "42", A.brand_guild_id({"guild": " 42 "}, {}))
+
+# The PATCH was accepted; the read-back behind it is what failed. "dropped"
+# there is a lie the operator acts on by sending the field again.
+sent = {"name": "n", "description": "d"}
+unread = A.brand_fields(sent, {}, False, {})
+check("a failed read-back is not a dropped field",
+      set(unread.values()) == {"sent, not read back"}, str(unread))
+landed = A.brand_fields(sent, {"name": "n", "description": "d"}, True, {})
+check("a good read-back still says landed", set(landed.values()) == {"landed"}, str(landed))
+check("a field the guild did not take is dropped",
+      A.brand_fields({"name": "n"}, {"name": "other"}, True, {})["name"] == "dropped", "")
+check("a skipped field keeps its reason",
+      A.brand_fields({"icon": "x"}, {}, True, {"icon": "rate limited, retry in 40s"})["icon"]
+      == "skipped (rate limited, retry in 40s)", "")
+check("a cleared about text lands on an empty description",
+      A.brand_fields({"description": ""}, {"description": None}, True, {})["description"] == "landed", "")
+
+switches = A.settings_fields({"verification_level": 2, "afk_timeout": 300},
+                             {"verification_level": 2, "afk_timeout": 60})
+check("a switch that matches is landed", switches["verification_level"] == "landed", str(switches))
+check("a switch that changed is dropped", switches["afk_timeout"] == "dropped", str(switches))
+check("a key Discord does not send back is not a refusal",
+      A.settings_fields({"filter": 0}, {})["filter"] == "not reported", "")
 # A 429 on the guild PATCH is almost always the image bucket. The text still
 # has to go out, so the split has to keep exactly the two text fields.
 full = {"name": "n", "description": "d", "icon": "data:x", "banner": "data:y"}
@@ -1986,7 +2009,7 @@ check("the preview refusal names the id",
 print("=== preview: one rate-limit window is not a broken preview ===")
 # Discord answers 429 with retry_after. Preview used to pass that straight to
 # the panel, so a window a read-back had just opened made the whole route read
-# as broken. _preview_get retries once inside a capped wait.
+# as broken. discord_get retries once inside a capped wait.
 
 
 class _Resp:
@@ -2017,21 +2040,21 @@ class _Session:
 
 
 fake = _Session([_Resp(429, {"retry_after": 0.2}), _Resp(200, [{"id": "1"}])])
-status, payload = asyncio.run(A._preview_get(fake, "https://x/guilds"))
+status, payload = asyncio.run(A.discord_get(fake, "https://x/guilds"))
 check("a short 429 is retried, not reported", status == 200, f"{status} {payload}")
 check("the retry actually made a second request", fake.hits == 2, str(fake.hits))
 
 fake = _Session([_Resp(500, None)])
-status, _ = asyncio.run(A._preview_get(fake, "https://x/guilds"))
+status, _ = asyncio.run(A.discord_get(fake, "https://x/guilds"))
 check("a 500 is reported without a retry", status == 500 and fake.hits == 1, str(fake.hits))
 
 fake = _Session([_Resp(429, {"retry_after": 0.2}), _Resp(429, {"retry_after": 0.2})])
-status, _ = asyncio.run(A._preview_get(fake, "https://x/guilds"))
+status, _ = asyncio.run(A.discord_get(fake, "https://x/guilds"))
 check("a window that stays shut is still reported", status == 429, str(status))
 check("it stops after one retry", fake.hits == 2, str(fake.hits))
 
 fake = _Session([_Resp(429, {"retry_after": "lots"}), _Resp(200, [])])
-status, _ = asyncio.run(A._preview_get(fake, "https://x/guilds"))
+status, _ = asyncio.run(A.discord_get(fake, "https://x/guilds"))
 check("a junk retry_after still retries", status == 200, str(status))
 
 saved_state = A.STATE["data"]

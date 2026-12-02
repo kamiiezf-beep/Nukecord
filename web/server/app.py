@@ -607,6 +607,44 @@ def brand_expectations(cfg: dict) -> tuple[bool, bool]:
     return icon, topics
 
 
+def brand_fields(payload: dict, now: dict, read_ok: bool, skipped: dict) -> dict[str, str]:
+    """Per-field verdict for a brand push. Pure, so the panel's words are testable.
+
+    `read_ok` false means the PATCH was accepted and the read-back was not: every
+    field reads "sent, not read back" rather than "dropped", because a guess that
+    a field failed makes the operator send it again.
+    """
+    fields: dict[str, str] = {}
+    for field in payload:
+        if not read_ok:
+            fields[field] = "sent, not read back"
+        elif field == "name":
+            fields[field] = "landed" if now.get("name") == payload["name"] else "dropped"
+        elif field == "description":
+            fields[field] = ("landed" if (now.get("description") or "") == payload["description"]
+                             else "dropped")
+        else:
+            fields[field] = "landed" if now.get(field) else "dropped"
+    for field, why in skipped.items():
+        fields[field] = f"skipped ({why})"
+    return fields
+
+
+def settings_fields(wanted: dict, live: dict) -> dict[str, str]:
+    """Per-key verdict for a guild-settings push.
+
+    A key Discord does not send back is not a refusal - it is an answer we
+    cannot hear. Saying "dropped" there would be a guess dressed as a verdict.
+    """
+    fields: dict[str, str] = {}
+    for key, value in wanted.items():
+        if key not in live:
+            fields[key] = "not reported"
+        else:
+            fields[key] = "landed" if live.get(key) == value else "dropped"
+    return fields
+
+
 async def api_brand_pull(request: web.Request) -> web.Response:
     """Read the live guild so the Brand section can start from the truth.
 
@@ -635,24 +673,17 @@ async def api_brand_pull(request: web.Request) -> web.Response:
     timeout = aiohttp.ClientTimeout(total=30)
     try:
         async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
-            async with session.get(f"https://discord.com/api/v10/guilds/{guild_id}") as res:
-                status = res.status
-                text = await res.text()
+            read_status, live = await discord_get(session, f"https://discord.com/api/v10/guilds/{guild_id}")
     except aiohttp.ClientError as exc:
         return web.json_response({"ok": False, "error": f"could not reach Discord: {exc}"}, status=502)
-    if status == 404:
+    if not isinstance(live, dict):
+        live = {}
+    text = ""
+    if read_status == 404:
         return web.json_response({"ok": False, "error": "the bot is not in that server"}, status=404)
-    if status >= 400:
-        reason = text
-        try:
-            reason = json.loads(text).get("message") or text
-        except json.JSONDecodeError:
-            pass
+    if read_status >= 400:
+        reason = str(live.get("message") or "") or f"HTTP {read_status}"
         return web.json_response({"ok": False, "error": reason[:200]}, status=502)
-    try:
-        live = json.loads(text)
-    except json.JSONDecodeError:
-        return web.json_response({"ok": False, "error": "Discord sent something unreadable"}, status=502)
 
     images = {field: live.get(field) for field in BRAND_ASSETS}
     held = [field for field, value in images.items() if value]
@@ -768,27 +799,26 @@ async def api_brand(request: web.Request) -> web.Response:
                 return web.json_response(
                     {"ok": False, "error": f"Discord refused the edit: {reason[:200]}"},
                     status=403 if status == 403 else 502)
-            async with session.get(f"{api}/guilds/{guild_id}") as res:
-                now = await res.json() if res.status == 200 else {}
+            read_status, now = await discord_get(session, f"{api}/guilds/{guild_id}")
     except aiohttp.ClientError as exc:
         return web.json_response({"ok": False, "error": f"could not reach Discord: {exc}"}, status=502)
 
-    fields: dict[str, str] = {}
-    for field in payload:
-        if field == "name":
-            fields[field] = "landed" if now.get("name") == payload["name"] else "dropped"
-        elif field == "description":
-            fields[field] = "landed" if (now.get("description") or "") == payload["description"] else "dropped"
-        else:
-            fields[field] = "landed" if now.get(field) else "dropped"
-    for field, why in skipped.items():
-        fields[field] = f"skipped ({why})"
+    # The edit went out. Whether it landed is a second question, and a 429 on
+    # that second question used to answer "dropped" for every field - telling
+    # the operator their brand change failed when Discord had just taken it.
+    read_ok = read_status == 200 and isinstance(now, dict) and bool(now)
+    if not isinstance(now, dict):
+        now = {}
+    fields = brand_fields(payload, now, read_ok, skipped)
 
     landed = [name for name, verdict in fields.items() if verdict == "landed"]
     dropped = [name for name, verdict in fields.items() if verdict.startswith("dropped")]
+    unread = [name for name, verdict in fields.items() if verdict == "sent, not read back"]
     parts = []
     if landed:
         parts.append(" + ".join(landed) + " landed")
+    if unread:
+        parts.append(" + ".join(unread) + f" sent, not read back (HTTP {read_status})")
     if dropped:
         gated = [name for name in dropped if name in ("banner", "splash")]
         plain = [name for name in dropped if name not in ("banner", "splash")]
@@ -936,12 +966,12 @@ async def api_guild_settings(request: web.Request) -> web.Response:
                     return web.json_response(
                         {"ok": False, "error": f"Discord refused the edit: {reason[:200]}"},
                         status=mirror)
-            async with session.get(f"{api}/guilds/{guild_id}") as res:
-                read_status = res.status
-                live = await res.json() if res.status == 200 else {}
+            read_status, live = await discord_get(session, f"{api}/guilds/{guild_id}")
     except aiohttp.ClientError as exc:
         return web.json_response({"ok": False, "error": f"could not reach Discord: {exc}"}, status=502)
 
+    if not isinstance(live, dict):
+        live = {}
     if read_status == 404:
         # The honest answer, and the one the panel can act on. The old shape
         # fell through with an empty body and reported ok:true "read only",
@@ -950,20 +980,25 @@ async def api_guild_settings(request: web.Request) -> web.Response:
         return web.json_response(
             {"ok": False, "error": "no bot in the fleet can see that server"}, status=404)
     if read_status and read_status != 200:
-        return web.json_response(
-            {"ok": False, "error": f"Discord answered {read_status} reading the server"},
-            status=502)
+        if not wanted:
+            return web.json_response(
+                {"ok": False, "error": f"Discord answered {read_status} reading the server"},
+                status=502)
+        # The patch was accepted; only the read-back failed. "Discord answered
+        # 429 reading the server" reads like the change failed, and the operator
+        # re-sends a change that already landed.
+        line = f"{' + '.join(wanted)} sent, not read back (HTTP {read_status})"
+        log(f"[settings] {guild_id}: {line}", "warn")
+        return web.json_response({
+            "ok": True,
+            "line": line,
+            "fields": {key: "sent, not read back" for key in wanted},
+            "guild": {"id": guild_id, "name": ""},
+        })
 
     keys = list(GUILD_SWITCH_LIMITS) + ["afk_timeout", "preferred_locale"]
     settings = {key: live.get(key) for key in keys}
-    # A key Discord does not send back is not a refusal - it is an answer we
-    # cannot hear. Saying "dropped" there would be a guess dressed as a verdict.
-    fields = {}
-    for key, value in wanted.items():
-        if key not in live:
-            fields[key] = "not reported"
-        else:
-            fields[key] = "landed" if settings.get(key) == value else "dropped"
+    fields = settings_fields(wanted, live)
     landed = [key for key, verdict in fields.items() if verdict == "landed"]
     dropped = [key for key, verdict in fields.items() if verdict == "dropped"]
     silent = [key for key, verdict in fields.items() if verdict == "not reported"]
@@ -1083,13 +1118,13 @@ def preview_render(text: str) -> str:
 PREVIEW_RETRY_SECONDS = 5.0
 
 
-async def _preview_get(session, url: str) -> tuple[int, object]:
+async def discord_get(session, url: str) -> tuple[int, object]:
     """One GET, retried once inside a short rate-limit window.
 
-    Discord answers 429 with `retry_after` in seconds. Preview handed that
-    straight to the panel as "guild list refused: HTTP 429", so a read-back
-    opening one window made Preview look broken. One retry, capped, is the whole
-    fix: a longer window is still reported rather than sat on.
+    Discord answers 429 with `retry_after` in seconds. Every read route used to
+    hand that straight to the panel as "HTTP 429", so a window a read-back had
+    just opened made the whole panel look broken. One retry, capped, is the
+    whole fix: a longer window is still reported rather than sat on.
     """
     import aiohttp
 
@@ -1167,7 +1202,7 @@ async def api_preview(request: web.Request) -> web.Response:
             guild_id = wanted_guild
             guild_name = ""
             if not guild_id:
-                status, guilds = await _preview_get(session, f"{api}/users/@me/guilds")
+                status, guilds = await discord_get(session, f"{api}/users/@me/guilds")
                 if status != 200 or not isinstance(guilds, list):
                     cached = cached_guild()
                     if cached is None:
@@ -1184,7 +1219,7 @@ async def api_preview(request: web.Request) -> web.Response:
                     guild_id = str(first.get("id") or "")
                     guild_name = str(first.get("name") or "")
 
-            status, channels = await _preview_get(session, f"{api}/guilds/{guild_id}/channels")
+            status, channels = await discord_get(session, f"{api}/guilds/{guild_id}/channels")
             if status == 404:
                 return web.json_response(
                     {"ok": False, "error": "the bot is not in that server"}, status=404)

@@ -4,6 +4,42 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.53 - 2026-12-01
+
+### Fixed
+
+- **A brand push that landed reported "dropped" when the read-back behind it was
+  rate-limited.** `api_brand` PATCHes, reads the guild back, and judges each
+  field against it — but the read used the same unanswered call, so a 429 left
+  `now = {}` and every field read `dropped`. The image bucket closes for minutes
+  after a few icon changes, so this was the common case, not the corner: the
+  operator re-sent a name that was already live.
+  - New pure `brand_fields(payload, now, read_ok, skipped)`. With `read_ok` false
+    every field reads `sent, not read back` and the line says
+    `name + description sent, not read back (HTTP 429)`.
+  - New pure `settings_fields(wanted, live)`: a key Discord does not send back
+    reads `not reported`, never `dropped`.
+- **The guild-switches route answered 502 for a change Discord had accepted.**
+  A 429 on the read-back after a good PATCH became
+  `Discord answered 429 reading the server`, status 502. It is now
+  `ok: true` with `verification_level sent, not read back (HTTP 429)`. A 404
+  (no bot can see the server) and a failed read-only refresh are still errors.
+- All three reads — brand pull, brand apply, switches apply — now go through
+  `discord_get()`, so they get the capped `retry_after` retry before any of this
+  is decided.
+
+### Tests
+
+`selftest_api.py` gained eight checks on the two helpers: a failed read-back is
+never a dropped field; a good one still says `landed`; an untaken field is still
+`dropped`; a skipped field keeps its reason; a cleared about text lands on an
+empty description; a matching switch is `landed`, a changed one `dropped`, an
+unreported key `not reported`.
+
+Twelve suites green on 3.12 and 3.14.
+
+---
+
 ## 2.3.52 - 2026-12-01
 
 ### Fixed
