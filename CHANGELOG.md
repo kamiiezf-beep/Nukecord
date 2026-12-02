@@ -4,6 +4,27 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.34 - 2026-12-01
+
+### Fixed
+
+- **A huge number on the arm route answered 500.** JSON has no bound on a
+  number's size: `{"cycles": 1e400}` parses to `inf` in Python, and `int(inf)`
+  raises `OverflowError`, which is not a `ValueError`. The cycle target,
+  retry budget, arm, autopilot start and `attach_every` handlers all caught
+  `(TypeError, ValueError)` only, so a number a client can type came back as
+  `500 Server got itself in trouble` instead of a named 400. All numeric
+  coercions in the panel read a shared `BAD_NUMBER = (TypeError, ValueError,
+  OverflowError)` now, and the stored value never moves.
+
+### Tests
+
+`selftest_api.py` posts `float("inf")` at the cycle target, retry budget, arm,
+autopilot start and `attach_every` routes and asserts a 400, a named reason, and
+an unchanged stored value.
+
+---
+
 ## 2.3.33 - 2026-12-01
 
 ### Fixed

@@ -344,6 +344,34 @@ check("a negative target is a 400, not forever", status == 400, str(status))
 check("the reason says zero or more", payload.get("error") == "cycles must be 0 or more", payload.get("error", ""))
 check("the stored target survived", A.supervisor().state["cycles_target"] == 3,
       str(A.supervisor().state.get("cycles_target")))
+
+print("=== a number too big for an int is a 400, not a 500 ===")
+# JSON has no size bound: Python parses "1e400" into inf, and int(inf) raises
+# OverflowError, which is not a ValueError. All three routes answered
+# "500 Server got itself in trouble" for a number a client can type.
+INF = float("inf")
+status, payload = call(A.api_supervisor, {"action": "target", "cycles": INF})
+check("an infinite cycle target is a 400", status == 400, str(status))
+check("the reason names the number", payload.get("error") == "cycles must be a number",
+      payload.get("error", ""))
+check("the target did not move", A.supervisor().state["cycles_target"] == 3,
+      str(A.supervisor().state.get("cycles_target")))
+status, payload = call(A.api_supervisor, {"action": "retries", "retries": INF})
+check("an infinite retry budget is a 400", status == 400, str(status))
+check("the budget did not move", A.supervisor().retries() != INF, str(A.supervisor().retries()))
+status, payload = call(A.api_supervisor, {
+    "action": "arm", "spec": {"bots": ["b1"], "guild": "123456789012345678", "cycles": INF}})
+check("an infinite arm is a 400", status == 400, str(status))
+check("the supervisor stayed disarmed", A.supervisor().state["enabled"] is False)
+status, payload = call(A.api_autopilot, {
+    "action": "start", "bots": ["b1"], "guild": "123456789012345678", "cycles": INF})
+check("an infinite autopilot cycle count is a 400", status == 400, str(status))
+status, payload = call(A.api_content, {"attach_every": INF})
+check("an infinite attach_every is a 400", status == 400, str(status))
+check("the error names the field", "attach_every" in payload.get("error", ""),
+      payload.get("error", ""))
+check("the stored attach_every did not take it", A.read_cfg().get("omega", {}).get("attach_every") != INF,
+      str(A.read_cfg().get("omega", {}).get("attach_every")))
 status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "123456789012345678", "cycles": -1}})
 check("arming with a negative cycle count is a 400", status == 400, str(status))
 check("the arm refusal says zero or more", payload.get("error") == "cycles must be 0 or more",

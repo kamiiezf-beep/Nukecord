@@ -64,6 +64,12 @@ if _DATA:
 TEMP = Path(os.environ.get("TEMP", os.environ.get("TMP", "."))) / "opencode"
 TEMP.mkdir(parents=True, exist_ok=True)
 
+# JSON has no bound on a number's size, and Python parses 1e400 into `inf`.
+# int(inf) raises OverflowError, which is not a ValueError — an unguarded
+# coerce turned a hand-typed "cycles": 1e400 into a 500 on the arm route. Every
+# number read from a body or a file catches this tuple instead.
+BAD_NUMBER = (TypeError, ValueError, OverflowError)
+
 # ---------------------------------------------------------------------------
 # log ring + broadcast
 # ---------------------------------------------------------------------------
@@ -460,7 +466,7 @@ async def api_content(request: web.Request) -> web.Response:
     if "attach_every" in body:
         try:
             every = max(0, min(int(body["attach_every"]), 100))
-        except (TypeError, ValueError):
+        except BAD_NUMBER:
             return web.json_response(
                 {"ok": False, "error": "attach_every must be a number 0-100"}, status=400
             )
@@ -811,7 +817,7 @@ def clean_guild_settings(body: dict) -> tuple[dict, str]:
             continue
         try:
             value = int(body[key])
-        except (TypeError, ValueError):
+        except BAD_NUMBER:
             return {}, f"{key} must be a number"
         if not low <= value <= high:
             return {}, f"{key} must be {low}-{high}"
@@ -819,7 +825,7 @@ def clean_guild_settings(body: dict) -> tuple[dict, str]:
     if "afk_timeout" in body:
         try:
             afk = int(body["afk_timeout"])
-        except (TypeError, ValueError):
+        except BAD_NUMBER:
             return {}, "afk_timeout must be a number"
         if afk not in GUILD_AFK_CHOICES:
             return {}, "afk_timeout must be one of " + ", ".join(map(str, GUILD_AFK_CHOICES))
@@ -1862,7 +1868,7 @@ def _float_or(value, default: float = 0.0) -> float:
     """A number from a file that may hold anything."""
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except BAD_NUMBER:
         return default
 
 
@@ -1902,7 +1908,7 @@ def load_verify() -> None:
                 "line": str(row.get("line") or ""),
                 "channels": int(row.get("channels") or 0),
             }
-        except (TypeError, ValueError):
+        except BAD_NUMBER:
             continue
     VERIFY["by_guild"].update(cleaned)
 
@@ -3123,7 +3129,7 @@ async def api_supervisor(request: web.Request) -> web.Response:
     if action == "retries":
         try:
             count = int(body.get("retries"))
-        except (TypeError, ValueError):
+        except BAD_NUMBER:
             # clamp_retries() would answer 20 for a typo and quietly replace a
             # budget the operator chose. Say the field is wrong instead.
             return web.json_response({"ok": False, "error": "retries must be a number"}, status=400)
@@ -3238,7 +3244,7 @@ def clamp_count(key: str, value) -> int | None:
     _default, low, high = COUNT_SPEC[key]
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except BAD_NUMBER:
         return None
     return max(low, min(number, high))
 
@@ -3261,7 +3267,7 @@ def clamp_interval(value, default: float = 120.0) -> float:
     time spawning than working; above an hour it is not a loop any more."""
     try:
         number = float(value)
-    except (TypeError, ValueError):
+    except BAD_NUMBER:
         return default
     return max(5.0, min(number, 3600.0))
 
@@ -3270,7 +3276,7 @@ def _int_or(value, default: int = 0) -> int:
     """An int from whatever a hand-typed field held, without taking the API down."""
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except BAD_NUMBER:
         return default
 
 
@@ -3285,7 +3291,7 @@ def clean_cycles(value) -> tuple[int | None, str]:
         return None, ""
     try:
         number = int(value)
-    except (TypeError, ValueError):
+    except BAD_NUMBER:
         return None, "cycles must be a number"
     if number < 0:
         return None, "cycles must be 0 or more"
@@ -3525,7 +3531,7 @@ async def api_log(request: web.Request) -> web.Response:
     if raw not in (None, ""):
         try:
             since = int(raw)
-        except (TypeError, ValueError):
+        except BAD_NUMBER:
             return web.json_response({"ok": False, "error": "since must be a number"}, status=400)
         since = max(0, since)
     rows = [row for row in LOG if row["seq"] > since]
