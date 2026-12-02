@@ -4,6 +4,41 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.47 - 2026-12-01
+
+### Fixed
+
+- **The body guard only guarded requests that said `application/json`.** The
+  engine checks every POST body once, before a handler can read keys off it —
+  but the check was wrapped in `wants_json = ctype == "application/json" or
+  ctype.endswith("+json")`. `fetch(url, {method: "POST", body: "[]"})` sends
+  **`text/plain;charset=UTF-8`**, so the guard was skipped, the handler ran its
+  own `await request.json()`, got a list, and raised `AttributeError` on the
+  first `body.get`:
+  - `POST /api/spec` with `[]` → `500 Internal Server Error`
+  - `POST /api/bots` with `true` → `500 Internal Server Error`
+  - Measured on the built app: **23 of 48** junk posts (8 routes × 6 bodies, no
+    JSON header) returned 500. Every POST route was reachable that way.
+- The guard now parses whenever the method can carry a body, regardless of
+  `Content-Type`: a non-object is `400 body must be a JSON object`, an
+  unparseable body is `400 body must be JSON`, and an object posted as
+  `text/plain` still runs. The payload decides, not the label on it.
+
+### Tests
+
+`selftest_api.py` — the guard block grew 9 → 24 checks:
+
+- `[]`, `"x"`, `7`, `null`, `true` × `text/plain`, `application/octet-stream`
+  and no `Content-Type` at all: each answers `400` **and the handler is never
+  called**;
+- an object posted as `text/plain` still runs;
+- the malformed-JSON and decode-error checks still hold.
+
+Live on the rebuilt app, the same 48 requests: **0 500s**, all `400` with a
+reason.
+
+---
+
 ## 2.3.46 - 2026-12-01
 
 ### Fixed

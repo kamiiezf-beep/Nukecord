@@ -941,6 +941,26 @@ check("a JSON object still runs the handler", response.status == 200 and called,
 response = asyncio.run(A.json_body_guard(_Req(None, content_type="text/plain"), _raises_json))
 check("a non-JSON content type is still a 400", response.status == 400, str(response.status))
 
+# `fetch(url, {method: "POST", body: "[]"})` sends text/plain. The guard used to
+# key off Content-Type, so that request skipped the check, reached the handler
+# and raised AttributeError on the first `body.get`: 23 of 48 junk posts on the
+# built app answered 500. The payload decides now, not the header.
+for bad in ([], "x", 7, None, True):
+    for label in ("text/plain", "application/octet-stream", ""):
+        called.clear()
+        response = asyncio.run(
+            A.json_body_guard(_Req(bad, content_type=label), _records))
+        check(
+            f"a {type(bad).__name__} body labelled {label or 'nothing'} is refused",
+            response.status == 400 and not called,
+            f"{response.status} called={bool(called)}",
+        )
+
+called.clear()
+response = asyncio.run(A.json_body_guard(_Req({"guild": "1"}, content_type="text/plain"), _records))
+check("an object posted as text/plain still runs", response.status == 200 and called,
+      str(response.status))
+
 response = asyncio.run(A.json_body_guard(_Req(None, raises=ContentTypeError(None, ())), _records))
 check("a decode error raised inside the handler is still a 400",
       response.status == 400, str(response.status))

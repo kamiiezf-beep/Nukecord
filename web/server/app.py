@@ -3733,10 +3733,19 @@ async def json_body_guard(request: web.Request, handler):
     array or null into an empty dict, so ``POST /api/verify []`` ran a real
     read-back and ``POST /api/preview []`` sent a real message. The body is
     checked once, before any handler can act on it.
+
+    The check is not conditional on ``Content-Type``. A ``fetch()`` with a
+    string body sends ``text/plain``, and keying the guard off the header let
+    exactly that request through to the handler - 23 of 48 junk posts answered
+    500 on the built app. The payload decides, not the label the client put on
+    it.
     """
-    ctype = (request.content_type or "").lower()
-    wants_json = ctype == "application/json" or ctype.endswith("+json")
-    if wants_json and request.method in {"POST", "PUT", "PATCH"} and request.can_read_body:
+    # The body is parsed whatever the client declared. A browser that posts
+    # `[]` with no Content-Type (fetch does exactly that for a string body)
+    # used to skip this block, reach the handler, and raise AttributeError on
+    # the first `body.get` - a 500 for a malformed request. Whether the header
+    # says json or not, the payload has to be an object or it goes no further.
+    if request.method in {"POST", "PUT", "PATCH"} and request.can_read_body:
         try:
             body = await request.json()
         except (json.JSONDecodeError, ContentTypeError):
