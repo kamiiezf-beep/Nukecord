@@ -4,6 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.68 - 2026-12-02
+
+### Fixed
+
+- **The retry wait was read with a bare `float()` in both 429 handlers.**
+  `core._retry_after()` guarded the `Retry-After` header and then computed the
+  fallback — `float(exc.retry_after)` — outside that guard. `call()`'s
+  `discord.RateLimited` branch did the same with no guard at all. Both values
+  come straight out of response JSON, so `{"retry_after": "later"}` raised
+  `ValueError` from the one line whose job is to back off, and took the request
+  with it.
+  - `_retry_after()` now owns both sources and both are guarded: junk reads as
+    two seconds, a numeric string is honoured, and infinity is capped at 300 s.
+  - The gateway `RateLimited` branch uses the same helper, so the two paths
+    cannot drift again.
+
+### Suite
+
+`selftest_core.py` gains 5 checks: a NaN penalty window floors instead of
+poisoning the bucket, a junk `retry_after` backs off instead of raising, an
+infinite one is capped, a numeric string is honoured, and the gateway
+`RateLimited` path reads the same value the same way.
+
+15/15 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.67 - 2026-12-02
 
 ### Fixed

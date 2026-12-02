@@ -259,6 +259,38 @@ async def test_governor() -> None:
     window = capped._penalty_until - loop.time()
     check("penalty window is capped", window <= 46.0, f"{window:.1f}s")
 
+    # retry_after arrives as JSON, so it can be anything the response said.
+    # "NaN" and "later" both used to reach float() on the fallback line, which
+    # sat outside the guard that protected the header.
+    weird = Governor(48)
+    weird.penalize(float("nan"))
+    window = weird._penalty_until - loop.time()
+    check("a NaN window floors instead of poisoning the bucket", window <= 1.1, f"{window:.2f}s")
+
+    hostile = _http(429)
+    hostile.retry_after = "later"
+    check("a junk retry_after backs off instead of raising",
+          core._retry_after(hostile) == 2.0, str(core._retry_after(hostile)))
+    hostile.retry_after = float("inf")
+    check("an infinite retry_after is capped",
+          core._retry_after(hostile) == 300.0, str(core._retry_after(hostile)))
+    hostile.retry_after = "4.5"
+    check("a numeric string is honoured",
+          core._retry_after(hostile) == 4.5, str(core._retry_after(hostile)))
+    header_only = _http(429, retry_after=float("inf"))
+    check("an infinite header is capped too",
+          core._retry_after(header_only) == 300.0, str(core._retry_after(header_only)))
+
+    # The gateway's RateLimited carries the same untyped value, and the wait was
+    # read with a bare float() inside the handler — a junk value raised out of
+    # the retry loop instead of backing off.
+    import discord as _discord
+
+    gateway = _discord.RateLimited(retry_after=1.0)
+    gateway.retry_after = "later"
+    check("a gateway RateLimited with junk backs off",
+          core._retry_after(gateway) == 2.0, str(core._retry_after(gateway)))
+
 
 # ----------------------------------------------------------------- throughput
 async def test_throughput() -> None:

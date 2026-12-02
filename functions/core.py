@@ -512,13 +512,24 @@ _SUCCESS = [0]
 
 
 def _retry_after(exc: discord.HTTPException) -> float:
+    """The 429 wait in seconds, bounded to [0.5, 300].
+
+    Two sources, neither typed: the `Retry-After` header and the exception's own
+    `retry_after`, which comes straight out of the response JSON. The header
+    read was guarded and the fallback was not, so a proxy answering with
+    `"retry_after": "later"` raised ValueError from the one line that exists to
+    back off — and took the request with it.
+    """
     try:
         header = exc.response.headers.get("Retry-After") if exc.response else None
         if header:
             return min(max(0.5, float(header)), 300.0)
-    except Exception:
+    except (AttributeError, TypeError, ValueError):
         pass
-    return min(max(0.5, float(getattr(exc, "retry_after", 2.0) or 2.0)), 300.0)
+    try:
+        return min(max(0.5, float(getattr(exc, "retry_after", 2.0) or 2.0)), 300.0)
+    except (TypeError, ValueError):
+        return 2.0
 
 
 async def call(
@@ -551,7 +562,7 @@ async def call(
                 GOVERNOR.reward()
             return result
         except discord.RateLimited as exc:
-            delay = float(getattr(exc, "retry_after", 1.0)) + 0.25
+            delay = _retry_after(exc) + 0.25
             if delay > RATELIMIT_WAIT:
                 # The bucket is longer than anything worth waiting out — unless
                 # Discord is lying about it, which it does on channel create.
