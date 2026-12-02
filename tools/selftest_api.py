@@ -2235,6 +2235,53 @@ check("delete removes it", status == 200 and payload["files"] == [], str(payload
 check("the folder is empty again",
       not A.media_dir().is_dir() or not list(A.media_dir().iterdir()))
 
+# Windows refuses to unlink a file another process has open — the preview
+# player, an editor, a scanner mid-scan. That used to be a 500 with a traceback;
+# it is a 409 the operator can act on.
+print("=== a file another program holds open is a 409, not a 500 ===")
+locked = A.media_dir() / "locked.png"
+locked.parent.mkdir(parents=True, exist_ok=True)
+locked.write_bytes(raw_png)
+handle = open(locked, "rb")
+try:
+    status, payload = call(A.api_media, method="DELETE", query={"name": "locked.png"})
+finally:
+    handle.close()
+if os.name == "nt":
+    check("a locked file is a 409", status == 409, str(status))
+    check("the refusal names the file", "locked.png" in payload.get("error", ""),
+          payload.get("error", ""))
+    check("it is still on disk", locked.is_file())
+else:
+    check("a locked file is still handled", status in (200, 409), str(status))
+status, payload = call(A.api_media, method="DELETE", query={"name": "locked.png"})
+check("and it deletes once the handle closes", status == 200, str(status))
+
+# The write goes through <name>.part and is renamed over the target. A failed
+# rename used to leave that temp file behind — invisible to media_files(), but
+# real disk the pool never accounted for.
+print("=== a failed write leaves no .part behind ===")
+real_replace = A.os.replace
+
+
+def refuse_replace(src, dst):
+    raise OSError(28, "No space left on device")
+
+
+A.os.replace = refuse_replace
+try:
+    status, payload = call(A.api_media, query={"name": "full.png"}, raw=raw_png)
+finally:
+    A.os.replace = real_replace
+check("a failed write is a 500 with a reason",
+      status == 500 and "space" in payload.get("error", "").lower(),
+      f"{status} {payload.get('error')}")
+check("no .part file survives it", not list(A.media_dir().glob("*.part")),
+      str([p.name for p in A.media_dir().glob("*.part")]))
+check("and nothing half-written is listed",
+      not any(row["name"] == "full.png" for row in (call(A.api_media, method="GET")[1].get("files") or [])),
+      str(call(A.api_media, method="GET")[1].get("files")))
+
 status, payload = call(A.api_media, method="GET")
 check("GET lists the refs too", "refs" in payload, str(payload))
 

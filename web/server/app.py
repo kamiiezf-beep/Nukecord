@@ -417,6 +417,29 @@ def media_files() -> list[dict]:
     return rows
 
 
+def store_media_file(folder: Path, name: str, data: bytes) -> str:
+    """Write one pooled file in place; return "" or the reason it failed.
+
+    The write goes to ``<name>.part`` and is renamed over the target, so a
+    reader never sees half a file. The rename can fail on Windows — the target
+    open in a preview player, the folder read-only, the disk full — and the
+    ``.part`` used to be left behind, invisible to ``media_files()`` and
+    over-counted by every "how much disk is this pool using" answer. Whatever
+    happens, the temp file does not survive a failure.
+    """
+    temp = folder / (name + ".part")
+    try:
+        temp.write_bytes(data)
+        os.replace(temp, folder / name)
+        return ""
+    except OSError as exc:
+        try:
+            temp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return exc.strerror or str(exc) or type(exc).__name__
+
+
 def content_snapshot(cfg: dict | None = None) -> dict:
     cfg = cfg if isinstance(cfg, dict) else read_cfg()
     omega = cfg.get("omega") if isinstance(cfg.get("omega"), dict) else {}
@@ -1054,7 +1077,20 @@ async def api_media(request: web.Request) -> web.Response:
         path = media_dir() / name
         if not path.is_file():
             return web.json_response({"ok": False, "error": "no such file"}, status=404)
-        path.unlink()
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            # Another click, or a delete that already landed: the file is gone,
+            # which is what the caller asked for.
+            return web.json_response({"ok": False, "error": "no such file"}, status=404)
+        except OSError as exc:
+            # Windows refuses to unlink a file another program has open — the
+            # preview player, an editor, a virus scanner mid-scan. That is a 409
+            # the operator can act on, not a 500 with a traceback in the log.
+            return web.json_response(
+                {"ok": False,
+                 "error": f"could not remove {name}: {exc.strerror or exc}"},
+                status=409)
         log(f"[api] media removed: {name}")
         return web.json_response({"ok": True, "files": media_files()})
     # POST: raw bytes, name in the query string. The UI sends the file straight
@@ -1074,11 +1110,12 @@ async def api_media(request: web.Request) -> web.Response:
     folder = media_dir()
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        temp = folder / (name + ".part")
-        temp.write_bytes(data)
-        os.replace(temp, folder / name)
     except OSError as exc:
-        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+        return web.json_response(
+            {"ok": False, "error": f"media folder: {exc.strerror or exc}"}, status=500)
+    reason = store_media_file(folder, name, data)
+    if reason:
+        return web.json_response({"ok": False, "error": reason}, status=500)
     log(f"[api] media stored: {name} ({len(data) // 1024} KiB)")
     return web.json_response({"ok": True, "name": name, "size": len(data), "files": media_files()})
 
@@ -1336,7 +1373,8 @@ async def api_media_fetch(request: web.Request) -> web.Response:
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
-        return web.json_response({"ok": False, "error": str(exc)}, status=500)
+        return web.json_response(
+            {"ok": False, "error": f"media folder: {exc.strerror or exc}"}, status=500)
 
     stored: list[dict] = []
     failed: list[dict] = []
@@ -1354,13 +1392,9 @@ async def api_media_fetch(request: web.Request) -> web.Response:
                     failed.append({"url": ref, "error": "not a media extension"})
                     continue
                 name = safe
-                target = folder / name
-                try:
-                    temp = folder / (name + ".part")
-                    temp.write_bytes(blob)
-                    os.replace(temp, target)
-                except OSError as exc:
-                    failed.append({"url": ref, "error": str(exc)[:120]})
+                reason = store_media_file(folder, name, blob)
+                if reason:
+                    failed.append({"url": ref, "error": reason[:120]})
                     continue
                 stored.append({"name": name, "size": len(blob), "url": ref})
     except aiohttp.ClientError as exc:

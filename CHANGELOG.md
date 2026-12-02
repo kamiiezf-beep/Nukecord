@@ -4,6 +4,37 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.66 - 2026-12-02
+
+### Fixed
+
+- **Deleting a pooled file another program had open was a 500.** `DELETE
+  /api/media` called `path.unlink()` bare. On Windows a file held by the preview
+  player, an editor or a scanner mid-scan cannot be unlinked, and
+  `PermissionError` is an `OSError` — the handler returned a 500 and a traceback
+  in the log for a condition the operator caused and can fix. It is a `409` with
+  the file's name and the system's own reason now; a file that vanished between
+  the `is_file()` check and the unlink is a `404`, not a crash.
+- **A failed write left a `.part` file behind.** Uploads and URL grabs write
+  `<name>.part` and rename it over the target, so a reader never sees half a
+  file. When the rename failed — target open, disk full, folder read-only — the
+  temp file stayed in the media folder: invisible to `media_files()` (it does not
+  match the extension whitelist), counted by nothing, cleaned up by nothing.
+  - All three write paths now go through `store_media_file()`, which unlinks the
+    temp on any failure and returns the reason instead of raising.
+  - The "media folder" error on a failed `mkdir` names the folder instead of
+    echoing a raw `OSError`.
+
+### Suite
+
+`selftest_api.py` gains 6 checks: a locked file answers 409 and names the file,
+it is still on disk, it deletes once the handle closes, a refused rename is a 500
+with a reason, no `.part` survives it, and nothing half-written is listed.
+
+14/14 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.65 - 2026-12-02
 
 ### Fixed
