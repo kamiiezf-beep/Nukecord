@@ -410,7 +410,22 @@ class Governor:
             self._rps = min(self._base, self._rps * 1.05)
 
 
-GOVERNOR = Governor(int(os.environ.get("NUKE_RPS", "48")))
+def _env_ceiling(name: str, default: int) -> int:
+    """An integer env knob, floored at 2 and capped at 48.
+
+    `NUKE_RPS` is documented as an operator override, which means it is typed by
+    hand: `NUKE_RPS=fast` used to raise ValueError from the module-level
+    `int(...)` below, and `core` is imported by every module, so one bad
+    character in the environment stopped the whole run before it connected.
+    Junk now reads as the default.
+    """
+    try:
+        return max(2, min(int(os.environ.get(name, default)), 48))
+    except (TypeError, ValueError, OverflowError):
+        return default
+
+
+GOVERNOR = Governor(_env_ceiling("NUKE_RPS", 48))
 
 
 class Throughput:

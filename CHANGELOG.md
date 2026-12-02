@@ -4,6 +4,40 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.45 - 2026-12-01
+
+### Fixed
+
+- **A mistyped `NUKE_RPS` stopped every module at import.** `functions/core.py`
+  read its ceiling with `Governor(int(os.environ.get("NUKE_RPS", "48")))`, and
+  `NUKE_RPS` is documented in `README.md` and `GUIDE.md` as the operator override
+  — so it is typed by hand, in a shell or an inherited environment. Any value
+  that is not a plain integer raised before the module existed:
+  `ValueError: invalid literal for int() with base 10: 'fast'`. `core` is
+  imported by every module, so `NUKE_RPS=fast`, `12.5`, `` or `inf` meant **no
+  module could start at all**, with a traceback pointing at a string rather than
+  at anything the operator did in the panel.
+  - `_env_ceiling(name, default)` clamps to 2..48 and reads junk as the default;
+    `NUMBER_ERRORS`-style tuple includes `OverflowError` so `inf` is caught too.
+  - `Governor` still clamps in its own constructor; a direct call is unaffected.
+
+### Tests
+
+`selftest_core.py` gained `=== NUKE_RPS survives a bad value ===` (93 → 102
+checks):
+
+- a real number is used, above the ceiling is capped, below the floor is raised;
+- a word, an empty value, a float and `inf` all read as the default;
+- a 40-digit number is capped, not raised;
+- `core` is imported in a **child process** with `NUKE_RPS=fast` in its
+  environment, asserting exit 0 and `rps == 48.0` — the break was at import, so
+  the check has to be at import in a process that has not loaded the module yet.
+
+Old build, for the record: `ValueError: invalid literal for int() with base 10:
+'fast'`. New build: `imported 48.0`.
+
+---
+
 ## 2.3.44 - 2026-12-01
 
 ### Fixed

@@ -17,7 +17,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import io
+import os
 import re
+import subprocess
 import sys
 import time
 import types
@@ -103,6 +105,48 @@ def test_helpers() -> None:
           render("nuked {i} at {time}", 5))
     check("pick from pool", pick(["a"]) == "a")
     check("pick fallback", pick([], "x") == "x")
+
+
+def test_env_ceiling() -> None:
+    """`NUKE_RPS` is typed by hand and core is imported by every module."""
+    print("=== NUKE_RPS survives a bad value ===")
+
+    saved = os.environ.get("NUKE_RPS")
+
+    def read(value):
+        os.environ["NUKE_RPS"] = value
+        return core._env_ceiling("NUKE_RPS", 48)
+
+    try:
+        check("a real number is used", read("24") == 24)
+        check("above the ceiling is capped", read("900") == 48)
+        check("below the floor is raised", read("1") == 2)
+        check("a word reads as the default", read("fast") == 48)
+        check("an empty value reads as the default", read("") == 48)
+        check("a float reads as the default", read("12.5") == 48)
+        check("an infinite value reads as the default", read("inf") == 48)
+        check("a huge number is capped, not raised", read("9" * 40) == 48)
+    finally:
+        if saved is None:
+            os.environ.pop("NUKE_RPS", None)
+        else:
+            os.environ["NUKE_RPS"] = saved
+
+    # The import is the thing that broke: run the module in a child with junk in
+    # the environment rather than reloading it into this process.
+    done = subprocess.run(
+        [sys.executable, "-c", "import core; print(core.GOVERNOR.rps)"],
+        cwd=str(ROOT / "functions"),
+        env={**os.environ, "NUKE_RPS": "fast", "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    check(
+        "core imports with NUKE_RPS=fast",
+        done.returncode == 0 and done.stdout.strip().startswith("48"),
+        (done.stderr or "").strip()[-200:],
+    )
 
 
 # ------------------------------------------------------------------- governor
@@ -689,6 +733,7 @@ async def test_report_giveups() -> None:
 async def main() -> int:
     print("core selftest")
     test_helpers()
+    test_env_ceiling()
     test_no_raw_template_reaches_send()
     await test_governor()
     await test_throughput()
