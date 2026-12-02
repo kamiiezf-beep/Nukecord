@@ -4,6 +4,34 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.62 - 2026-12-02
+
+### Fixed
+
+- **The retry budget field fought the operator.** The panel repaints the
+  supervisor fields from server state every second (and again on every log
+  line). `renderAuto()` skipped the write only while the input was *focused*,
+  so a value that had been edited but not yet submitted — an empty field being
+  cleared to type a new number, a field filled by a screen reader or a test —
+  was restored to the old number within a second. The click that followed then
+  sent the restored value: an empty field became "set retries to 3" instead of
+  a refusal, and the operator never saw the refusal toast.
+  - Both supervisor fields now carry a dirty mark, set on `input` and cleared
+    only when the server has answered the submission. A repaint cannot touch an
+    unsubmitted edit; an empty retry field stays empty and is refused by name.
+  - Found by the panel UI suite (`an empty retry field is refused, not sent as
+    zero`), which is why 2.3.61's CI panel job was red while the Python suites
+    were green.
+
+### Suite
+
+`selftest_panel.py` gains 3 checks: the dirty guard exists on the retry field,
+the input listener marks it, and a successful submission clears it.
+
+14/14 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.61 - 2026-12-02
 
 ### Fixed

@@ -76,6 +76,12 @@ check("the backfill runs on first look", 'view === "log" && !S.log.length' in UI
 # 0 rps is a reading — a collapsed governor — not a missing value.
 check("rps 0 is not painted as 48", "m.rps || 48" not in UI, "falsy fallback is back")
 check("rps keeps a numeric guard", "Number(m.rps)" in UI, "no numeric guard")
+# The retry field is repainted every second from server state. It must not be
+# rewritten while the operator's edit is still unsubmitted — the click that
+# followed sent the restored value, and an empty field read as the old budget.
+check("an edited retry field is not repainted", "!supDirty.retries" in UI, "no dirty guard")
+check("editing the field marks it dirty", 'supDirty.retries = true' in UI, "no input listener")
+check("the submitted value clears the dirty mark", "supDirty.retries = false" in UI, "never clears")
 
 print()
 print(f"failures: {fails}")

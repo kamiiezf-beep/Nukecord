@@ -247,6 +247,13 @@ $("run-history").addEventListener("click", (event) => {
 });
 
 /* --------------------------------------------------------------- pulse */
+// The pulse, the one-second timer and every log line repaint the supervisor
+// fields from server state. A field the operator has edited but not submitted
+// must not be rewritten under them: clearing the retry budget to type a new one
+// used to be undone a second later, and the click that followed sent the value
+// the panel had restored instead of the one on screen.
+const supDirty = { retries: false, target: false };
+
 function applySup(sup) {
   if (!sup) return;
   S.sup = sup;
@@ -532,10 +539,10 @@ function renderAuto() {
     : `${egress.route.replace(/^https?:\/\//, "")} · ${egress.rotations || 0} rot`;
   $("a-egress").style.color = (egress.rotations || 0) > 0 ? "var(--warn)" : "";
 
-  if (document.activeElement !== $("sup-target")) {
+  if (!supDirty.target && document.activeElement !== $("sup-target")) {
     $("sup-target").value = target || "";
   }
-  if ($("sup-retries") && document.activeElement !== $("sup-retries")) {
+  if ($("sup-retries") && !supDirty.retries && document.activeElement !== $("sup-retries")) {
     $("sup-retries").value = sup.retries === undefined ? "" : sup.retries;
   }
 }
@@ -1575,12 +1582,18 @@ $("btn-arm").addEventListener("click", async () => {
   } catch (err) { toast(err.message, true); }
 });
 
+// An edit is the operator's intent until it is answered. Without this, the next
+// repaint put the server's number back while the click was still in flight.
+$("sup-target").addEventListener("input", () => { supDirty.target = true; });
+$("sup-retries").addEventListener("input", () => { supDirty.retries = true; });
+
 $("btn-set-target").addEventListener("click", async () => {
   try {
     const res = await api("/api/supervisor", {
       action: "target",
       cycles: Number($("sup-target").value) || 0,
     });
+    supDirty.target = false;
     applySup(res.supervisor);
     toast(res.supervisor.cycles_target
       ? `target set — ${res.supervisor.cycles_target} cycles`
@@ -1596,6 +1609,7 @@ $("btn-set-retries").addEventListener("click", async () => {
       action: "retries",
       retries: Number(raw),
     });
+    supDirty.retries = false;
     applySup(res.supervisor);
     const n = res.supervisor.retries;
     toast(n === 0 ? "retries off — a crash stops the loop"
