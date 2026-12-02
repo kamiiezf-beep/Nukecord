@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import math
 import random
 import time
 from dataclasses import dataclass, field
@@ -28,6 +29,11 @@ from typing import Any
 import aiohttp
 
 API = "https://discord.com/api/v10"
+
+# The longest window a rate limit can legitimately ask for. Discord's own
+# windows are seconds to a minute; anything past this is a proxy, a captive
+# portal or a corrupted header, and waiting it out would look like a hang.
+RATE_WINDOW_MAX = 180.0
 
 # /users/@me/guilds returns at most 200 rows per page and takes `after` for the
 # next one. Ten pages is 2000 guilds - past anything a bench drives - and the
@@ -41,6 +47,24 @@ _USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
+
+def _window_seconds(value: Any, default: float = 1.0) -> float:
+    """A rate-limit window in seconds, finite and bounded.
+
+    Discord sends the wait in the 429 body as ``retry_after`` and in the header
+    as ``Retry-After``; both can arrive as strings, and a proxy in front of the
+    API can send a value far past any real window. A non-finite number reached
+    ``asyncio.sleep``, which raises on NaN and never returns on infinity — one
+    bad header stopped a whole run with a traceback about a float.
+    """
+    try:
+        seconds = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(seconds):
+        return default
+    return max(0.0, min(seconds, RATE_WINDOW_MAX))
+
 
 _SUPER_PROPERTIES = {
     "os": "Windows",
@@ -267,7 +291,7 @@ class Client:
         to resume, and cutting rps on each one collapses the governor to its
         floor within twenty hits, which is what starves the run.
         """
-        wait = max(0.2, min(float(retry_after or 1.0), 180.0))
+        wait = max(0.2, _window_seconds(retry_after, 1.0))
         self._penalty_until = max(self._penalty_until, time.perf_counter() + wait)
         if shrink:
             self._tokens = 0.0
@@ -325,7 +349,13 @@ class Client:
                 async with bucket.lock:
                     now = time.perf_counter()
                     if bucket.remaining <= 0 and bucket.reset_at > now:
-                        await asyncio.sleep(bucket.reset_at - now)
+                        # `reset_at` comes from a header. A proxy in front of the
+                        # API can send a window far past any real one, and
+                        # sleeping it out makes the route look hung; the retry
+                        # re-reads the real window when it lands.
+                        await asyncio.sleep(
+                            min(bucket.reset_at - now, RATE_WINDOW_MAX)
+                        )
             await self._pace()
             t0 = time.perf_counter()
             async with self._sem:
@@ -353,16 +383,26 @@ class Client:
 
                         if status == 429:
                             self.stats.ratelimited += 1
-                            wait = 1.0
+                            wait = 0.0
                             is_global = False
                             scope = (resp.headers.get("X-RateLimit-Scope") or "").lower()
                             try:
                                 body = json.loads(text)
-                                wait = float(body.get("retry_after", 1.0))
-                                is_global = bool(body.get("global"))
+                            except ValueError:
+                                body = None
+                            if isinstance(body, dict):
+                                wait = _window_seconds(body.get("retry_after"), 0.0)
+                                is_global = body.get("global") is True
                                 last_exc = RestError(status, body, method, route)
-                            except Exception:
+                            else:
                                 last_exc = RestError(status, text, method, route)
+                            if not wait:
+                                # A proxy or a captive portal answers 429 with an
+                                # HTML page and no JSON body; the header is the
+                                # only window it gives.
+                                wait = _window_seconds(resp.headers.get("Retry-After"), 0.0)
+                            if not wait:
+                                wait = 1.0
 
                             # `scope: user` is one shared write bucket for the
                             # whole account — measured at ~9 writes per 1.2 s on
@@ -433,7 +473,9 @@ class Client:
             if remaining is not None:
                 bucket.remaining = max(0, int(float(remaining)))
             if reset_after:
-                bucket.reset_at = time.perf_counter() + float(reset_after)
+                window = _window_seconds(reset_after, 0.0)
+                if window:
+                    bucket.reset_at = time.perf_counter() + window
             bucket.seen = True
         except Exception:
             pass

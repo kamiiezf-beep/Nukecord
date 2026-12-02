@@ -4,6 +4,45 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.67 - 2026-12-02
+
+### Fixed
+
+- **A rate-limit window is now a finite, bounded number.** `tools/rest.py` read
+  the 429 window with `float(body.get("retry_after", 1.0))` and stored header
+  windows with `float(reset_after)`. Both fed `asyncio.sleep` unchecked:
+  - `retry_after: 1e400` is valid JSON and parses to `inf` — the retry loop set
+    the bucket's window to infinity, and every later request on that route
+    slept unbounded, which reads as a hung run.
+  - `NaN` raised `ValueError` out of `asyncio.sleep` and killed the request.
+  - `X-RateLimit-Reset-After: inf` from a proxy did the same to the bucket.
+  - All three now go through `_window_seconds()`: junk or non-finite reads as
+    the documented default, a negative window floors at zero, and nothing sits
+    past `RATE_WINDOW_MAX` (180 s). The top-of-loop bucket wait is clamped to
+    the same ceiling, so one bad header can stall a route for at most one
+    window instead of the rest of the run.
+- **A 429 with no JSON body retried on a one-second guess.** A proxy or captive
+  portal answers 429 with an HTML page; the body parse failed and the wait fell
+  to `1.0` even when `Retry-After` was right there in the header. The header is
+  consulted now, the body is preferred when both exist, and the one-second
+  default is the last resort.
+- **`"global": "false"` read as a global 429.** `bool(body.get("global"))` is
+  the string trap again: a stringified body cut the fleet's rate to 80% and
+  started a recover timer for a window that was never global. Only a literal
+  `true` shrinks the rate.
+
+### Suite
+
+New `tools/selftest_rest.py` (25 checks, no network — a fake session stands in
+for aiohttp): the window helper's eight edges, a hostile header, the clock
+proving a quoted window is actually waited, the `Retry-After` fallback on an
+HTML 429, the one-second default, infinity not hanging the run, and the string
+`global` flag not shrinking the rate.
+
+15/15 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.66 - 2026-12-02
 
 ### Fixed
