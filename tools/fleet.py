@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import random
 import sys
 import time
@@ -35,13 +36,60 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rest import Client, RestError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-CONF = ROOT / "NukeBotConfig"
+
+
+def _conf_dir() -> Path:
+    """Where config.json and harvest.json live.
+
+    A packaged build ships its code read-only, so the shell relocates the config
+    to APPDATA and names it in NUKECORD_CONF. This used to be `ROOT /
+    "NukeBotConfig"` unconditionally, so the copy inside an install looked at
+    `resources/NukeBotConfig` and reported an empty fleet while the panel beside
+    it showed four bots. Same rule as `deploy._conf_dir()`.
+    """
+    override = os.environ.get("NUKECORD_CONF") or os.environ.get("NUKECORD_DATA")
+    if override:
+        return Path(override)
+    cfg = os.environ.get("CONFIG_PATH")
+    if cfg:
+        return Path(cfg).resolve().parent
+    return ROOT / "NukeBotConfig"
+
+
+CONF = _conf_dir()
 REASON = "fleet"
 
 
 # --------------------------------------------------------------------------
 # token discovery
 # --------------------------------------------------------------------------
+def _text(value: object) -> str:
+    """Any JSON value as a stripped string.
+
+    Both files below are hand-editable: a token that arrives as a number or a
+    name that arrives as a list used to raise AttributeError from `.strip()` on
+    the one path that decides what the fleet even is. Same rule as
+    `deploy._text` — a junk value becomes a value the caller can refuse by name.
+    """
+    return str(value if value is not None else "").strip()
+
+
+def _object(path: Path) -> dict:
+    """The JSON object in a file, or {}. Never raises: a half-edited file is {}."""
+    try:
+        # utf-8-sig, like deploy.read_config: an editor that writes a BOM must
+        # not read as an empty fleet.
+        loaded = json.loads(path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    return loaded if isinstance(loaded, dict) else {}
+
+
+def _dicts(value: object) -> list[dict]:
+    """The dict rows of a JSON array, skipping anything else."""
+    return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
+
+
 @dataclass
 class TokenRef:
     token: str
@@ -55,37 +103,25 @@ def discover() -> list[TokenRef]:
     found: list[TokenRef] = []
     seen: set[str] = set()
 
-    def add(token: str, name: str, source: str) -> None:
-        token = (token or "").strip()
+    def add(token: object, name: object, source: str) -> None:
+        token = _text(token)
         if not token or token in seen:
             return
         seen.add(token)
-        found.append(TokenRef(token=token, name=name, source=source))
+        found.append(TokenRef(token=token, name=_text(name) or source, source=source))
 
-    cfg_path = CONF / "config.json"
-    if cfg_path.is_file():
-        cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
-        root_token = (cfg.get("token") or "").strip()
-        if root_token:
-            add(root_token, "root", "config.token")
-        for index, bot in enumerate(cfg.get("bots") or []):
-            if isinstance(bot, dict):
-                add(
-                    bot.get("token", ""),
-                    bot.get("name") or f"bot{index}",
-                    "config.bots",
-                )
+    cfg = _object(CONF / "config.json")
+    root_token = _text(cfg.get("token"))
+    if root_token:
+        add(root_token, "root", "config.token")
+    for index, bot in enumerate(_dicts(cfg.get("bots"))):
+        add(bot.get("token"), bot.get("name") or f"bot{index}", "config.bots")
 
-    harvest = CONF / "harvest.json"
-    if harvest.is_file():
-        data = json.loads(harvest.read_text(encoding="utf-8"))
-        for index, entry in enumerate(data.get("valid") or []):
-            meta = entry.get("validation") or {}
-            add(
-                entry.get("token", ""),
-                meta.get("username") or f"harvest{index}",
-                "harvest",
-            )
+    harvest = _object(CONF / "harvest.json")
+    for index, entry in enumerate(_dicts(harvest.get("valid"))):
+        meta = entry.get("validation")
+        meta = meta if isinstance(meta, dict) else {}
+        add(entry.get("token"), meta.get("username") or f"harvest{index}", "harvest")
 
     return found
 
@@ -142,17 +178,33 @@ async def run_fleet(
     for _ in refs:
         queue.put_nowait(None)
 
-    metrics = {ref.name: Metrics(ref.name) for ref in refs}
+    # One row per client, kept in the same order as `refs`. Keyed by name, two
+    # bots that share a display name shared one row and the per-token table then
+    # read client stats off the wrong index.
+    metrics = [Metrics(ref.name) for ref in refs]
     started = time.perf_counter()
 
     await asyncio.gather(
-        *(drain(queue, ref, worker, metrics[ref.name]) for ref in refs),
+        *(drain(queue, ref, worker, row) for ref, row in zip(refs, metrics)),
         return_exceptions=True,
     )
     elapsed = max(time.perf_counter() - started, 1e-6)
 
-    done = sum(m.done for m in metrics.values())
-    failed = sum(m.failed for m in metrics.values())
+    done = sum(row.done for row in metrics)
+    failed = sum(row.failed for row in metrics)
+    per_token: dict[str, dict[str, Any]] = {}
+    for index, (ref, row) in enumerate(zip(refs, metrics)):
+        label = ref.name
+        if label in per_token:
+            label = f"{ref.name} #{index + 1}"
+        client = ref.client
+        per_token[label] = {
+            "done": row.done,
+            "failed": row.failed,
+            "rps": round(row.rate(), 2),
+            "requests": client.stats.requests if client else 0,
+            "429": client.stats.ratelimited if client else 0,
+        }
     return {
         "tokens": len(refs),
         "items": len(items),
@@ -160,16 +212,7 @@ async def run_fleet(
         "failed": failed,
         "elapsed_s": round(elapsed, 2),
         "aggregate_rps": round(done / elapsed, 2),
-        "per_token": {
-            name: {
-                "done": m.done,
-                "failed": m.failed,
-                "rps": round(m.rate(), 2),
-                "requests": refs[i].client.stats.requests if refs[i].client else 0,
-                "429": refs[i].client.stats.ratelimited if refs[i].client else 0,
-            }
-            for i, (name, m) in enumerate(metrics.items())
-        },
+        "per_token": per_token,
     }
 
 
@@ -276,13 +319,25 @@ async def cmd_status(refs: list[TokenRef]) -> int:
     return 0
 
 
+def sandbox_guild() -> str:
+    """The guild `sandbox_lock.json` names, or "" when there is no readable one."""
+    return _text(_object(CONF / "sandbox_lock.json").get("guild_id"))
+
+
 async def cmd_run(refs: list[TokenRef], args: argparse.Namespace) -> int:
     if not refs:
         print("no tokens configured — add them to NukeBotConfig/config.json")
         return 1
 
-    lock = json.loads((CONF / "sandbox_lock.json").read_text(encoding="utf-8"))
-    gid = args.guild or lock["guild_id"]
+    # The lock was read unconditionally, so `fleet run --guild 123` in a checkout
+    # with no sandbox_lock.json died on FileNotFoundError before it looked at the
+    # --guild that made the file unnecessary.
+    gid = _text(args.guild)
+    if not gid:
+        gid = sandbox_guild()
+        if not gid:
+            print(f"no --guild, and {CONF / 'sandbox_lock.json'} has no guild_id")
+            return 2
 
     clients = [
         Client(ref.token, label=ref.name, rps=args.rps, concurrency=args.concurrency)
@@ -298,7 +353,14 @@ async def cmd_run(refs: list[TokenRef], args: argparse.Namespace) -> int:
     try:
         for ref in refs:
             assert ref.client is not None
-            ref.me = await ref.client.identify()
+            try:
+                ref.me = await ref.client.identify()
+            except Exception as exc:  # noqa: BLE001 - one dead token is a sentence
+                # A dead token used to raise out of cmd_run as a traceback from
+                # inside the fleet runner, which is the first thing a buyer sees.
+                print(f"{ref.name}: {type(exc).__name__}: {exc}"[:200])
+                print("fleet: fix or remove that token, nothing was sent")
+                return 2
 
         bots = sum(1 for ref in refs if ref.me.get("_is_bot"))
         print(
@@ -307,7 +369,10 @@ async def cmd_run(refs: list[TokenRef], args: argparse.Namespace) -> int:
         )
 
         channels = await refs[0].client.try_request("GET", f"/guilds/{gid}/channels") or []
-        text_channels = [c["id"] for c in channels if c.get("type") == 0]
+        # A reply that is not a list of channel objects is no channels, not a
+        # crash halfway through the phase that is about to delete them.
+        channels = [row for row in channels if isinstance(row, dict) and row.get("id")]
+        text_channels = [str(row["id"]) for row in channels if row.get("type") == 0]
         print(f"guild {gid}: {len(channels)} channel(s), {len(text_channels)} text\n")
 
         if args.phase == "purge":

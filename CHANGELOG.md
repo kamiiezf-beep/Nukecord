@@ -4,6 +4,55 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.57 - 2026-12-01
+
+### Fixed
+
+- **`fleet run --guild 123` died on a file the `--guild` made unnecessary.**
+  `sandbox_lock.json` was read unconditionally, so a fresh checkout — or any
+  install without that file — raised `FileNotFoundError` before the `--guild`
+  was looked at. A hand-written `{"guild_id": 123}` then failed further down as
+  a number.
+  - `sandbox_guild()` reads the lock only when `--guild` is absent, through
+    `_object()`, and returns `""` for a missing file, junk JSON or no
+    `guild_id`; the run says so and exits 2.
+- **Both hand-editable files were parsed as if they were valid.** A trailing
+  comma in `config.json` raised `JSONDecodeError`; a `bots` entry that is a
+  string, a token saved as a number, or a `validation` that is a string raised
+  `AttributeError`. Same family as 2.3.50/2.3.51, in the one tool those patches
+  never reached.
+  - New `_object()` (UTF-8 BOM read, `OSError`/`ValueError` → `{}`, non-object
+    → `{}`), `_dicts()` (object rows only) and `_text()` (any JSON value to a
+    stripped string). A broken config is an empty fleet, never a traceback.
+- **Two bots with one display name shared one metrics row.** Metrics were keyed
+  by display name, so two bots called `Kai` collapsed into one, and the
+  per-token table indexed `refs[i]` by dict position — the second bot's request
+  count was reported under the first bot's label, off the wrong client.
+  - Metrics are now a list in `refs` order, zipped with `refs`; a repeated name
+    gets a ` #2` suffix so both rows survive.
+- **A dead token raised a traceback** out of `cmd_run` as an `ExceptionGroup`
+  before any line could say which token was dead. It is now one sentence and
+  exit 2.
+- The channel reply is filtered to channel objects with an id before anything
+  deletes them.
+- **The config was read from the checkout, always.** `CONF = ROOT /
+  "NukeBotConfig"` ignored `NUKECORD_CONF`, which a packaged build uses to point
+  at APPDATA — so the `fleet.py` inside an install reported an empty fleet while
+  the panel beside it showed four bots. `_conf_dir()` now applies
+  `deploy._conf_dir()`'s rule: `NUKECORD_CONF`, `NUKECORD_DATA`, a
+  `CONFIG_PATH`'s parent, then `NukeBotConfig/`.
+
+### Tests
+
+New suite `tools/selftest_fleet.py` — 38 offline checks covering `_text`,
+`_object`, `_dicts`, `discover()` against every malformed shape, `sandbox_guild()`,
+`run_fleet()` with duplicate names and a failing worker, and `_conf_dir()` in a
+fresh interpreter. `selftest_all.py` picks it up automatically.
+
+**13/13 suites green on 3.12 and 3.14.**
+
+---
+
 ## 2.3.56 - 2026-12-01
 
 ### Fixed
