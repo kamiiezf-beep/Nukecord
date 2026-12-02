@@ -121,6 +121,20 @@ def main() -> int:
         tokens = [o["token"] for o in deploy.operator_tokens(json.loads(path.read_text(encoding="utf-8")))]
         check("panel token joins the inventory", "panel-token-xyz" in tokens)
 
+        # A config whose JSON is a list parses cleanly and then breaks at the
+        # first .get() — read_panel, write_panel and every route go through
+        # read_config, so the shape is repaired there, not in each caller.
+        path.write_text("[1, 2, 3]", encoding="utf-8")
+        check("a list-shaped config reads as empty", deploy.read_config(path) == {},
+              str(deploy.read_config(path)))
+        check("read_panel survives a list-shaped config",
+              set(deploy.PANEL_DEFAULTS) <= set(deploy.read_panel(path)))
+        check("write_panel survives a list-shaped config",
+              deploy.write_panel({"last_guild": "7"}, path) is True
+              and deploy.read_panel(path)["last_guild"] == "7")
+        path.write_text('"a string"', encoding="utf-8")
+        check("a string-shaped config reads as empty", deploy.read_config(path) == {})
+
     print("\n[missing-bot maths]")
     guild = "1574582874718609468"
     state = {b["key"]: {"ok": True, "guild_ids": {guild}} for b in roster}

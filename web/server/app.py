@@ -255,7 +255,22 @@ def child_cmd(script: str) -> list[str]:
 
 
 def read_cfg() -> dict:
-    return deploy.read_config(config_path())
+    """The live config, with the two blocks callers index into guaranteed dicts.
+
+    A hand-edited config holding `"omega": "fast"` parsed fine and then raised
+    on the first save (`'str' object does not support item assignment`) and
+    again when the loop asked `omega.get("channels")` — a 500 from a file the
+    panel had already read once. Every route reads through here, so the shape
+    is repaired once, at the door, instead of in each caller.
+    """
+    cfg = deploy.read_config(config_path())
+    if not isinstance(cfg, dict):
+        cfg = {}
+    if not isinstance(cfg.get("omega"), dict):
+        cfg["omega"] = {}
+    if not isinstance(cfg.get("bots"), list):
+        cfg["bots"] = []
+    return cfg
 
 
 # ---------------------------------------------------------------------------
@@ -570,6 +585,9 @@ async def api_brand_pull(request: web.Request) -> web.Response:
         guild_id = brand_guild_id({}, cfg)
     if not guild_id:
         return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
+    if not guild_id_ok(guild_id):
+        return web.json_response(
+            {"ok": False, "error": "that server id is not a discord id"}, status=400)
 
     import aiohttp  # imported here so the module stays light for the offline suites
 
@@ -629,6 +647,9 @@ async def api_brand(request: web.Request) -> web.Response:
     guild_id = brand_guild_id(body, cfg)
     if not guild_id:
         return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
+    if not guild_id_ok(guild_id):
+        return web.json_response(
+            {"ok": False, "error": "that server id is not a discord id"}, status=400)
 
     payload: dict[str, str] = brand_text_payload(cfg)
     skipped: dict[str, str] = {}
@@ -1036,6 +1057,14 @@ async def api_preview(request: web.Request) -> web.Response:
         text = (pool[0] if pool else "preview from nukecord").replace("{i}", "1")
     text = preview_render(text)
 
+    # The id is interpolated into a Discord URL, so a word here used to become a
+    # real request (and a path like 1/../../users/@me a different endpoint).
+    # Refuse before a session exists.
+    wanted_guild = str(body.get("guild") or "").strip()
+    if wanted_guild and not guild_id_ok(wanted_guild):
+        return web.json_response(
+            {"ok": False, "error": "that server id is not a discord id"}, status=400)
+
     refs = clean_media_refs(cfg.get("media")) or []
     want_file = bool(body.get("attach", True)) and bool(refs)
     ref = refs[0] if want_file else ""
@@ -1048,7 +1077,7 @@ async def api_preview(request: web.Request) -> web.Response:
 
     try:
         async with aiohttp.ClientSession(headers=headers, timeout=timeout, trust_env=True) as session:
-            guild_id = str(body.get("guild") or "").strip()
+            guild_id = wanted_guild
             guild_name = ""
             if not guild_id:
                 async with session.get(f"{api}/users/@me/guilds") as res:
@@ -1061,6 +1090,9 @@ async def api_preview(request: web.Request) -> web.Response:
                 guild_id, guild_name = str(guilds[0]["id"]), guilds[0].get("name") or ""
 
             async with session.get(f"{api}/guilds/{guild_id}/channels") as res:
+                if res.status == 404:
+                    return web.json_response(
+                        {"ok": False, "error": "the bot is not in that server"}, status=404)
                 if res.status != 200:
                     return web.json_response(
                         {"ok": False, "error": f"channel list refused: HTTP {res.status}"}, status=502)
@@ -2395,6 +2427,12 @@ async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> di
     async with SPAWN_LOCK:
         if child_alive():
             return {"ok": False, "error": "a run is already active"}
+        if VERIFY["busy"]:
+            # A read-back samples a room over up to 45 seconds. A run that
+            # starts in the middle rewrites it, and the badge that lands
+            # describes a room that no longer exists — the loop holds its own
+            # spawn for exactly this reason, and a hand-pressed Nuke waits too.
+            return {"ok": False, "error": "a read-back is running — nuke after it finishes"}
         env = os.environ.copy()
         env["PYTHONIOENCODING"] = "utf-8"
         env["PYTHONUNBUFFERED"] = "1"

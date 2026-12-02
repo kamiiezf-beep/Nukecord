@@ -4,7 +4,37 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
-## 2.3.28 - 2026-12-01
+## 2.3.29 - 2026-12-01
+
+### Fixed
+
+- **The preview sent the guild id to Discord unfiltered.** `POST /api/preview`
+  interpolated `guild` into `…/guilds/{id}/channels` and reported Discord's 404
+  as a 502 `channel list refused` — a transport error blaming the network for
+  the caller's typo, and `123/../../users/@me` is a different endpoint entirely.
+  `GET /api/brand` and `POST /api/brand` had the same hole. All three are
+  guarded by `guild_id_ok()` now and answer 400 before a session exists.
+- **A 404 from the preview's channel list reads as what it is** — 404 `the bot
+  is not in that server`, matching the brand pull, instead of a 502.
+- **A config whose `omega` is not an object crashed the save.** `"omega":
+  "fast"` parses; `POST /api/settings` then raised `'str' object does not
+  support item assignment` (500), and `start_autopilot()` raised on
+  `omega.get()`. `read_cfg()` repairs `omega` and `bots` shapes at the door.
+- **A config whose JSON is not an object crashed every route.** `deploy.read_config()`
+  returns `{}` for a list, number or bare string, so `read_panel()` and
+  `write_panel()` survive a hand-edited file.
+- **A run could start inside a read-back.** The loop held its own spawn while
+  `VERIFY.busy`; a hand-pressed Nuke did not, rewrote the room under the reader
+  and stamped a badge for a room that no longer existed. `spawn()` refuses with
+  `a read-back is running — nuke after it finishes`.
+
+### Tests
+
+Three brand/preview refusals, a string-`omega` save, a string-`bots` fleet, a
+spawn held during a read-back; `deploy_selftest.py` grew from 25 to 29 checks
+for non-object configs.
+
+---
 
 ### Fixed
 

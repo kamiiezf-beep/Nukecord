@@ -89,9 +89,14 @@ def read_config(path: str | os.PathLike | None = None) -> dict:
     try:
         # utf-8-sig, not utf-8: a config saved by an editor that writes a BOM
         # would otherwise fail to parse and read as an empty fleet.
-        return json.loads(target.read_text(encoding="utf-8-sig"))
+        loaded = json.loads(target.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return {}
+    # A file whose JSON is a list, a number or a bare string parses cleanly and
+    # then breaks every caller at the first .get() or ["panel"]. The config is
+    # an object or it is nothing: {} is what every caller already means by
+    # "nothing saved yet", and ensure_config() seeds it from the shipped file.
+    return loaded if isinstance(loaded, dict) else {}
 
 
 def read_panel(path: str | os.PathLike | None = None) -> dict:

@@ -221,6 +221,22 @@ check("disk keeps the last good one", on_disk().get("speed_preset") == "normal")
 status, payload = call(A.api_settings, {"speed_preset": 7})
 check("a number is not a preset", "speed_preset" not in payload["omega"] and on_disk().get("speed_preset") == "normal")
 
+print("=== a config whose omega is not an object still saves ===")
+# A hand-edited config holding "omega": "fast" parsed fine and then raised
+# `'str' object does not support item assignment` inside the save — a 500 from
+# a file the panel had already read. read_cfg() repairs the shape at the door.
+CFG.write_text(json.dumps({"bots": BOTS, "omega": "fast", "panel": {"selected": ["b1"]}}),
+               encoding="utf-8")
+status, payload = call(A.api_settings, {"channels": 7})
+check("200 from a string omega", status == 200, f"{status} {payload}")
+check("the save wrote a real omega block", on_disk()["omega"]["channels"] == 7,
+      str(on_disk().get("omega")))
+check("read_cfg repairs the shape", A.read_cfg()["omega"]["channels"] == 7,
+      str(A.read_cfg().get("omega")))
+CFG.write_text(json.dumps({"bots": "nope", "omega": {}, "panel": {}}), encoding="utf-8")
+check("a string where the fleet belongs reads as no bots", A.read_cfg()["bots"] == [],
+      str(A.read_cfg().get("bots")))
+
 write_cfg(BASE_OMEGA, speed_preset="turbo")
 A.STATE["data"] = {"accounts": {}, "bots": {}}
 check("state reports fast for a junk stored value",
@@ -1381,6 +1397,17 @@ check("the refusal names the active run",
       str([first, second]))
 check("the run slot is clean again", A.RUN["proc"] is None, str(A.RUN["proc"]))
 
+print("=== a run waits for a read-back, like the loop does ===")
+# VERIFY busy means a 45s sample is in flight. A run that starts inside it
+# rewrites the room the read-back is describing; the badge then lands on a room
+# that no longer exists. The supervisor already holds its own spawn for this.
+A.VERIFY.update({"busy": True})
+held = asyncio.run(A.spawn(["python", "-c", "pass"], "test"))
+A.VERIFY.update({"busy": False})
+check("the spawn is refused while a read-back runs",
+      held.get("ok") is False and "read-back" in (held.get("error") or ""), str(held))
+check("no child was launched for it", A.RUN["proc"] is None, str(A.RUN["proc"]))
+
 print("=== GET /api/log/export is the whole ring as a file ===")
 A.LOG.clear()
 A.log("hello from the selftest")
@@ -1696,6 +1723,23 @@ check("pulling with no bot token is a 400", status == 400, f"{status} {payload}"
 check("the pull refusal names the missing token",
       "no bot token" in (payload.get("error") or ""), str(payload.get("error")))
 write_cfg({"channels": 10})
+
+print("=== a server id that is not an id never reaches Discord ===")
+# The brand routes and the preview all interpolate the id into a Discord URL.
+# A word there used to become a real request and a 502 that blamed the network
+# for the panel's own bad input.
+status, payload = call(A.api_brand, {"guild": "abc"})
+check("applying a brand to a word is a 400", status == 400, f"{status} {payload}")
+check("the brand refusal names the id",
+      "not a discord id" in (payload.get("error") or ""), str(payload.get("error")))
+status, payload = call(A.api_brand_pull, {}, query={"guild": "abc"}, method="GET")
+check("pulling a word is a 400", status == 400, f"{status} {payload}")
+check("the pull refusal names the id",
+      "not a discord id" in (payload.get("error") or ""), str(payload.get("error")))
+status, payload = call(A.api_preview, {"guild": "abc"})
+check("previewing into a word is a 400", status == 400, f"{status} {payload}")
+check("the preview refusal names the id",
+      "not a discord id" in (payload.get("error") or ""), str(payload.get("error")))
 
 print("=== settings: the guild switches and their limits ===")
 ok, problem = A.clean_guild_settings({"verification_level": 2, "afk_timeout": 300})
