@@ -604,6 +604,66 @@ async def test_scope_line() -> None:
             core.os.environ["GUILD_IDS"] = saved
 
 
+# ------------------------------------------------------------- scope guards
+def test_scope_guards() -> None:
+    """Every event handler has to ask whether its guild is in scope.
+
+    ``target_guilds`` filters the list a module reads once at startup. A join,
+    a channel created, a member arriving - none of those go through that list;
+    each carries its own guild. Before in_scope() a process scoped to one server
+    kept working in every server the bot was in, so a bot invited somewhere else
+    mid-run took the other server with it.
+    """
+
+    class Guild:
+        def __init__(self, gid: int) -> None:
+            self.id = gid
+
+    saved = core.os.environ.get("GUILD_IDS")
+    try:
+        core.os.environ.pop("GUILD_IDS", None)
+        check("no GUILD_IDS is every guild", core.in_scope(Guild(1)) is True)
+        core.os.environ["GUILD_IDS"] = "1, 2"
+        check("a named guild is in scope", core.in_scope(Guild(2)) is True)
+        check("another guild is not", core.in_scope(Guild(3)) is False)
+        check("an object with no id is not in scope", core.in_scope(object()) is False)
+        check("scope_ids strips the spaces", core.scope_ids() == {"1", "2"},
+              str(core.scope_ids()))
+        check("target_guilds reads the same set",
+              [g.id for g in core.target_guilds([Guild(1), Guild(3)])] == [1],
+              str([g.id for g in core.target_guilds([Guild(1), Guild(3)])]))
+    finally:
+        core.os.environ.pop("GUILD_IDS", None)
+        if saved is not None:
+            core.os.environ["GUILD_IDS"] = saved
+
+    # The AST audit: a handler added later without a guard fails here instead of
+    # in someone else's server. on_ready is exempt because it builds its list
+    # through target_guilds().
+    import ast
+
+    unguarded: list[str] = []
+    for path in sorted((ROOT / "functions").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            is_event = any(
+                isinstance(item, ast.Attribute) and item.attr == "event"
+                for item in node.decorator_list
+            )
+            if not is_event or node.name == "on_ready":
+                continue
+            calls = {
+                sub.func.id
+                for sub in ast.walk(node)
+                if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Name)
+            }
+            if not calls & {"in_scope", "_targeted"}:
+                unguarded.append(f"{path.name}:{node.name}")
+    check("every guild event handler checks its scope", not unguarded, ", ".join(unguarded))
+
+
 # ---------------------------------------------------------------- give-up line
 async def test_report_giveups() -> None:
     """A run that lost calls must not print a bare 'complete'."""
@@ -636,6 +696,7 @@ async def main() -> int:
     await test_call()
     await test_ratelimit_cache()
     await test_scope_line()
+    test_scope_guards()
     await test_report_giveups()
     await test_snapshots()
     print(f"\n{PASSED} passed, {FAILED_CHECKS} failed")

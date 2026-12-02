@@ -20,6 +20,7 @@ from core import (
     call,
     channel_snapshot,
     FAILED,
+    in_scope,
     log,
     RATELIMIT_WAIT,
     refresh_channels,
@@ -150,20 +151,27 @@ async def lockdown(guild: discord.Guild) -> None:
 
 @bot.event
 async def on_guild_join(guild: discord.Guild) -> None:
+    if not in_scope(guild):
+        log(TAG, f"{guild.id}: outside GUILD_IDS — not touching it")
+        return
     asyncio.create_task(lockdown(guild))
 
 
 @bot.event
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
-    await asyncio.sleep(0.1)
     guild = channel.guild
-    if guild is not None and channel.id in protected_ids(guild):
+    if guild is None or not in_scope(guild):
+        return
+    await asyncio.sleep(0.1)
+    if channel.id in protected_ids(guild):
         return
     await call(lambda: channel.delete(reason="lockdown"), label=TAG, gone_ok=True)
 
 
 @bot.event
 async def on_member_join(member: discord.Member) -> None:
+    if not in_scope(member.guild):
+        return
     if member.id == bot.user.id or member.guild_permissions.administrator:
         return
     await asyncio.sleep(0.1)

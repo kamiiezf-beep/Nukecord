@@ -44,10 +44,12 @@ __all__ = [
     "channel_snapshot",
     "clear_ratelimits",
     "giveups",
+    "in_scope",
     "log",
     "pick",
     "render",
     "report_giveups",
+    "scope_ids",
     "scope_line",
     "sendable_text_channels",
     "target_guilds",
@@ -636,6 +638,15 @@ async def all_members(guild: discord.Guild) -> list[discord.Member]:
         return list(guild.members)
 
 
+def scope_ids() -> set[str]:
+    """The guild ids ``GUILD_IDS`` names, or an empty set for "everything"."""
+    return {
+        part.strip()
+        for part in os.environ.get("GUILD_IDS", "").split(",")
+        if part.strip()
+    }
+
+
 def target_guilds(guilds: Iterable[discord.Guild]) -> list[discord.Guild]:
     """The guilds this process was told to touch.
 
@@ -645,14 +656,24 @@ def target_guilds(guilds: Iterable[discord.Guild]) -> list[discord.Guild]:
     that was picked - before this, a module launched from a GUI ran on every
     guild the bot happened to be in.
     """
-    wanted = {
-        part.strip()
-        for part in os.environ.get("GUILD_IDS", "").split(",")
-        if part.strip()
-    }
+    wanted = scope_ids()
     if not wanted:
         return list(guilds)
     return [guild for guild in guilds if str(guild.id) in wanted]
+
+
+def in_scope(guild) -> bool:
+    """True when this guild is one the launcher scoped the process to.
+
+    ``target_guilds`` filters the list a module reads once at startup. Event
+    handlers never go through that list - a join, a channel created, a member
+    arriving all carry their own guild - so a process scoped to one server kept
+    working in every server the bot was in. Picking a server in the panel and
+    watching a bot get invited somewhere else during the run put the other
+    server in the crossfire.
+    """
+    wanted = scope_ids()
+    return not wanted or str(getattr(guild, "id", "")) in wanted
 
 
 def scope_line(tag: str, guilds: Sequence[discord.Guild]) -> Sequence[discord.Guild]:

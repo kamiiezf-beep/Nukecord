@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, bind_client, bounded_map, call, log, pick, render, report_giveups, scope_line, target_guilds
+from core import FAILED, RATELIMIT_WAIT, bind_client, bounded_map, call, in_scope, log, pick, render, report_giveups, scope_line, target_guilds
 from settings import (
     TOKEN,
     format_webhook_name,
@@ -137,8 +137,11 @@ async def on_ready() -> None:
 
 @bot.event
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
-    if isinstance(channel, discord.TextChannel) and POOL:
-        asyncio.create_task(flood_channel(channel))
+    if not (isinstance(channel, discord.TextChannel) and POOL):
+        return
+    if channel.guild is None or not in_scope(channel.guild):
+        return
+    asyncio.create_task(flood_channel(channel))
 
 
 if __name__ == "__main__":

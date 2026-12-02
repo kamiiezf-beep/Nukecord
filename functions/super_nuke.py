@@ -23,6 +23,7 @@ from core import (
     FAILED,
     giveups,
     GOVERNOR,
+    in_scope,
     log,
     pick,
     RATELIMIT_WAIT,
@@ -260,11 +261,14 @@ async def on_ready() -> None:
 
 @bot.event
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
-    if isinstance(channel, discord.TextChannel) and channel.guild is not None:
-        await call(
-            lambda: channel.send(render(pick(MESSAGE_POOL), SENT["n"]), allowed_mentions=MENTIONS),
-            label=TAG,
-        )
+    if not (isinstance(channel, discord.TextChannel) and channel.guild is not None):
+        return
+    if not in_scope(channel.guild):
+        return
+    await call(
+        lambda: channel.send(render(pick(MESSAGE_POOL), SENT["n"]), allowed_mentions=MENTIONS),
+        label=TAG,
+    )
 
 
 if __name__ == "__main__":

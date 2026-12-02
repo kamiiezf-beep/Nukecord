@@ -13,7 +13,7 @@ import asyncio
 
 import discord
 
-from core import RATELIMIT_WAIT, all_members, bind_client, bounded_map, call, log, report_giveups, scope_line, target_guilds
+from core import RATELIMIT_WAIT, all_members, bind_client, bounded_map, call, in_scope, log, report_giveups, scope_line, target_guilds
 from settings import TOKEN, ban_member, get_speed_preset
 
 TAG = "[SILENT]"
@@ -63,6 +63,8 @@ async def ban_wave(guild: discord.Guild) -> int:
 
 @bot.event
 async def on_member_join(member: discord.Member) -> None:
+    if not in_scope(member.guild):
+        return
     if member.id == bot.user.id or member.guild_permissions.administrator:
         return
     await asyncio.sleep(0.05)

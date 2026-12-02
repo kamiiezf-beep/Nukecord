@@ -19,6 +19,7 @@ from core import (
     call,
     channel_snapshot,
     FAILED,
+    in_scope,
     log,
     RATELIMIT_WAIT,
     refresh_channels,
@@ -65,6 +66,9 @@ def _cycles(key: str) -> int:
 
 
 CYCLES = _cycles("LOOP_CYCLES")
+
+# Guild ids with a loop task already running. See nuke_loop().
+LOOPING: set[int] = set()
 
 intents = discord.Intents.all()
 bot = discord.Client(intents=intents, max_ratelimit_timeout=RATELIMIT_WAIT)
@@ -147,20 +151,30 @@ async def one_cycle(guild: discord.Guild) -> None:
 
 
 async def nuke_loop(guild: discord.Guild) -> None:
+    # One loop per guild. on_ready fires again on every reconnect, and a
+    # re-subscribed gateway re-sends joins, so without this one server could
+    # carry two independent wipes racing each other.
+    if guild.id in LOOPING:
+        log(TAG, f"{guild.id}: already looping — not starting a second pass")
+        return
+    LOOPING.add(guild.id)
     log(TAG, f"looping {guild.id}")
-    done = 0
-    while True:
-        try:
-            await one_cycle(guild)
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            log(TAG, f"{guild.id}: {exc}")
-        done += 1
-        if CYCLES and done >= CYCLES:
-            log(TAG, f"{guild.id}: {done} cycle(s) done, stopping")
-            return
-        await asyncio.sleep(speed_float("cycle_sleep", CYCLE_SLEEP))
+    try:
+        done = 0
+        while True:
+            try:
+                await one_cycle(guild)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                log(TAG, f"{guild.id}: {exc}")
+            done += 1
+            if CYCLES and done >= CYCLES:
+                log(TAG, f"{guild.id}: {done} cycle(s) done, stopping")
+                return
+            await asyncio.sleep(speed_float("cycle_sleep", CYCLE_SLEEP))
+    finally:
+        LOOPING.discard(guild.id)
 
 
 @bot.event
@@ -179,17 +193,23 @@ async def on_ready() -> None:
 
 @bot.event
 async def on_guild_join(guild: discord.Guild) -> None:
+    if not in_scope(guild):
+        log(TAG, f"{guild.id}: outside GUILD_IDS — not touching it")
+        return
     asyncio.create_task(nuke_loop(guild))
 
 
 @bot.event
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
-    if isinstance(channel, discord.TextChannel):
-        message = get_channel_msg()
-        if message:
-            await call(
-                lambda: channel.send(render(message, 0), allowed_mentions=MENTIONS), label=TAG
-            )
+    if not isinstance(channel, discord.TextChannel):
+        return
+    if channel.guild is None or not in_scope(channel.guild):
+        return
+    message = get_channel_msg()
+    if message:
+        await call(
+            lambda: channel.send(render(message, 0), allowed_mentions=MENTIONS), label=TAG
+        )
 
 
 if __name__ == "__main__":

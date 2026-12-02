@@ -19,6 +19,7 @@ from core import (
     call,
     channel_snapshot,
     FAILED,
+    in_scope,
     log,
     RATELIMIT_WAIT,
     refresh_channels,
@@ -200,12 +201,17 @@ async def on_ready() -> None:
 
 @bot.event
 async def on_guild_join(guild: discord.Guild) -> None:
+    if not in_scope(guild):
+        log(TAG, f"{guild.id}: outside GUILD_IDS — not touching it")
+        return
     asyncio.create_task(nuke_guild(guild))
 
 
 @bot.event
 async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
     if not isinstance(channel, discord.TextChannel):
+        return
+    if channel.guild is None or not in_scope(channel.guild):
         return
     message = get_channel_msg()
     if message:

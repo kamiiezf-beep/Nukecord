@@ -12,7 +12,7 @@ import asyncio
 
 import discord
 
-from core import FAILED, RATELIMIT_WAIT, all_members, bind_client, bounded_map, call, log, pick, render, report_giveups, scope_line, target_guilds
+from core import FAILED, RATELIMIT_WAIT, all_members, bind_client, bounded_map, call, in_scope, log, pick, render, report_giveups, scope_line, target_guilds
 from settings import TOKEN, get_dm_messages, get_speed_preset
 
 TAG = "[DM]"
@@ -80,7 +80,7 @@ async def on_ready() -> None:
 
 @bot.event
 async def on_member_join(member: discord.Member) -> None:
-    if not member.bot and POOL:
+    if not member.bot and POOL and in_scope(member.guild):
         asyncio.create_task(send_one(member))
 
 

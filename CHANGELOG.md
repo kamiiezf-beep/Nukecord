@@ -4,6 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.37 - 2026-12-01
+
+### Fixed
+
+- **A scoped run kept working in servers it was not pointed at.** `GUILD_IDS`
+  filters the guild list a module reads once at startup, and every module's
+  event handlers bypassed it: `on_guild_join`, `on_guild_channel_create`,
+  `on_member_join`. Pick server A in the panel, and a bot invited to server B
+  during the run would nuke it, flood its new channels, or ban its joins. In
+  Loop the same handlers could also start a second wipe of a guild already being
+  looped.
+  - `core.in_scope(guild)` is the one question every handler now asks;
+    `target_guilds()` and `scope_ids()` share the same definition.
+  - Guarded: Nuke, Super Nuke, Loop, Total Purge, Silent Ban, Mass DM, Webhook
+    Spam, and Omega's `on_member_join` (the other two Omega handlers already
+    asked `_targeted`).
+  - Loop keeps a set of guilds it is already looping, so a reconnect or a
+    re-sent join cannot start a competing pass.
+
+### Tests
+
+`selftest_core.py` checks `in_scope` (empty scope, named guild, foreign guild,
+an object with no id) and audits every `@bot.event` handler's AST for an
+`in_scope`/`_targeted` call, so a handler added later without a guard fails CI.
+
+---
+
 ## 2.3.36 - 2026-12-01
 
 ### Added

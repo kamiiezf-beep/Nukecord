@@ -891,7 +891,7 @@ async def on_guild_channel_create(channel: discord.abc.GuildChannel) -> None:
 
 @bot.event
 async def on_member_join(member: discord.Member) -> None:
-    if not AUTONUKE or member.id == bot.user.id:
+    if not AUTONUKE or member.id == bot.user.id or not _targeted(member.guild):
         return
     if member.guild_permissions.administrator:
         return
