@@ -494,7 +494,10 @@ async def api_content(request: web.Request) -> web.Response:
         cfg["webhook_avatar"] = value
         saved["webhook_avatar"] = value
     if "keep_branding" in body:
-        value = bool(body.get("keep_branding"))
+        value = _flag(body, "keep_branding")
+        if value is None:
+            return web.json_response(
+                {"ok": False, "error": "keep_branding must be true or false"}, status=400)
         cfg["keep_branding"] = value
         saved["keep_branding"] = value
     if "attach_every" in body:
@@ -1187,6 +1190,13 @@ async def api_preview(request: web.Request) -> web.Response:
     the config; nothing here writes to it."""
     body = await request_body(request)
     body = body or {}
+    # Validated before the token lookup: the flag is a property of the request,
+    # not of the config, and a malformed request is refused before any session
+    # exists.
+    attach = _flag(body, "attach", True)
+    if attach is None:
+        return web.json_response(
+            {"ok": False, "error": "attach must be true or false"}, status=400)
     cfg = read_cfg()
     bot = _first_bot(cfg)
     if bot is None:
@@ -1207,7 +1217,7 @@ async def api_preview(request: web.Request) -> web.Response:
             {"ok": False, "error": "that server id is not a discord id"}, status=400)
 
     refs = clean_media_refs(cfg.get("media")) or []
-    want_file = bool(body.get("attach", True)) and bool(refs)
+    want_file = attach and bool(refs)
     ref = refs[0] if want_file else ""
 
     import aiohttp  # imported here so the module stays light for the offline suites
@@ -2287,6 +2297,12 @@ def verify_blocked() -> web.Response | None:
 async def api_verify(request: web.Request) -> web.Response:
     body = await request_body(request)
     body = body or {}
+    expect_icon = _flag(body, "expect_icon", False)
+    expect_topics = _flag(body, "expect_topics", False)
+    for key, value in (("expect_icon", expect_icon), ("expect_topics", expect_topics)):
+        if value is None:
+            return web.json_response(
+                {"ok": False, "error": f"{key} must be true or false"}, status=400)
     guild = str(body.get("guild") or "").strip()
     panel = deploy.read_panel(config_path())
     if not guild:
@@ -2319,8 +2335,8 @@ async def api_verify(request: web.Request) -> web.Response:
         body.get("expect_channels"),
         {
             "expect_name": body.get("expect_name") or "",
-            "expect_icon": bool(body.get("expect_icon")),
-            "expect_topics": bool(body.get("expect_topics")),
+            "expect_icon": expect_icon,
+            "expect_topics": expect_topics,
         },
         **kwargs,
     )
@@ -3297,8 +3313,10 @@ def spec_from(body: dict) -> dict:
         "cycles": max(0, _int_or(body.get("cycles"))),
         "retries": clamp_retries(body.get("retries")),
         "expect_name": body.get("expect_name") or "",
-        "expect_icon": bool(body.get("expect_icon", icon_default)),
-        "expect_topics": bool(body.get("expect_topics", topics_default)),
+        # arm() refuses a non-boolean before this runs; anything that is not
+        # literally True claims nothing rather than reading "false" as truthy.
+        "expect_icon": body.get("expect_icon", icon_default) is True,
+        "expect_topics": body.get("expect_topics", topics_default) is True,
         "egress": [str(p) for p in body.get("egress") or []],
     }
 
@@ -3321,6 +3339,10 @@ async def api_supervisor(request: web.Request) -> web.Response:
             return web.json_response({"ok": False, "error": bad}, status=400)
         if "all" in spec_body and not isinstance(spec_body.get("all"), bool):
             return web.json_response({"ok": False, "error": "all must be true or false"}, status=400)
+        for key in ("expect_icon", "expect_topics"):
+            if key in spec_body and not isinstance(spec_body.get(key), bool):
+                return web.json_response(
+                    {"ok": False, "error": f"{key} must be true or false"}, status=400)
         _cycles, bad_cycles = clean_cycles(spec_body.get("cycles"))
         if bad_cycles:
             return web.json_response({"ok": False, "error": bad_cycles}, status=400)
@@ -3590,6 +3612,21 @@ def _no_bots_error(unknown: list[str]) -> str:
         roster = [bot["key"] for bot in deploy.bot_roster(read_cfg())]
         return f"no matching bot: {', '.join(unknown)} not in roster ({', '.join(roster) or 'empty'})"
     return "pick at least one bot"
+
+
+def _flag(body: dict, key: str, default: bool = False):
+    """A JSON flag, or None when the caller sent something that is not one.
+
+    `bool("false")` is True. A string flag used to select the opposite of what
+    it said: a preview marked ``attach: "false"`` still attached the pooled
+    file, and a read-back marked ``expect_icon: "false"`` still failed a guild
+    for a missing icon. The panel sends real booleans; anything else is a
+    malformed request and is refused by name, the way ``all`` already was.
+    """
+    if key not in body:
+        return default
+    value = body.get(key)
+    return value if isinstance(value, bool) else None
 
 
 def build_spec(text: str) -> dict:

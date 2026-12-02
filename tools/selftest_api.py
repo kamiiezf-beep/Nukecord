@@ -376,6 +376,11 @@ check("the reason says zero or more", payload.get("error") == "cycles must be 0 
       payload.get("error", ""))
 status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "all": "false"}})
 check("a string all flag is a 400, not a fleet arm", status == 400, str(status))
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {
+    "bots": ["b1"], "guild": "123456789012345678", "expect_icon": "false"}})
+check("a string expect_icon is a 400", status == 400, str(status))
+check("and the refusal names it", "expect_icon" in payload.get("error", ""), payload.get("error", ""))
+check("nothing was armed for it", A.supervisor().state["enabled"] is False)
 status, payload = call(A.api_supervisor, {"action": "target", "cycles": "x"})
 check("a junk cycle target is a 400", status == 400, str(status))
 check("the reason names the number", payload.get("error") == "cycles must be a number", payload.get("error", ""))
@@ -773,6 +778,20 @@ check("an explicit guild wins",
       _stub_child.argv[_stub_child.argv.index("--guild") + 1] == "555555555555555555")
 check("the expectation is clamped on the way out", "500" in _stub_child.argv, str(_stub_child.argv))
 check("the name is passed", "--expect-name" in _stub_child.argv)
+
+# A string flag is not a boolean. "false" used to be truthy here, so a read-back
+# asked to skip the icon check demanded one, and a preview asked to send text
+# only attached the pooled file.
+before_argv = list(_stub_child.argv)
+status, payload = call(A.api_verify, {"guild": "555555555555555555", "expect_icon": "false"})
+check("a string expect_icon is a 400", status == 400, str(status))
+check("the refusal names expect_icon", "expect_icon" in payload.get("error", ""),
+      payload.get("error", ""))
+check("no read-back was started for it", _stub_child.argv == before_argv, str(_stub_child.argv))
+
+status, payload = call(A.api_preview, {"attach": "false"})
+check("a string attach is a 400", status == 400, str(status))
+check("the refusal names attach", "attach" in payload.get("error", ""), payload.get("error", ""))
 
 A.VERIFY.update({"busy": True})
 status, payload = call(A.api_verify, {"guild": "555555555555555555"})
@@ -1869,6 +1888,15 @@ check("keep_branding round-trips", status == 200
 status, payload = call(A.api_content, {"keep_branding": False})
 check("it can be turned off again", status == 200 and on_disk().get("keep_branding") is False,
       f"{status} {on_disk().get('keep_branding')}")
+
+# `bool("false")` is True: the string form of the flag used to mean the
+# opposite of what it said.
+status, payload = call(A.api_content, {"keep_branding": "false"})
+check("a string keep_branding is refused", status == 400, str(status))
+check("the refusal names the field", "keep_branding" in payload.get("error", ""),
+      payload.get("error", ""))
+check("and the file keeps the real value", on_disk().get("keep_branding") is False,
+      str(on_disk().get("keep_branding")))
 
 print("=== brand: name, about, and the three image paths ===")
 status, payload = call(A.api_content, {"brand": {

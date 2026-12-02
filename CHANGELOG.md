@@ -4,6 +4,37 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.64 - 2026-12-02
+
+### Fixed
+
+- **A flag that said `false` was read as true.** Five request fields were
+  coerced with `bool(body.get(...))`, and `bool("false")` is `True`. A client
+  that sent a string flag — a hand-written script, a form, a fetch with a
+  stringified boolean — got the opposite of what it asked for:
+  - `POST /api/preview {"attach": "false"}` attached the pooled file,
+  - `POST /api/verify {"expect_icon": "false"}` failed a guild for a missing
+    icon it was told not to grade,
+  - `POST /api/supervisor {"spec": {"expect_icon": "false"}}` armed the same
+    check into every cycle,
+  - `POST /api/content {"keep_branding": "false"}` turned branding preservation
+    **on**, so the next run overwrote the guild's own name and icon.
+  - The four routes now share `_flag()`: a boolean is the flag, a missing key is
+    the documented default, and anything else is `400 <field> must be true or
+    false` — the rule `/api/nuke` and the supervisor's `all` already used.
+  - `spec_from()` claims an expectation only for a literal `True`, so a future
+    caller cannot reintroduce the truthy-string reading below the route guard.
+
+### Suite
+
+`selftest_api.py` gains 8 checks: each string flag is a 400 that names the
+field, the read-back starts nothing, the supervisor arms nothing, and the
+content file keeps its real value.
+
+14/14 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.63 - 2026-12-02
 
 ### Fixed
