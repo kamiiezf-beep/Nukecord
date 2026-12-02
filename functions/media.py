@@ -92,9 +92,12 @@ def _sniff(data: bytes) -> str:
 # --------------------------------------------------------------------------
 def config_dir() -> Path:
     """The directory the running config lives in, wherever it was launched from."""
-    override = os.environ.get("CONFIG_PATH")
+    override = os.environ.get("NUKECORD_CONF") or os.environ.get("NUKECORD_DATA")
     if override:
-        return Path(override).resolve().parent
+        return Path(override)
+    config_path = os.environ.get("CONFIG_PATH")
+    if config_path:
+        return Path(config_path).resolve().parent
     return Path.cwd() / "NukeBotConfig"
 
 

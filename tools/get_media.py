@@ -26,6 +26,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "functions"))
 sys.path.insert(0, str(ROOT / "tools"))
 
+from paths import conf_dir  # noqa: E402
+
 def parse() -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="put files in the attachment pool")
     ap.add_argument("urls", nargs="*", help="http(s) URLs to download")
@@ -126,7 +128,7 @@ def main() -> int:
 
         from deploy import read_config  # noqa: E402
 
-        target = Path(os.environ.get("CONFIG_PATH") or (ROOT / "NukeBotConfig" / "config.json"))
+        target = Path(os.environ.get("CONFIG_PATH") or (conf_dir() / "config.json"))
         cfg = read_config(target)
         refs = [str(ref) for ref in (cfg.get("media") or []) if str(ref).strip()]
         added = 0

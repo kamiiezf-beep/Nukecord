@@ -27,6 +27,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from deploy import bot_roster, read_config  # noqa: E402
+from paths import conf_dir  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 OMEGA = ROOT / "functions" / "omega.py"
@@ -146,7 +147,7 @@ def main() -> int:
         if args.config:
             env["CONFIG_PATH"] = str(Path(args.config).resolve())
         else:
-            env["CONFIG_PATH"] = str(ROOT / "NukeBotConfig" / "config.json")
+            env["CONFIG_PATH"] = str(conf_dir() / "config.json")
         proc = subprocess.Popen(
             [sys.executable, "-u", str(OMEGA)],
             cwd=str(OMEGA.parent),

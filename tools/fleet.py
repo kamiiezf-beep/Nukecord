@@ -23,7 +23,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-import os
 import random
 import sys
 import time
@@ -34,29 +33,10 @@ from typing import Any, Awaitable, Callable
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from rest import Client, RestError  # noqa: E402
+from paths import conf_dir  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-
-
-def _conf_dir() -> Path:
-    """Where config.json and harvest.json live.
-
-    A packaged build ships its code read-only, so the shell relocates the config
-    to APPDATA and names it in NUKECORD_CONF. This used to be `ROOT /
-    "NukeBotConfig"` unconditionally, so the copy inside an install looked at
-    `resources/NukeBotConfig` and reported an empty fleet while the panel beside
-    it showed four bots. Same rule as `deploy._conf_dir()`.
-    """
-    override = os.environ.get("NUKECORD_CONF") or os.environ.get("NUKECORD_DATA")
-    if override:
-        return Path(override)
-    cfg = os.environ.get("CONFIG_PATH")
-    if cfg:
-        return Path(cfg).resolve().parent
-    return ROOT / "NukeBotConfig"
-
-
-CONF = _conf_dir()
+CONF = conf_dir()
 REASON = "fleet"
 
 

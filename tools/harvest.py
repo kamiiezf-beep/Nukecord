@@ -37,7 +37,8 @@ except ImportError:
 
 
 ROOT = Path(__file__).resolve().parent.parent
-OUT = ROOT / "NukeBotConfig" / "harvest.json"
+from paths import conf_dir  # noqa: E402
+OUT = conf_dir() / "harvest.json"
 
 # Windows consoles default to cp1252; Discord names carry emoji and CJK.
 try:

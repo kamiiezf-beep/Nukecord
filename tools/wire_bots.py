@@ -19,7 +19,8 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-CONF = ROOT / "NukeBotConfig"
+from paths import conf_dir  # noqa: E402
+CONF = conf_dir()
 BOTS_FILE = CONF / "bots.local.json"
 
 OMEGA = {

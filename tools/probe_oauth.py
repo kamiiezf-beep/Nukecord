@@ -11,7 +11,8 @@ from pathlib import Path
 import aiohttp
 
 ROOT = Path(__file__).resolve().parent.parent
-CONF = ROOT / "NukeBotConfig"
+from paths import conf_dir  # noqa: E402
+CONF = conf_dir()
 API = "https://discord.com/api/v10"
 
 UA = (

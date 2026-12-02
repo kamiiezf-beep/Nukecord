@@ -31,6 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rest import Client, RestError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
+from paths import conf_dir  # noqa: E402
 CDN = "https://cdn.discordapp.com"
 ICON_SIZES = (1024, 512, 256)
 
@@ -263,7 +264,7 @@ async def main() -> int:
     ap = argparse.ArgumentParser(description="snapshot and restore a sandbox guild")
     ap.add_argument("action", choices=("snapshot", "restore", "diff"))
     ap.add_argument("--guild", required=True)
-    ap.add_argument("--config", default=str(ROOT / "NukeBotConfig" / "config.json"))
+    ap.add_argument("--config", default=str(conf_dir() / "config.json"))
     ap.add_argument("--file", default=None, help="snapshot path (default sandbox_<guild>.json)")
     ap.add_argument("--identity-only", action="store_true",
                     help="restore only the name/description/icon, leave channels alone")

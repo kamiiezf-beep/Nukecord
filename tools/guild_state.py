@@ -20,6 +20,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(os.environ.get("NUKECORD_ROOT") or Path(__file__).resolve().parents[1])
+from paths import conf_dir  # noqa: E402
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "functions"))
 
@@ -32,7 +33,7 @@ DEFAULT_GUILD = "1574582874718609468"
 
 
 def token(config: Path | None = None) -> str:
-    cfg = read_config(config or ROOT / "NukeBotConfig" / "config.json")
+    cfg = read_config(config or conf_dir() / "config.json")
     for bot in cfg.get("bots") or []:
         if str(bot.get("token") or "").strip():
             return str(bot["token"]).strip()

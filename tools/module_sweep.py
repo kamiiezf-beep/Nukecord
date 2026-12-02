@@ -26,9 +26,11 @@ import time
 from pathlib import Path
 
 ROOT = Path(os.environ.get("NUKECORD_ROOT") or Path(__file__).resolve().parents[1])
+from paths import conf_dir  # noqa: E402
+from paths import dicts, object_of, text  # noqa: E402
 PY = sys.executable
 DEFAULT_GUILD = "1574582874718609468"
-DEFAULT_CONFIG = ROOT / "NukeBotConfig" / "livemodules.json"
+DEFAULT_CONFIG = conf_dir() / "livemodules.json"
 LOGS = Path(os.environ.get("TEMP") or ".") / "opencode" / "modules"
 
 # step -> (script, timeout seconds, extra env)
@@ -49,12 +51,13 @@ ORDER = ["nuke", "super_nuke", "loop", "webhook", "chaos", "dm", "silent", "purg
 
 
 def first_token() -> str:
-    import json as _json
-
-    cfg = _json.loads((ROOT / "NukeBotConfig" / "config.json").read_text(encoding="utf-8"))
-    for bot in cfg.get("bots") or []:
-        if str(bot.get("token") or "").strip():
-            return str(bot["token"]).strip()
+    # A missing or broken config is a sentence, not a traceback from the helper
+    # that only needed one token.
+    cfg = object_of(conf_dir() / "config.json")
+    for bot in dicts(cfg.get("bots")):
+        token = text(bot.get("token"))
+        if token:
+            return token
     raise SystemExit("no bot token in the real config")
 
 

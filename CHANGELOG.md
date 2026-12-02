@@ -4,6 +4,58 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.58 - 2026-12-02
+
+### Fixed
+
+- **`tools/invite.py` could not find the config in an installed build.** It was
+  the last tool holding `CONF = ROOT / "NukeBotConfig"`, so the copy shipped in
+  `resources/tools/` looked beside its own read-only code while the panel had
+  already moved the config to APPDATA: "config.json missing" beside a Deploy tab
+  listing four bots. Its `invite_<ts>.json` report would also have been written
+  into the install directory.
+  - Every tool that resolves the config directory now asks one function:
+    `tools/paths.py` → `conf_dir()`. `deploy.py`, `fleet.py` and `invite.py`
+    each carried their own copy of the rule; thirteen more tools (`wire_bots`,
+    `probe_oauth`, `livetest`, `snapshot`, `bench`, `harvest`, `module_sweep`,
+    `brand`, `sandbox`, `guild_state`, `run_module`, `nuke_fleet`, `get_media`)
+    hard-coded `ROOT / "NukeBotConfig"` and now share it.
+  - `tools/selftest_invite.py` scans every shipped tool for the old spelling, so
+    a future copy cannot drift back in.
+- **The invite dry run demanded a credential it never used.** `--dry-run` is the
+  one mode that promises to touch nothing, and `load_operator()` ran before the
+  dry-run block: with no harvested session token it exited "run
+  tools/harvest.py first" without printing a single line of the plan.
+  - The dry run now runs before any operator is loaded and prints
+    `operator : not used (dry run)`. A guild *name* is left unresolved and said
+    so (`resolved at run time`); only the real grant resolves it.
+- **A broken config was a traceback, not a sentence.** A trailing comma
+  answered `JSONDecodeError`, a config that is `[]` or `null` failed one line
+  later on `cfg.get`, an unreadable file raised `PermissionError`, and a
+  `sandbox_lock.json` that was not JSON was the only one already guarded.
+  - `load_cfg()` refuses by name with the path it tried, and treats
+    `OSError`/`ValueError`/non-object as one sentence.
+- **`guilds[].name` was trusted to be a dict in three places.** The name
+  resolver indexed `g["name"]`, `confirm()` called `g.get` on every row, and the
+  guild read (`GET /guilds/{id}`) called `.get` on whatever body came back, so a
+  403 for a guild the operator cannot see was an `AttributeError` three frames
+  deep.
+  - Every row goes through `_dicts()`; the guild read uses `try_request` and
+    falls back to `unknown (operator cannot read this guild)`; channel picking
+    filters ids to non-empty strings. The report write is guarded too: a grant
+    that already happened is not a failed batch because the file could not be
+    written.
+- **`functions/media.py` ignored `NUKECORD_CONF`.** `config_dir()` honoured only
+  `CONFIG_PATH` and otherwise used the cwd, so media resolved against the
+  process's working directory in any path where the shell had set the directory
+  and not the file.
+- **`module_sweep.first_token()` re-read the config by hand.** A missing file,
+  junk JSON or a `bots` row that is a string raised instead of the expected "no
+  bot token in the real config"; it now reads through `paths.object_of()` and
+  `paths.dicts()`.
+
+---
+
 ## 2.3.57 - 2026-12-01
 
 ### Fixed

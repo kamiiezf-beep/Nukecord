@@ -35,6 +35,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 import modules as catalogue  # noqa: E402
 from deploy import bot_roster, read_config  # noqa: E402
+from paths import conf_dir  # noqa: E402
 
 
 def parse_sets(pairs: list[str]) -> dict[str, str]:
@@ -147,7 +148,7 @@ def main() -> int:
         return 2
 
     config = Path(args.config).resolve() if args.config else Path(
-        os.environ.get("CONFIG_PATH") or (ROOT / "NukeBotConfig" / "config.json")
+        os.environ.get("CONFIG_PATH") or (conf_dir() / "config.json")
     )
     if not config.is_file():
         print(f"no config at {config}", flush=True)

@@ -30,6 +30,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(os.environ.get("NUKECORD_ROOT") or Path(__file__).resolve().parents[1])
+from paths import conf_dir  # noqa: E402
 sys.path.insert(0, str(ROOT / "tools"))
 
 import aiohttp  # noqa: E402
@@ -38,7 +39,7 @@ from deploy import read_config  # noqa: E402
 
 API = "https://discord.com/api/v10"
 DEFAULT_GUILD = "1574582874718609468"
-DEFAULT_CONFIG = ROOT / "NukeBotConfig" / "config.json"
+DEFAULT_CONFIG = conf_dir() / "config.json"
 
 # The guild object does not use the PATCH name for every field.
 READ_KEY = {

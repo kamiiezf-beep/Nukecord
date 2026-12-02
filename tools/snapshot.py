@@ -19,7 +19,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from rest import Client, RestError  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-CONF = ROOT / "NukeBotConfig"
+from paths import conf_dir  # noqa: E402
+CONF = conf_dir()
 TARGET_NAME = "Ollie's Sandbox"
 
 
