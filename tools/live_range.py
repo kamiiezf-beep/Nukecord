@@ -14,7 +14,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import pathlib
 import subprocess
 import sys
@@ -23,13 +22,32 @@ import urllib.error
 import urllib.request
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-CONFIG = pathlib.Path(os.environ["APPDATA"]) / "Nukecord" / "config.json"
+sys.path.insert(0, str(ROOT / "tools"))
+
+from paths import conf_dir  # noqa: E402
+
 GUILD = "1576774477264457858"
 API = "https://discord.com/api/v10"
 
 
+# The config directory is decided at call time, the same way every shipped tool
+# decides it: a packaged install lives in APPDATA and names that in NUKECORD_CONF,
+# and a harness that hard-coded %APPDATA% read an empty fleet from a checkout.
+def config_path() -> pathlib.Path:
+    return conf_dir() / "config.json"
+
+
 def load() -> dict:
-    return json.loads(CONFIG.read_text(encoding="utf-8"))
+    path = config_path()
+    if not path.is_file():
+        raise SystemExit(f"no config at {path} — set NUKECORD_CONF or NUKECORD_DATA")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except ValueError as exc:
+        raise SystemExit(f"{path} is not valid json: {exc}") from exc
+    if not isinstance(data, dict):
+        raise SystemExit(f"{path} holds {type(data).__name__}, not an object")
+    return data
 
 
 def token_of(cfg: dict, index: int = 0) -> str:
@@ -81,7 +99,7 @@ def state(guild: str = GUILD) -> dict:
 
 def run(module: str, bots: str, guild: str, sets: list[str], timeout: float) -> int:
     cmd = [sys.executable, "-u", str(ROOT / "tools" / "run_module.py"),
-           "--module", module, "--guild", guild, "--config", str(CONFIG)]
+           "--module", module, "--guild", guild, "--config", str(config_path())]
     if bots:
         cmd += ["--bots", bots]
     for pair in sets:
@@ -276,7 +294,7 @@ def main() -> int:
     if args.action == "dm-pool":
         cfg = load()
         cfg["dm_messages"] = [rest[0]] if rest else []
-        CONFIG.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
+        config_path().write_text(json.dumps(cfg, indent=2), encoding="utf-8")
         print("dm_messages:", cfg["dm_messages"])
         return 0
 

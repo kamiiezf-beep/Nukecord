@@ -7,7 +7,9 @@ import sys
 import urllib.error
 import urllib.request
 
-CONFIG = pathlib.Path.home() / "AppData" / "Roaming" / "Nukecord" / "config.json"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from paths import conf_dir  # noqa: E402
+
 API = "https://discord.com/api/v10"
 GUILD = "1576774477264457858"
 
@@ -31,7 +33,7 @@ def request(tok: str, method: str, path: str):
 
 
 def main(argv: list[str]) -> int:
-    cfg = json.loads(CONFIG.read_text(encoding="utf-8"))
+    cfg = json.loads((conf_dir() / "config.json").read_text(encoding="utf-8"))
     tok = cfg["bots"][0]["token"]
     if len(argv) > 1 and argv[1] == "list":
         code, bans = request(tok, "GET", f"/guilds/{GUILD}/bans")

@@ -55,6 +55,25 @@ for path in sorted((ROOT / "tools").glob("*.py")):
             hard.append(f"{path.name}:{number}")
 check("no shipped tool hard-codes ROOT/NukeBotConfig", not hard, ", ".join(hard))
 
+# The other spelling of the same mistake: a tool that guesses
+# %APPDATA%\Nukecord\config.json instead of asking paths.conf_dir(). It reads an
+# empty fleet from a checkout and misses NUKECORD_CONF in a packaged install.
+hard_home = []
+for path in sorted((ROOT / "tools").glob("*.py")):
+    if path.name == "paths.py" or "selftest" in path.name or path.name.endswith("_selftest.py"):
+        continue
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if '"AppData" / "Roaming" / "Nukecord"' in line or 'environ["APPDATA"]' in line:
+            hard_home.append(f"{path.name}:{number}")
+check("no shipped tool guesses the AppData config path", not hard_home, ", ".join(hard_home))
+
+converted = [name for name in ("live_range.py", "strip_admin.py", "unban.py",
+                               "small_omega_config.py")
+             if "conf_dir" in (ROOT / "tools" / name).read_text(encoding="utf-8")]
+check("the harnesses share the one config rule", len(converted) == 4,
+      "missing: " + ", ".join(n for n in ("live_range.py", "strip_admin.py", "unban.py",
+                                         "small_omega_config.py") if n not in converted))
+
 
 def run(args, env_over=None, expect=0):
     env = {k: v for k, v in os.environ.items() if not k.startswith("NUKECORD_")}

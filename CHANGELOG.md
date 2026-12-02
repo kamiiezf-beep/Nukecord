@@ -4,6 +4,39 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.63 - 2026-12-02
+
+### Fixed
+
+- **A hand-run module could read a different fleet than the panel.**
+  `functions/settings.load_config()` honoured `CONFIG_PATH` and then guessed at
+  a legacy `%LOCALAPPDATA%\NukeBot\config.json`, `./config.json` and
+  `~/config.json` — but not `NUKECORD_CONF` / `NUKECORD_DATA`, the variables the
+  shell exports to name its mutable directory. A packaged install keeps the live
+  config in `%APPDATA%\Nukecord`; run `python functions/nuke.py` there without
+  `CONFIG_PATH` and it could pick up a stale config from another location while
+  the panel beside it listed four bots. The named directory is now read first,
+  the same order `media.py` uses, and the legacy guesses remain as fallbacks.
+- **Four harness tools still guessed the config path by hand.** `live_range.py`
+  indexed `os.environ["APPDATA"]` at import (a `KeyError` on a profile without
+  it) and pointed the launcher at that file; `strip_admin.py`, `unban.py` and
+  `small_omega_config.py` built `Path.home()/AppData/Roaming/Nukecord` by hand.
+  All four go through `paths.conf_dir()`, so they read a checkout, a
+  `NUKECORD_CONF` install and a redirected profile the same way the app does.
+  `live_range.load()` also refuses a missing, unreadable or non-object config by
+  path and reason instead of raising a traceback at the first `.get`.
+
+### Suite
+
+`selftest_invite.py` gains 2 checks: no shipped tool spells the AppData config
+path itself, and the four harnesses share the one rule. `selftest_brand.py`
+gains 3: `NUKECORD_CONF` wins over `CONFIG_PATH`, a directory without a config
+falls back, and the temp fleet is read again afterwards.
+
+14/14 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.62 - 2026-12-02
 
 ### Fixed

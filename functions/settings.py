@@ -49,6 +49,20 @@ def _clamp_int(value, minimum: int, maximum: int):
 
 def load_config():
     """Load config.json, handling env var, AppData, dev, and bundled EXE paths."""
+    # Priority 0: the directory the shell names for mutable files. A packaged
+    # install keeps config.json in APPDATA and exports NUKECORD_CONF; without
+    # this, a module run by hand fell through to a legacy guess and could read a
+    # different fleet than the panel next to it.
+    conf_dir = os.environ.get("NUKECORD_CONF") or os.environ.get("NUKECORD_DATA")
+    if conf_dir:
+        try:
+            candidate = os.path.join(conf_dir, "config.json")
+            if os.path.exists(candidate):
+                with open(candidate, encoding="utf-8") as f:
+                    return _as_object(json.load(f))
+        except Exception:
+            pass
+
     # Priority 1: Environment variable set by GUI launcher
     env_config_path = os.environ.get("CONFIG_PATH")
     if env_config_path:

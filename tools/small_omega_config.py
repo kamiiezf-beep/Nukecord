@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import json
 import pathlib
+import sys
 
-LIVE = pathlib.Path.home() / "AppData" / "Roaming" / "Nukecord" / "config.json"
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+from paths import conf_dir  # noqa: E402
+
 OUT = pathlib.Path.home() / "AppData" / "Local" / "Temp" / "opencode" / "config-omega.json"
-
 SMALL = {
     "channels": 20,
     "channel_concurrency": 8,
@@ -32,7 +34,7 @@ SMALL = {
 
 
 def main() -> int:
-    cfg = json.loads(LIVE.read_text(encoding="utf-8"))
+    cfg = json.loads((conf_dir() / "config.json").read_text(encoding="utf-8"))
     omega = dict(cfg.get("omega") or {})
     omega.update(SMALL)
     cfg["omega"] = omega

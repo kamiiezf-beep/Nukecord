@@ -193,6 +193,30 @@ def test_config_survives_a_bad_file() -> None:
     check("a normal config is untouched", settings.get_int("channel_count", 5) == 1)
 
 
+def test_the_shell_names_the_config_dir() -> None:
+    """A packaged install exports NUKECORD_CONF; a hand-run module must read the
+    same fleet the panel is looking at, not a legacy guess."""
+    print("=== NUKECORD_CONF reaches the module readers ===")
+    other = Path(tempfile.mkdtemp(prefix="nukebrand-conf-"))
+    (other / "config.json").write_text(json.dumps({"channel_count": 42}), encoding="utf-8")
+    previous = os.environ.get("NUKECORD_CONF")
+    try:
+        os.environ["NUKECORD_CONF"] = str(other)
+        named = settings.load_config()
+        check("the named directory wins over CONFIG_PATH",
+              named.get("channel_count") == 42, str(named.get("channel_count")))
+        os.environ["NUKECORD_CONF"] = str(other / "empty")
+        fallback = settings.load_config()
+        check("a directory with no config falls back",
+              fallback.get("channel_count") == 1, str(fallback.get("channel_count")))
+    finally:
+        if previous is None:
+            os.environ.pop("NUKECORD_CONF", None)
+        else:
+            os.environ["NUKECORD_CONF"] = previous
+    check("and the temp fleet is read again", settings.load_config().get("channel_count") == 1)
+
+
 def test_nuke() -> None:
     print("=== nuke ===")
     write_config(keep_branding=True)
@@ -326,6 +350,7 @@ def test_community_floor() -> None:
 def main() -> int:
     test_keep_branding_helper()
     test_config_survives_a_bad_file()
+    test_the_shell_names_the_config_dir()
     test_nuke()
     test_purge()
     test_omega()
