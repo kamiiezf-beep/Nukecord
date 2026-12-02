@@ -1983,6 +1983,72 @@ check("previewing into a word is a 400", status == 400, f"{status} {payload}")
 check("the preview refusal names the id",
       "not a discord id" in (payload.get("error") or ""), str(payload.get("error")))
 
+print("=== preview: one rate-limit window is not a broken preview ===")
+# Discord answers 429 with retry_after. Preview used to pass that straight to
+# the panel, so a window a read-back had just opened made the whole route read
+# as broken. _preview_get retries once inside a capped wait.
+
+
+class _Resp:
+    def __init__(self, status, payload):
+        self.status = status
+        self._payload = payload
+
+    async def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_a):
+        return False
+
+
+class _Session:
+    def __init__(self, rows):
+        self.rows = list(rows)
+        self.hits = 0
+
+    def get(self, _url):
+        self.hits += 1
+        return self.rows.pop(0)
+
+
+fake = _Session([_Resp(429, {"retry_after": 0.2}), _Resp(200, [{"id": "1"}])])
+status, payload = asyncio.run(A._preview_get(fake, "https://x/guilds"))
+check("a short 429 is retried, not reported", status == 200, f"{status} {payload}")
+check("the retry actually made a second request", fake.hits == 2, str(fake.hits))
+
+fake = _Session([_Resp(500, None)])
+status, _ = asyncio.run(A._preview_get(fake, "https://x/guilds"))
+check("a 500 is reported without a retry", status == 500 and fake.hits == 1, str(fake.hits))
+
+fake = _Session([_Resp(429, {"retry_after": 0.2}), _Resp(429, {"retry_after": 0.2})])
+status, _ = asyncio.run(A._preview_get(fake, "https://x/guilds"))
+check("a window that stays shut is still reported", status == 429, str(status))
+check("it stops after one retry", fake.hits == 2, str(fake.hits))
+
+fake = _Session([_Resp(429, {"retry_after": "lots"}), _Resp(200, [])])
+status, _ = asyncio.run(A._preview_get(fake, "https://x/guilds"))
+check("a junk retry_after still retries", status == 200, str(status))
+
+saved_state = A.STATE["data"]
+try:
+    A.STATE["data"] = {"guilds": [{"id": 555, "name": "bench"}, {"id": 666, "name": "spare"}]}
+    check("the cached inventory answers with the first server",
+          A.cached_guild() == ("555", "bench"), str(A.cached_guild()))
+    A.STATE["data"] = {"guilds": [{"name": "no id"}, {"id": 777}]}
+    check("a row with no id is skipped", A.cached_guild() == ("777", ""), str(A.cached_guild()))
+    for empty in (None, {}, {"guilds": []}, {"guilds": "junk"}, {"guilds": [None, "x"]}):
+        A.STATE["data"] = empty
+        check(f"cached_guild survives {str(empty)[:20]}", A.cached_guild() is None,
+              str(A.cached_guild()))
+finally:
+    A.STATE["data"] = saved_state
+
+
 print("=== settings: the guild switches and their limits ===")
 ok, problem = A.clean_guild_settings({"verification_level": 2, "afk_timeout": 300})
 check("a valid settings block passes", problem == "", problem)

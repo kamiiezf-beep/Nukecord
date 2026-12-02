@@ -1513,7 +1513,10 @@ async function runVerifyAll() {
   try {
     const res = await api("/api/verify_all", { guilds: S.guilds.map((g) => g.id) });
     S.verify = { ...(S.verify || {}), busy: false, by_guild: res.by_guild || {} };
-    const bad = (res.results || []).filter((row) => !row.ok);
+    // A server the sweep never reached is not a failure: nobody asked Discord.
+    // Painting the toast red for it told the operator their servers were broken
+    // when the budget simply ran out - the same mistake the summary line made.
+    const bad = (res.results || []).filter((row) => !row.ok && !row.unread);
     toast(res.line || "read back", bad.length > 0);
   } catch (err) {
     S.verify = { ...(S.verify || {}), busy: false };

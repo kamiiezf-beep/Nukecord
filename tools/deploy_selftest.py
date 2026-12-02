@@ -376,6 +376,12 @@ def main() -> int:
           in main_js, "openExternal is called with any string")
     check("the window cannot navigate away from the engine",
           'on("will-navigate"' in main_js, "no will-navigate guard")
+    app_js = (ROOT / "web" / "ui" / "app.js").read_text(encoding="utf-8")
+    # A server the sweep never reached is not a failure, in the summary line or
+    # in the toast colour: both read `!row.ok` and both had to learn about
+    # `unread`.
+    check("an unread server does not turn the sweep toast red",
+          "!row.ok && !row.unread" in app_js, "the toast counts unread rows as failures")
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

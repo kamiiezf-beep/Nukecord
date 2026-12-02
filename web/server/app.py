@@ -1080,6 +1080,53 @@ def preview_render(text: str) -> str:
     )
 
 
+PREVIEW_RETRY_SECONDS = 5.0
+
+
+async def _preview_get(session, url: str) -> tuple[int, object]:
+    """One GET, retried once inside a short rate-limit window.
+
+    Discord answers 429 with `retry_after` in seconds. Preview handed that
+    straight to the panel as "guild list refused: HTTP 429", so a read-back
+    opening one window made Preview look broken. One retry, capped, is the whole
+    fix: a longer window is still reported rather than sat on.
+    """
+    import aiohttp
+
+    status, payload = 0, None
+    for attempt in range(2):
+        async with session.get(url) as res:
+            status = res.status
+            try:
+                payload = await res.json()
+            except (ValueError, aiohttp.ContentTypeError):
+                payload = None
+        if status != 429 or attempt:
+            return status, payload
+        wait = PREVIEW_RETRY_SECONDS
+        if isinstance(payload, dict):
+            try:
+                wait = max(0.2, min(float(payload.get("retry_after") or wait),
+                                    PREVIEW_RETRY_SECONDS))
+            except BAD_NUMBER:
+                pass
+        await asyncio.sleep(wait)
+    return status, payload
+
+
+def cached_guild() -> tuple[str, str] | None:
+    """The first server in the last good inventory, or None.
+
+    Preview with no guild in the body asks Discord for the same list the panel
+    is already showing. When that call is rate-limited the inventory is still
+    right there, one second old, so the preview goes out instead of a 502.
+    """
+    for row in ((STATE.get("data") or {}).get("guilds") or []):
+        if isinstance(row, dict) and row.get("id"):
+            return str(row["id"]), str(row.get("name") or "")
+    return None
+
+
 async def api_preview(request: web.Request) -> web.Response:
     """Send one message — with one pooled attachment — so the pool can be seen
     in Discord without running a nuke. Bot token, guild and channel come from
@@ -1120,23 +1167,30 @@ async def api_preview(request: web.Request) -> web.Response:
             guild_id = wanted_guild
             guild_name = ""
             if not guild_id:
-                async with session.get(f"{api}/users/@me/guilds") as res:
-                    if res.status != 200:
+                status, guilds = await _preview_get(session, f"{api}/users/@me/guilds")
+                if status != 200 or not isinstance(guilds, list):
+                    cached = cached_guild()
+                    if cached is None:
                         return web.json_response(
-                            {"ok": False, "error": f"guild list refused: HTTP {res.status}"}, status=502)
-                    guilds = await res.json()
-                if not guilds:
+                            {"ok": False, "error": f"guild list refused: HTTP {status}"},
+                            status=502)
+                    guild_id, guild_name = cached
+                    log(f"[api] preview: guild list refused (HTTP {status}), "
+                        f"using the inventory already on screen", "warn")
+                elif not guilds:
                     return web.json_response({"ok": False, "error": "the bot is in no guild"}, status=400)
-                guild_id, guild_name = str(guilds[0]["id"]), guilds[0].get("name") or ""
+                else:
+                    first = guilds[0] if isinstance(guilds[0], dict) else {}
+                    guild_id = str(first.get("id") or "")
+                    guild_name = str(first.get("name") or "")
 
-            async with session.get(f"{api}/guilds/{guild_id}/channels") as res:
-                if res.status == 404:
-                    return web.json_response(
-                        {"ok": False, "error": "the bot is not in that server"}, status=404)
-                if res.status != 200:
-                    return web.json_response(
-                        {"ok": False, "error": f"channel list refused: HTTP {res.status}"}, status=502)
-                channels = await res.json()
+            status, channels = await _preview_get(session, f"{api}/guilds/{guild_id}/channels")
+            if status == 404:
+                return web.json_response(
+                    {"ok": False, "error": "the bot is not in that server"}, status=404)
+            if status != 200 or not isinstance(channels, list):
+                return web.json_response(
+                    {"ok": False, "error": f"channel list refused: HTTP {status}"}, status=502)
             targets = [row for row in channels
                        if isinstance(row, dict) and row.get("type") == 0
                        and not str(row.get("name", "")).startswith("nuke-")]

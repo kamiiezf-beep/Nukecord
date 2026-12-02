@@ -4,6 +4,41 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.52 - 2026-12-01
+
+### Fixed
+
+- **Preview treated one rate-limit window as a broken feature.** With no server
+  in the body it asked Discord for `GET /users/@me/guilds`, and a single 429
+  became `guild list refused: HTTP 429` (502) — while the panel already held
+  that list, one second old. Discord's 429 carries `retry_after`; the route
+  never read it.
+  - New `_preview_get()` retries once inside a capped wait (`retry_after`,
+    clamped to 5 s). A non-429 status returns immediately; a window that stays
+    shut is reported, never sat on. The same retry covers the channel list.
+  - If the guild list is still refused, `cached_guild()` answers from the last
+    good inventory and the preview goes out, with one warn line naming the
+    status. With no inventory the 502 stands.
+- **The sweep toast still counted unread servers as failures.** 2.3.49 fixed the
+  summary sentence but `app.js` decided the toast colour from `!row.ok`, and an
+  `unread: true` row is `ok: false` — so a budget stop turned the toast red
+  while the line above it said `13 not read (budget spent)`. The filter is now
+  `!row.ok && !row.unread`.
+
+### Tests
+
+`selftest_api.py` gained eleven checks: a short 429 is retried and a second
+request is really made; a 500 is reported without a retry; a window that stays
+shut is reported as 429 after exactly one retry; a junk `retry_after` still
+retries; `cached_guild()` reads the first server, skips rows with no id, and
+returns `None` for `None`, `{}`, `[]`, a junk `guilds` value and a list of
+non-dicts. `deploy_selftest.py` gained one packaging check that `app.js` filters
+unread rows out of the toast (60 → 61 checks).
+
+Twelve suites green on 3.12 and 3.14.
+
+---
+
 ## 2.3.51 - 2026-12-01
 
 ### Fixed
