@@ -2375,6 +2375,13 @@ def verdict_text(line: str) -> bool:
     # result — it was hiding the cycle line that said what actually happened.
     if re.match(r"^\s*[A-Za-z][\w .-]{0,24}\s*:\s*(?:[A-Za-z]:[\\/]|/)", text):
         return False
+    # The same block's tally rows ("cycles       : 1 (1 verified)") are padded
+    # columns, not results: they hid Loop's "cycle 1 ok · guild … · 15 pings"
+    # line the same way the report path did. Only padded keys are bookkeeping —
+    # a module's own "clean: ban: …" or "[b1] [OMEGA] ban: {…}" is a result and
+    # stays. Two-or-more spaces before the colon is the tell; one is prose.
+    if re.match(r"^\s*[A-Za-z][\w .-]{0,24}\s{2,}:", text):
+        return False
     return True
 
 

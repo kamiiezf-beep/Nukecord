@@ -4,6 +4,29 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.32 - 2026-12-01
+
+### Fixed
+
+- **Loop's history verdict was its own tally.** Every run keeps the last line
+  that says something about the work, and `autopilot.py` closes on a bookkeeping
+  block: `cycles       : 1 (1 verified)`, `total pings  : 15`,
+  `report       : C:\\…\\autopilot.jsonl`. The report path was already skipped;
+  the padded tally rows were not, so a finished Loop cycle read
+  `cycles       : 1 (1 verified)` in the history column instead of the line that
+  said what the cycle did. Padded-column keys (`key      : value`) are
+  bookkeeping and are skipped now. A module's own `clean: ban: {…}` or
+  `[b1] [OMEGA] ban: {…}` has no padding before the colon and still lands, and
+  `_classify` is untouched — a zero-failure summary is still not red.
+
+### Tests
+
+`selftest_api.py` asserts a tallied `cycles : N (M verified)` row is skipped,
+the `cycle 1 ok · guild … · pings in sample` line is kept, and the `clean:` /
+OMEGA lines stay green.
+
+---
+
 ## 2.3.31 - 2026-12-01
 
 ### Fixed

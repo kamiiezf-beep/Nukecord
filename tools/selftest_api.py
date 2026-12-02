@@ -1205,7 +1205,11 @@ for text, want in (
      "connected to Discord", False),
     ("[b1] [NUKE] created 3, failed 1", True),
     ("report       : C:\\Users\\x\\AppData\\Local\\Temp\\opencode\\autopilot.jsonl", False),
-    ("cycles       : 1 (1 verified)", True),
+    # Loop closes on a tally block, and the tally is bookkeeping: "cycles       :
+    # 1 (1 verified)" was beating the cycle line that said what the cycle did.
+    ("cycles       : 1 (1 verified)", False),
+    ("cycles       : 4 (3 verified)", False),
+    ("cycle 1 ok \u00b7 guild 'faggot' \u00b7 3 channels \u00b7 15 pings in sample", True),
     # The ping total is already the row's own counter; it is not a verdict.
     ("total pings  : 15", False),
 ):
