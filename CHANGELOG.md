@@ -4,7 +4,30 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
-## 2.3.27 - 2026-11-30
+## 2.3.28 - 2026-12-01
+
+### Fixed
+
+- **Every route that takes a server id now checks its shape.** `guild_id_ok()`
+  guarded the guild-settings card (2.3.26) and the arm handler plus the Loop
+  button (2.3.27); `/api/verify`, `/api/nuke` and `/api/module` still spawned a
+  Python child, logged in a bot and waited for `404 Unknown Guild`. All three
+  answer 400 `that server id is not a discord id` now, before a process exists.
+  `/api/verify` applies the check to the panel's stored `last_guild` too, so a
+  hand-edited `panel.json` cannot arm a read of a server that is not a server.
+- **The `verify_all` sweep filtered on type, not on shape.** It dropped dicts
+  and empty strings, then swept a bare integer as-is — one bad entry cost a bot
+  session and a 45-second ceiling, and the row it wrote described a failed read
+  of a server that does not exist. The list is filtered to snowflakes before the
+  25-item cap, so a sweep of `["abc", …25 real ids]` reads 25 servers, not 24.
+
+### Tests
+
+`selftest_api.py` gained refusals for all four routes; the suite's placeholder
+ids became snowflake-shaped, and the modules stub inventory matches the ids it
+asserts on.
+
+---
 
 ### Fixed
 

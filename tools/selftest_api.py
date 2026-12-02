@@ -338,7 +338,7 @@ check("the arm refusal names the id",
       "not a discord id" in payload.get("error", ""), payload.get("error", ""))
 check("the junk arm left the supervisor disarmed",
       A.supervisor().state["enabled"] is False, str(A.supervisor().state.get("enabled")))
-status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "42"}})
+status, payload = call(A.api_supervisor, {"action": "arm", "spec": {"bots": ["b1"], "guild": "9"}})
 check("arming a short number is a 400", status == 400, str(status))
 status, payload = call(A.api_autopilot, {"action": "start", "bots": ["b1"], "guild": "abc"})
 check("the autopilot button refuses a junk id",
@@ -576,7 +576,7 @@ check("icon expectation is a flag", "--expect-icon" in argv)
 check("topic expectation is a flag", "--expect-topics" in argv)
 
 CANNED = {
-    "guild": "123", "bot": "bot1", "bot_key": "b1",
+    "guild": "123123123123123123", "bot": "bot1", "bot_key": "b1",
     "facts": {"id": "123", "name": "GETFUCKED", "channels": 250, "text_channels": 248,
               "roles": 8, "topics": 248, "icon": True, "description": "x"},
     "messages": {"sampled_messages": 40, "sampled_pings": 37},
@@ -662,22 +662,23 @@ status, payload = call(A.api_verify, {})
 check("400 with nothing picked", status == 400, str(status))
 check("the error says how to fix it", "guild" in payload["error"], payload["error"])
 
-A.deploy.write_panel({**A.deploy.PANEL_DEFAULTS, "last_guild": "987"}, CFG)
+A.deploy.write_panel({**A.deploy.PANEL_DEFAULTS, "last_guild": "987654321098765432"}, CFG)
 status, payload = call(A.api_verify, {})
 check("200 once the panel names a server", status == 200, str(status))
-check("it verified the panel's guild", _stub_child.argv[_stub_child.argv.index("--guild") + 1] == "987",
+check("it verified the panel's guild", _stub_child.argv[_stub_child.argv.index("--guild") + 1] == "987654321098765432",
       str(_stub_child.argv))
 check("the line comes back with it", "250 channels" in payload["line"], payload["line"])
 
-status, payload = call(A.api_verify, {"guild": "555", "expect_channels": 9000,
+status, payload = call(A.api_verify, {"guild": "555555555555555555", "expect_channels": 9000,
                                        "expect_name": "GETFUCKED", "expect_icon": True})
 check("200", status == 200, str(status))
-check("an explicit guild wins", _stub_child.argv[_stub_child.argv.index("--guild") + 1] == "555")
+check("an explicit guild wins",
+      _stub_child.argv[_stub_child.argv.index("--guild") + 1] == "555555555555555555")
 check("the expectation is clamped on the way out", "500" in _stub_child.argv, str(_stub_child.argv))
 check("the name is passed", "--expect-name" in _stub_child.argv)
 
 A.VERIFY.update({"busy": True})
-status, payload = call(A.api_verify, {"guild": "555"})
+status, payload = call(A.api_verify, {"guild": "555555555555555555"})
 check("409 while a read-back runs", status == 409, str(status))
 check("the refusal is explained", "already running" in payload["error"], payload["error"])
 A.VERIFY.update({"busy": False, "last": {}, "at": 0.0, "guild": ""})
@@ -686,16 +687,16 @@ print("=== an armed loop is the other reader ===")
 sup = A.supervisor()
 sup.state["enabled"] = True
 badges_before = set(A.VERIFY["by_guild"])
-status, payload = call(A.api_verify, {"guild": "555"})
+status, payload = call(A.api_verify, {"guild": "555555555555555555"})
 check("a read-back is refused while the loop is armed", status == 409, str(status))
 check("the refusal says to disarm", "armed" in payload["error"], payload["error"])
-status, payload = call(A.api_verify_all, {"guilds": ["111"]})
+status, payload = call(A.api_verify_all, {"guilds": ["111111111111111111"]})
 check("a sweep is refused while the loop is armed", status == 409, str(status))
 check("the sweep refusal says to disarm", "armed" in payload["error"], payload["error"])
 check("neither refusal touched the badge map", set(A.VERIFY["by_guild"]) == badges_before,
       str(sorted(set(A.VERIFY["by_guild"]) ^ badges_before)))
 sup.state["enabled"] = False
-status, payload = call(A.api_verify, {"guild": "555"})
+status, payload = call(A.api_verify, {"guild": "555555555555555555"})
 check("disarming lets the read-back through", status == 200, str(status))
 
 print("=== the supervisor holds a spawn while a read-back runs ===")
@@ -749,9 +750,10 @@ print("=== a sweep drops guild ids that are not ids ===")
 A._verify_child = _stub_child
 A.VERIFY["by_guild"].clear()
 status, payload = call(A.api_verify_all,
-                       {"guilds": ["111", None, {"id": "222"}, True, "  ", 333]})
+                       {"guilds": ["111111111111111111", None, {"id": "222"}, True, "  ", 333333333333333333]})
 check("200 with the ids that are ids", status == 200, str(status))
-check("only the real ids were read", [row["guild"] for row in payload["results"]] == ["111", "333"],
+check("only the real ids were read",
+      [row["guild"] for row in payload["results"]] == ["111111111111111111", "333333333333333333"],
       str([row["guild"] for row in payload.get("results") or []]))
 A.VERIFY["by_guild"].clear()
 
@@ -865,12 +867,12 @@ class _ReadReq:
         return self._body
 
 
-body = asyncio.run(A.request_body(_ReadReq({"guild": "42"})))
-check("a consumed payload still yields its object", body == {"guild": "42"}, json.dumps(body))
-body = asyncio.run(A.request_body(_ReadReq({"guild": "42"}, length=0)))
+body = asyncio.run(A.request_body(_ReadReq({"guild": "424242424242424242"})))
+check("a consumed payload still yields its object", body == {"guild": "424242424242424242"}, json.dumps(body))
+body = asyncio.run(A.request_body(_ReadReq({"guild": "424242424242424242"}, length=0)))
 check("a bodyless POST is an empty dict, not a 500", body == {}, json.dumps(body))
-body = asyncio.run(A.request_body(_ReadReq({"guild": "42"}, length=0, encoding="chunked")))
-check("a chunked body is read even without a length", body == {"guild": "42"}, json.dumps(body))
+body = asyncio.run(A.request_body(_ReadReq({"guild": "424242424242424242"}, length=0, encoding="chunked")))
+check("a chunked body is read even without a length", body == {"guild": "424242424242424242"}, json.dumps(body))
 body = asyncio.run(A.request_body(_ReadReq([1, 2], length=20)))
 check("a non-object body falls back to empty here (the guard 400s it first)",
       body == {}, json.dumps(body))
@@ -910,7 +912,7 @@ A.VERIFY["by_guild"] = {}
 A.verify_path().write_text(json.dumps({
     "verify": {"ok": True, "facts": {"channels": 3}},
     "at": 5,
-    "guild": "77",
+    "guild": "777777777777777777",
     "by_guild": {
         "77": {"ok": True, "at": 5, "line": "fine", "channels": 3},
         "": {"ok": True},
@@ -929,7 +931,7 @@ A.verify_path().unlink(missing_ok=True)
 print("=== POST /api/verify refuses to read a half-built room ===")
 original_alive = A.child_alive
 A.child_alive = lambda: True
-status, payload = call(A.api_verify, {"guild": "555"})
+status, payload = call(A.api_verify, {"guild": "555555555555555555"})
 check("409 while a run is active", status == 409, str(status))
 check("the refusal says when to try again", "run is active" in payload["error"], payload["error"])
 A.child_alive = original_alive
@@ -937,14 +939,14 @@ A.child_alive = original_alive
 print("=== a manual read-back is a run too ===")
 A.write_history([])
 A._verify_child = _stub_child
-status, payload = call(A.api_verify, {"guild": "444"})
+status, payload = call(A.api_verify, {"guild": "444444444444444444"})
 check("200", status == 200, str(status))
 rows = A.read_history()
 check("one row was written", len(rows) == 1, str(len(rows)))
 row = rows[0] if rows else {}
 check("it is a verify row", row.get("kind") == "verify", str(row.get("kind")))
 check("exit 0 for a clean report", row.get("code") == 0, str(row.get("code")))
-check("it names the guild", row.get("guild") == "444", str(row.get("guild")))
+check("it names the guild", row.get("guild") == "444444444444444444", str(row.get("guild")))
 check("it keeps the verdict line", "250 channels" in str(row.get("line")), str(row.get("line")))
 check("it keeps the facts behind the verdict",
       (row.get("facts") or {}).get("channels") == 250 and
@@ -969,32 +971,34 @@ check("a failed read-back is all zeros", A.compact_facts({"error": "nope"}) == {
 print("=== verify all: one read per server, one row per read ===")
 A.write_history([])
 A.VERIFY["by_guild"] = {}
-status, payload = call(A.api_verify_all, {"guilds": ["111", "222"]})
+status, payload = call(A.api_verify_all, {"guilds": ["111111111111111111", "222222222222222222"]})
 check("200", status == 200, str(status))
 check("two results", len(payload.get("results") or []) == 2, json.dumps(payload)[:120])
 check("both are ok", all(r.get("ok") for r in payload.get("results") or []))
 check("the line counts them", "2/2 servers read back" in payload.get("line", ""), payload.get("line"))
-check("both badges came back", set(payload.get("by_guild") or {}) == {"111", "222"},
+check("both badges came back",
+      set(payload.get("by_guild") or {}) == {"111111111111111111", "222222222222222222"},
       json.dumps(sorted(payload.get("by_guild") or {})))
 check("two history rows", len(A.read_history()) == 2, str(len(A.read_history())))
 mid = getattr(_stub_child, "snap", {}) or {}
 check("the page is told the sweep size", (mid.get("sweep") or {}).get("total") == 2,
       json.dumps(mid.get("sweep")))
 check("the page is told which server is being read",
-      (mid.get("sweep") or {}).get("guild") == "222", json.dumps(mid.get("sweep")))
+      (mid.get("sweep") or {}).get("guild") == "222222222222222222",
+      json.dumps(mid.get("sweep")))
 check("the second read already counts the first", (mid.get("sweep") or {}).get("done") == 1,
       json.dumps(mid.get("sweep")))
 check("the sweep is cleared afterwards", A.verify_snapshot()["sweep"] == {},
       json.dumps(A.verify_snapshot()["sweep"]))
 
 A.VERIFY["busy"] = True
-status, payload = call(A.api_verify_all, {"guilds": ["111"]})
+status, payload = call(A.api_verify_all, {"guilds": ["111111111111111111"]})
 check("409 while a read is in flight", status == 409, str(status))
 A.VERIFY["busy"] = False
 
 original_alive = A.child_alive
 A.child_alive = lambda: True
-status, payload = call(A.api_verify_all, {"guilds": ["111"]})
+status, payload = call(A.api_verify_all, {"guilds": ["111111111111111111"]})
 check("409 while a run is active", status == 409, str(status))
 A.child_alive = original_alive
 
@@ -1015,13 +1019,15 @@ A._verify_child = _stub_child
 
 async def _stub_inventory(force=False):
     _stub_inventory.forced = force
-    return {"guilds": [{"id": "11"}, {"id": "12"}]}
+    return {"guilds": [{"id": "111111111111111111"}, {"id": "121212121212121212"}]}
 
 
 original_hydrate = A.hydrate
 A.hydrate = _stub_inventory
 results = asyncio.run(A.auto_verify_all())
-check("it read both servers", [row["guild"] for row in results or []] == ["11", "12"],
+check("it read both servers",
+      [row["guild"] for row in results or []]
+      == ["111111111111111111", "121212121212121212"],
       json.dumps(results))
 check("it refreshed the inventory first", getattr(_stub_inventory, "forced", False) is True)
 check("it held each server to the configured budget",
@@ -1038,7 +1044,7 @@ original_hydrate = A.hydrate
 
 async def _stub_hydrate(force=False):
     _stub_hydrate.calls = getattr(_stub_hydrate, "calls", 0) + 1
-    return {"guilds": [{"id": "900", "name": "nine"}]}
+    return {"guilds": [{"id": "900900900900900900", "name": "nine"}]}
 
 
 A.hydrate = _stub_hydrate
@@ -1046,7 +1052,8 @@ A.write_history([])
 status, payload = call(A.api_verify_all, {})
 check("200 with an empty body", status == 200, str(status))
 check("the inventory was asked", getattr(_stub_hydrate, "calls", 0) == 1)
-check("the one server was read", [r["guild"] for r in payload.get("results") or []] == ["900"],
+check("the one server was read",
+      [r["guild"] for r in payload.get("results") or []] == ["900900900900900900"],
       json.dumps(payload.get("results")))
 
 
@@ -1062,7 +1069,7 @@ A._verify_child = original_child
 
 print("=== a sweep's failure line names the server, not the timestamp ===")
 A.VERIFY["by_guild"] = {"5": {"ok": False, "line": "badplace · channels 3 · roles 1 · topics 0 · channels 3 < expected 250"}}
-line = A.sweep_summary([{"guild": "5", "ok": False, "line": "badplace · something"}])
+line = A.sweep_summary([{"guild": "555555555555555555", "ok": False, "line": "badplace · something"}])
 check("it names the guild", "badplace" in line, line)
 check("it counts the good ones", line.startswith("0/1"), line)
 
@@ -1884,11 +1891,12 @@ print("=== GET /api/modules paints the whole catalogue ===")
 # which made the panel unusable for anyone holding nothing but a token.
 A.STATE["data"] = {
     "accounts": {"op": {"manageable": [
-        {"id": "11", "name": "operator guild", "approximate_member_count": 50},
+        {"id": "111111111111111111", "name": "operator guild", "approximate_member_count": 50},
     ]}},
     "bots": {
-        "b1": {"guild_ids": {"11", "22"}, "guilds": [{"id": "22", "name": "bot only"}]},
-        "b2": {"guild_ids": {"11"}, "guilds": []},
+        "b1": {"guild_ids": {"111111111111111111", "222222222222222222"},
+               "guilds": [{"id": "222222222222222222", "name": "bot only"}]},
+        "b2": {"guild_ids": {"111111111111111111"}, "guilds": []},
     },
 }
 status, payload = call(A.api_modules, {}, method="GET")
@@ -1904,12 +1912,17 @@ check("no script path leaks to the panel",
 check("the roster is named", [bot["key"] for bot in payload["bots"]] == ["b1", "b2", "b3", "b4"],
       str([bot["key"] for bot in payload["bots"]]))
 rows = {row["id"]: row for row in payload["guilds"]}
-check("the operator guild is there", "11" in rows, str(sorted(rows)))
-check("the bot-only guild is there too", "22" in rows, str(sorted(rows)))
-check("the bot-only guild is marked as such", rows["22"]["operator"] is False, str(rows["22"]))
-check("presence is per bot", rows["11"]["bots"]["b1"] is True and rows["11"]["bots"]["b2"] is True,
-      str(rows["11"]["bots"]))
-check("a bot outside a guild reads false", rows["22"]["bots"]["b2"] is False, str(rows["22"]["bots"]))
+OPGUILD = "111111111111111111"
+BOTGUILD = "222222222222222222"
+check("the operator guild is there", OPGUILD in rows, str(sorted(rows)))
+check("the bot-only guild is there too", BOTGUILD in rows, str(sorted(rows)))
+check("the bot-only guild is marked as such", rows[BOTGUILD]["operator"] is False,
+      str(rows[BOTGUILD]))
+check("presence is per bot",
+      rows[OPGUILD]["bots"]["b1"] is True and rows[OPGUILD]["bots"]["b2"] is True,
+      str(rows[OPGUILD]["bots"]))
+check("a bot outside a guild reads false",
+      rows[BOTGUILD]["bots"]["b2"] is False, str(rows[BOTGUILD]["bots"]))
 check("the panel is not busy", payload["busy"] is False, str(payload["busy"]))
 
 print("=== GET /api/modules survives a fleet that cannot be read ===")
@@ -1944,20 +1957,20 @@ check("no target is a 400", status == 400, str(status))
 check("the error says how to mean every server",
       "all" in payload.get("error", ""), payload.get("error", ""))
 
-status, payload = call(A.api_module, {"module": "nuke", "guild": "11", "values": ["x"]})
+status, payload = call(A.api_module, {"module": "nuke", "guild": "111111111111111111", "values": ["x"]})
 check("values that are not an object are a 400", status == 400, str(status))
 
-status, payload = call(A.api_module, {"module": "nuke", "guild": "11", "bots": "b1"})
+status, payload = call(A.api_module, {"module": "nuke", "guild": "111111111111111111", "bots": "b1"})
 check("a bots value that is not a list is a 400", status == 400, str(status))
 check("the error names the list", payload.get("error") == "bots must be a list", payload.get("error", ""))
 status, payload = call(A.api_module, {"module": "nuke", "all": "false"})
 check("a string all flag is a 400, not a fleet run", status == 400, str(status))
 
-status, payload = call(A.api_module, {"module": "super_nuke", "guild": "11", "values": {"bogus": 1}})
+status, payload = call(A.api_module, {"module": "super_nuke", "guild": "111111111111111111", "values": {"bogus": 1}})
 check("an unknown field is a 400", status == 400, str(status))
 check("the field is named", "bogus" in payload.get("error", ""), payload.get("error", ""))
 
-status, payload = call(A.api_module, {"module": "super_nuke", "guild": "11", "values": {"channels": "lots"}})
+status, payload = call(A.api_module, {"module": "super_nuke", "guild": "111111111111111111", "values": {"channels": "lots"}})
 check("a non-numeric field is a 400", status == 400, str(status))
 
 print("=== POST /api/module spawns the launcher, not the module ===")
@@ -1973,7 +1986,7 @@ real_spawn = A.spawn
 A.spawn = fake_module_spawn
 try:
     status, payload = call(A.api_module, {
-        "module": "super_nuke", "bots": ["b1", "b2"], "guild": "11",
+        "module": "super_nuke", "bots": ["b1", "b2"], "guild": "111111111111111111",
         "values": {"channels": 120}, "dry_run": True,
     })
     check("200", status == 200, str(status))
@@ -1982,7 +1995,8 @@ try:
     check("the child is the launcher", any(str(part).endswith("run_module.py") for part in argv), str(argv))
     check("the module key is passed", argv[argv.index("--module") + 1] == "super_nuke", str(argv))
     check("the bots are passed as keys", argv[argv.index("--bots") + 1] == "b1,b2", str(argv))
-    check("the guild is passed", argv[argv.index("--guild") + 1] == "11", str(argv))
+    check("the guild is passed", argv[argv.index("--guild") + 1] == "111111111111111111",
+          str(argv))
     check("the edited value is passed as a set", "channels=120" in argv, str(argv))
     check("dry run is passed through", "--dry-run" in argv, str(argv))
     check("one child for the whole fleet", len(module_calls) == 1, str(len(module_calls)))
@@ -1995,7 +2009,7 @@ try:
     check("a fleet-wide run needs no --set", "--set" not in argv, str(argv))
 
     module_calls.clear()
-    status, payload = call(A.api_module, {"module": "loop", "guild": "11", "bots": ["b1", "b9"]})
+    status, payload = call(A.api_module, {"module": "loop", "guild": "111111111111111111", "bots": ["b1", "b9"]})
     check("a stale bot key does not fail the run", status == 200, str(status))
     check("the stale key is reported", payload.get("skipped") == ["b9"], str(payload))
     argv = module_calls[0]["argv"] if module_calls else []
@@ -2017,8 +2031,8 @@ async def _stub_probe(token, label="bot"):
         "ok": True,
         "label": "pasted bot",
         "me": {"id": "555", "bot": True},
-        "guilds": [{"id": "22"}],
-        "manageable": [{"id": "22"}],
+        "guilds": [{"id": "222222222222222222"}],
+        "manageable": [{"id": "222222222222222222"}],
     }
 
 

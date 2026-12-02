@@ -2081,6 +2081,9 @@ async def api_verify(request: web.Request) -> web.Response:
         return web.json_response(
             {"ok": False, "error": "pick a server, or pass ?guild="}, status=400
         )
+    if not guild_id_ok(guild):
+        return web.json_response(
+            {"ok": False, "error": "that server id is not a discord id"}, status=400)
     if VERIFY["busy"]:
         return web.json_response({"ok": False, "error": "a read-back is already running"}, status=409)
     blocked = verify_blocked()
@@ -2191,7 +2194,8 @@ async def api_verify_all(request: web.Request) -> web.Response:
     guilds = [
         str(guild).strip()
         for guild in guilds
-        if isinstance(guild, (str, int)) and not isinstance(guild, bool) and str(guild).strip()
+        if isinstance(guild, (str, int)) and not isinstance(guild, bool)
+        and str(guild).strip() and guild_id_ok(str(guild).strip())
     ][:25]
     if not guilds:
         return web.json_response({"ok": False, "error": "no servers to read back"}, status=400)
@@ -2589,6 +2593,9 @@ async def api_nuke(request: web.Request) -> web.Response:
     guild = "" if body.get("all") else str(body.get("guild") or "")
     if not guild and not body.get("all"):
         return web.json_response({"ok": False, "error": "pick a server, or arm NUKE ALL"}, status=400)
+    if guild and not guild_id_ok(guild):
+        return web.json_response(
+            {"ok": False, "error": "that server id is not a discord id"}, status=400)
 
     argv = child_cmd("nuke_fleet.py") + ["--bots", ",".join(selected)]
     if guild:
@@ -2700,6 +2707,9 @@ async def api_module(request: web.Request) -> web.Response:
         return web.json_response(
             {"ok": False, "error": "pick a server, or pass all: true"}, status=400
         )
+    if guild and not guild_id_ok(guild):
+        return web.json_response(
+            {"ok": False, "error": "that server id is not a discord id"}, status=400)
 
     values = body.get("values") or {}
     if not isinstance(values, dict):
