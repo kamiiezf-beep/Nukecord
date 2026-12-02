@@ -31,6 +31,7 @@ from core import (
     giveups,
     GOVERNOR,
     log,
+    NUMBER_ERRORS,
     pick,
     RATELIMIT_WAIT,
     render,
@@ -58,8 +59,10 @@ _OMEGA = MAIN.get("omega") if isinstance(MAIN.get("omega"), dict) else {}
 def _int(key: str, default: int, low: int, high: int) -> int:
     try:
         return max(low, min(int(_OMEGA.get(key, default)), high))
-    except (TypeError, ValueError):
-        return default
+    except NUMBER_ERRORS:
+        # `{"omega": {"channels": 1e400}}` is valid JSON and parses to inf;
+        # int(inf) is OverflowError, which used to stop this module at import.
+        return max(low, min(int(default), high))
 
 
 def _flag(key: str, default: bool = True) -> bool:

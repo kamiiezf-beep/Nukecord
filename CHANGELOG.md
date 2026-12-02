@@ -4,6 +4,36 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.65 - 2026-12-02
+
+### Fixed
+
+- **An infinite knob stopped Omega at import.** `1e400` is valid JSON and
+  `json.loads` turns it into `inf`; `int(inf)` raises `OverflowError`, not
+  `ValueError`. `omega._int()` caught only `TypeError`/`ValueError`, so a
+  hand-edited `{"omega": {"channels": 1e400}}` killed the whole module before
+  it started — the same class as the `settings` fix, one layer down.
+  `media.attach_every()` had the same hole.
+  - Both now catch `core.NUMBER_ERRORS` (which includes `OverflowError`), so a
+    knob that is not a usable number reads as its documented default and the
+    run continues. Omega's fallback is clamped into range, not returned raw.
+- **A retry field holding only spaces was sent as zero.** `Number("   ")` is 0
+  and the guard compared against the empty string, so an accidental space in
+  the budget field silently meant "never retry". The field is trimmed before
+  the refusal now; the panel UI suite covers it beside the empty-field case.
+
+### Suite
+
+`selftest_brand.py` gains 3 checks: infinity reads as off in `attach_every`,
+Omega's integer knob falls back for `inf` and for a word, and the module still
+imports afterwards. `selftest_panel.py` gains 1 static check for the trim;
+`tools/uitest/run.cjs` gains the whitespace-field case (284 checks).
+
+14/14 Python suites green on 3.12 and 3.14, panel UI suite green locally and in
+CI.
+
+---
+
 ## 2.3.64 - 2026-12-02
 
 ### Fixed

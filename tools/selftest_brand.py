@@ -217,6 +217,31 @@ def test_the_shell_names_the_config_dir() -> None:
     check("and the temp fleet is read again", settings.load_config().get("channel_count") == 1)
 
 
+def test_infinite_knobs() -> None:
+    """1e400 is valid JSON and parses to inf; int(inf) is OverflowError.
+
+    Omega builds its budgets at import, so one infinite knob used to stop the
+    module before it started, with a traceback about a float. A junk knob reads
+    as the documented default instead.
+    """
+    print("=== an infinite knob does not stop a module ===")
+    import media
+    write_config(omega={"attach_every": float("inf")})
+    check("attach_every reads infinity as off", media.attach_every() == 0,
+          str(media.attach_every()))
+    saved = omega._OMEGA
+    try:
+        omega._OMEGA = {"channels": float("inf")}
+        check("omega's integer knob falls back", omega._int("channels", 250, 1, 500) == 250,
+              str(omega._int("channels", 250, 1, 500)))
+        omega._OMEGA = {"channels": "lots"}
+        check("a word falls back the same way", omega._int("channels", 250, 1, 500) == 250,
+              str(omega._int("channels", 250, 1, 500)))
+    finally:
+        omega._OMEGA = saved
+    write_config()
+
+
 def test_nuke() -> None:
     print("=== nuke ===")
     write_config(keep_branding=True)
@@ -351,6 +376,7 @@ def main() -> int:
     test_keep_branding_helper()
     test_config_survives_a_bad_file()
     test_the_shell_names_the_config_dir()
+    test_infinite_knobs()
     test_nuke()
     test_purge()
     test_omega()

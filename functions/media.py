@@ -28,7 +28,7 @@ from urllib.parse import unquote
 import aiohttp
 import discord
 
-from core import log
+from core import NUMBER_ERRORS, log
 from settings import load_config
 
 TAG = "[MEDIA]"
@@ -135,7 +135,8 @@ def attach_every() -> int:
     """One attachment every N messages. 0 disables, 1 is every message."""
     try:
         value = int(_omega().get("attach_every", 0))
-    except (TypeError, ValueError):
+    except NUMBER_ERRORS:
+        # Infinity is valid JSON, parses to inf, and int(inf) is OverflowError.
         return 0
     return max(0, min(value, 100))
 

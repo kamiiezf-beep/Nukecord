@@ -82,6 +82,8 @@ check("rps keeps a numeric guard", "Number(m.rps)" in UI, "no numeric guard")
 check("an edited retry field is not repainted", "!supDirty.retries" in UI, "no dirty guard")
 check("editing the field marks it dirty", 'supDirty.retries = true' in UI, "no input listener")
 check("the submitted value clears the dirty mark", "supDirty.retries = false" in UI, "never clears")
+# Number("   ") is 0: a whitespace-only field used to set the budget to zero.
+check("a whitespace-only retry field is refused", "raw.trim()" in UI, 'raw === "" is back')
 
 print()
 print(f"failures: {fails}")

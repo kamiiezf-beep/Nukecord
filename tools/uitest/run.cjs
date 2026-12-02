@@ -1094,6 +1094,20 @@ check("the version chip is visible", (await d.evaluate(
   check("the refusal says what to type", /type a retry count/i.test((await toastLog()).join(" ")),
     (await toastLog()).join(" | ").slice(0, 140));
 
+  // A field holding only spaces is the same question with no answer in it:
+  // Number(" ") is 0, so it used to set the budget to "never retry".
+  const beforeSpaces = (await recordedFor("/api/supervisor")).length;
+  await d.evaluate(`(() => {
+    const el = document.getElementById("sup-retries");
+    el.value = "   ";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  })()`);
+  await d.click({ selector: "#btn-set-retries" });
+  await sleep(600);
+  check("a whitespace-only retry field is refused too",
+    (await recordedFor("/api/supervisor")).length === beforeSpaces,
+    String((await recordedFor("/api/supervisor")).length - beforeSpaces));
+
   // Zero is a real setting: one crash ends the loop.
   await d.evaluate(`(() => {
     const el = document.getElementById("sup-retries");

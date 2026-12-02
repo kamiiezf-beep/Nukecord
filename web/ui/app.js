@@ -1604,7 +1604,7 @@ $("btn-set-target").addEventListener("click", async () => {
 $("btn-set-retries").addEventListener("click", async () => {
   try {
     const raw = $("sup-retries").value;
-    if (raw === "") return toast("type a retry count, or 0 for no retries", true);
+    if (!raw.trim()) return toast("type a retry count, or 0 for no retries", true);
     const res = await api("/api/supervisor", {
       action: "retries",
       retries: Number(raw),
