@@ -1219,6 +1219,47 @@ check("400 when there is nothing to read", status == 400, str(status))
 A.hydrate = original_hydrate
 A._verify_child = original_child
 
+print("=== a sweep is cut at its own budget, not per server ===")
+# One 45s ceiling per server and no ceiling on the sweep: twenty-five servers no
+# bot could see ran up to eighteen minutes inside a single /api/verify_all
+# request, with VERIFY["busy"] holding every other read-back off the whole time.
+import time as _time  # noqa: E402
+
+original_child = A._verify_child
+original_budget = A.VERIFY_SWEEP_SECONDS
+
+
+async def _slow_visible(argv, timeout):
+    await asyncio.sleep(0.25)
+    return 0, json.dumps(dict(CANNED, ok=False, problems=["no bot could see the guild"]))
+
+
+A._verify_child = _slow_visible
+A.VERIFY_SWEEP_SECONDS = 3.5
+A.write_history([])
+A.VERIFY["by_guild"] = {}
+sweep_ids = [f"157677447726445{index:03d}" for index in range(10)]
+started = _time.monotonic()
+rows = asyncio.run(A.run_verify_sweep(sweep_ids))
+took = _time.monotonic() - started
+reached = [row for row in rows if not row.get("unread")]
+unread = [row for row in rows if row.get("unread")]
+check("the sweep comes back inside its budget", took < 3.0, f"{took:.2f}s")
+check("every server gets a row", len(rows) == len(sweep_ids), str(len(rows)))
+check("the ones it reached were read", len(reached) >= 1, str(len(reached)))
+check("the rest are named as unread", len(unread) == len(rows) - len(reached), str(len(unread)))
+check("an unread row says why", "budget" in (unread[0].get("line") or ""), str(unread[0]))
+check("an unread row is not a pass", unread[0].get("ok") is False, str(unread[0]))
+check("the busy flag came back down", A.VERIFY["busy"] is False)
+check("the sweep state is cleared", A.VERIFY["sweep"] == {}, str(A.VERIFY["sweep"]))
+line = A.sweep_summary(rows, 0)
+check("the summary does not claim all ok", "all ok" not in line, line)
+check("the summary names the unread ones", "not read" in line, line)
+A.VERIFY_SWEEP_SECONDS = original_budget
+A._verify_child = original_child
+A.VERIFY["by_guild"] = {}
+A.write_history([])
+
 print("=== a sweep's failure line names the server, not the timestamp ===")
 A.VERIFY["by_guild"] = {"5": {"ok": False, "line": "badplace · channels 3 · roles 1 · topics 0 · channels 3 < expected 250"}}
 line = A.sweep_summary([{"guild": "555555555555555555", "ok": False, "line": "badplace · something"}])

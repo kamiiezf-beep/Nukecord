@@ -1890,6 +1890,16 @@ async def kill_tree(proc) -> None:
 # the route and by /api/state, so a reload still shows the last read-back.
 VERIFY: dict = {"busy": False, "last": {}, "at": 0.0, "guild": "", "by_guild": {}, "sweep": {}}
 VERIFY_TIMEOUT = 45.0
+# The sweep is one child per server, one at a time, each with its own 45 s
+# ceiling and no ceiling of its own: twenty-five servers nobody could read ran
+# eighteen minutes inside a single /api/verify_all request, with VERIFY["busy"]
+# holding every other read-back off the whole time. VERIFY_SWEEP_SECONDS is the
+# budget for the job, not for the server - the same rule the probe, the media
+# pool and the read-back itself already follow.
+VERIFY_SWEEP_SECONDS = 150.0
+# Below this there is not enough left for a child to log in and answer, so the
+# server is recorded as not read instead of spending the budget on a corpse.
+SWEEP_MIN_ATTEMPT = 3.0
 
 
 def verify_path() -> Path:
@@ -2218,10 +2228,17 @@ async def api_verify(request: web.Request) -> web.Response:
 
 
 async def run_verify_sweep(guilds: list[str], expect_channels=None) -> list[dict] | None:
-    """Read every named guild back, one at a time.
+    """Read every named guild back, one at a time, inside one job budget.
 
     One bot session per read and a 45s ceiling each: in parallel they would
     rate-limit each other and a sweep would answer slower than a queue.
+
+    Sequential is why the budget is here. Twenty-five servers that no bot can
+    see cost up to eighteen minutes, and the request that asked for them held
+    VERIFY["busy"] the whole time - every other read-back answered 409 while a
+    sweep nobody was watching ground through ids Discord has never heard of.
+    The sweep now stops at VERIFY_SWEEP_SECONDS: servers already read keep their
+    answer, the rest are recorded as not read, and the summary says so.
     """
     if VERIFY["busy"]:
         return None
@@ -2229,12 +2246,29 @@ async def run_verify_sweep(guilds: list[str], expect_channels=None) -> list[dict
     VERIFY["sweep"] = {"total": len(guilds), "done": 0, "guild": ""}
     await broadcast_state()
     results = []
+    deadline = time.monotonic() + max(1.0, float(VERIFY_SWEEP_SECONDS))
+    unread = 0
     try:
         for guild in guilds:
+            left = deadline - time.monotonic()
+            if left < SWEEP_MIN_ATTEMPT:
+                # Not a pass and not a failure: nobody asked Discord yet. A row
+                # that says which of the two it is keeps the summary honest.
+                unread += 1
+                results.append({
+                    "guild": str(guild),
+                    "ok": False,
+                    # `unread`, not `skipped`: the route already reports
+                    # `skipped` for servers over the 25-item cap.
+                    "unread": True,
+                    "line": f"not read: the {VERIFY_SWEEP_SECONDS:.0f}s sweep budget ran out",
+                })
+                VERIFY["sweep"]["done"] = len(results)
+                continue
             VERIFY["sweep"]["guild"] = str(guild)
             await broadcast_state()
             started = time.time()
-            result = await run_verify(guild, expect_channels)
+            result = await run_verify(guild, expect_channels, timeout=min(VERIFY_TIMEOUT, left))
             record_verify_history(guild, result, started)
             results.append({
                 "guild": str(guild),
@@ -2243,6 +2277,12 @@ async def run_verify_sweep(guilds: list[str], expect_channels=None) -> list[dict
             })
             VERIFY["sweep"]["done"] = len(results)
             await broadcast_state()
+        if unread:
+            log(
+                f"[verify] sweep budget of {VERIFY_SWEEP_SECONDS:.0f}s spent — "
+                f"{unread} of {len(guilds)} server(s) not read",
+                "warn",
+            )
     finally:
         VERIFY["busy"] = False
         VERIFY["sweep"] = {}

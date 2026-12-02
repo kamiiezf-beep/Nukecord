@@ -4,6 +4,50 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.43 - 2026-12-01
+
+### Fixed
+
+- **A read-back sweep had no budget of its own.** `/api/verify_all` reads every
+  named server back with one child process per server, **one at a time** — that
+  part is deliberate, because children in parallel rate-limit each other. What
+  was missing was a ceiling on the job: each read inherited the 45 s
+  `VERIFY_TIMEOUT` and the loop walked all 25 ids regardless. A sweep of ids no
+  bot can see therefore cost up to **18 minutes**, and for that whole window
+  `VERIFY["busy"]` stayed true:
+  - every other read-back answered **409** — the panel's own Verify button
+    reported the sweep as busy, correctly, for eighteen minutes;
+  - `supervisor_loop()` and `spawn()` refuse while `VERIFY["busy"]` is set, so a
+    stale sweep also blocked starting a run.
+  - The sweep now takes **one deadline for the whole job**: each read gets
+    `min(VERIFY_TIMEOUT, left)`, and a server with less than
+    `SWEEP_MIN_ATTEMPT` (3 s) remaining is recorded as not read instead of
+    spending the budget on a corpse.
+  - `VERIFY_SWEEP_SECONDS = 150.0`. Servers already read keep their answer —
+    the sweep stops buying more, it does not throw away what it has.
+  - Unread rows carry `unread: true` and the line
+    `not read: the 150s sweep budget ran out`. `unread` is kept separate from
+    the route's existing `skipped`, which means "past the 25-item cap" — two
+    different facts, two different keys.
+  - One warn log when the budget is spent:
+    `[verify] sweep budget of 150s spent — 4 of 5 server(s) not read`.
+
+### Tests
+
+`selftest_api.py` gained `[a sweep is cut at its own budget, not per server]`:
+
+- a 3.5 s sweep budget, ten fake guild ids, a stubbed child taking 0.25 s each;
+- the sweep returns far inside `10 × VERIFY_TIMEOUT`;
+- reached servers carry a verdict, the rest carry `unread: True` and a line that
+  names the budget;
+- `VERIFY["busy"]` is false on the way out, budget spent or not.
+
+Ten checks. Live on the installed build: five ids, one real and four unknown to
+Discord — **6.21 s**, one read, four `unread`, `busy` cleared, and the panel's
+Verify button answered immediately afterwards.
+
+---
+
 ## 2.3.42 - 2026-12-01
 
 ### Fixed
