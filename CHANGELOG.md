@@ -4,6 +4,35 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.61 - 2026-12-02
+
+### Fixed
+
+- **A typo'd bot key in the Modules grid ran the whole fleet.** `POST
+  /api/module` with `bots: ["b9"]` logged `dropping unknown bot key(s): b9` and
+  then, because the surviving selection was empty and a roster existed, started
+  the module with no `--bots` at all — which the launcher reads as *every bot*.
+  A stale key left over from a removed token therefore widened the blast radius
+  instead of being refused, and the only evidence was a warn line above a run
+  that looked intended.
+  - A selection that names bots but keeps none is now `400 no matching bot: b9
+    not in roster (…)`, the same wording `/api/nuke` already used, and nothing
+    is spawned. Omitting `bots` entirely still means the whole fleet — that is
+    the launcher's own default, unchanged.
+- **`POST /api/tokens {"action": "remove"}` accepted a non-string** in 2.3.59;
+  the panel's own Fleet view sends a string, so this was a caller-side hole
+  rather than a visible one. Pinned in the suite with the rest of the body-type
+  table.
+
+### Suite
+
+`selftest_api.py` gains 3 checks: a selection of only stale keys is refused by
+name, and the refusal spawns nothing.
+
+14/14 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.60 - 2026-12-02
 
 ### Fixed

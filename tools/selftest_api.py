@@ -2412,6 +2412,14 @@ try:
     argv = module_calls[0]["argv"] if module_calls else []
     check("only the live key is passed", argv[argv.index("--bots") + 1] == "b1", str(argv))
 
+    # Every key unknown used to fall through to "run the whole fleet", so a typo
+    # in the grid widened the blast radius instead of being refused.
+    module_calls.clear()
+    status, payload = call(A.api_module, {"module": "silent", "guild": "111111111111111111", "bots": ["b9"]})
+    check("a selection of only stale keys is a 400", status == 400, f"{status} {payload}")
+    check("the refusal names the key", "b9" in (payload.get("error") or ""), str(payload.get("error")))
+    check("nothing was spawned for it", module_calls == [], str(module_calls))
+
     # A text field becomes one command-line argument. Windows refuses a command
     # line past 32k, so a 40k message never reached a child — the spawn raised
     # and the route answered 500 with no clue which field did it.

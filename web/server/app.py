@@ -3017,6 +3017,12 @@ async def api_module(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "all must be true or false"}, status=400)
     if unknown:
         log(f"[api] dropping unknown bot key(s): {', '.join(unknown)}", "warn")
+    # A named but entirely unknown selection used to fall through to "run every
+    # bot": a typo'd key in the Modules grid quietly widened the blast radius.
+    # No `bots` key at all still means the whole fleet, which is what the
+    # launcher does with no --bots.
+    if not selected and body.get("bots"):
+        return web.json_response({"ok": False, "error": _no_bots_error(unknown)}, status=400)
     if not selected and not deploy.bot_roster(read_cfg()):
         return web.json_response({"ok": False, "error": _no_bots_error(unknown)}, status=400)
 
