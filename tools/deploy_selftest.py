@@ -43,6 +43,11 @@ def check(name: str, condition: bool, detail: str = "") -> None:
         print(f"  FAIL {name}  {detail}")
 
 
+async def _async_value(value):
+    """Stub transport: one answer, no socket."""
+    return value
+
+
 def make_fixture(tmp: Path) -> Path:
     """A config the suite owns, so the assertions do not depend on this machine.
 
@@ -183,6 +188,121 @@ def main() -> int:
     finally:
         deploy._snapshot_now = saved_now
         deploy.PROBE_SECONDS = saved_seconds
+
+    print("\n[guild list pagination]")
+    # /users/@me/guilds hands back at most 200 rows and takes `after` for the
+    # next page. A single-page read is how the panel told an operator that a
+    # bot was missing from a guild it was standing in: the row was on page two.
+    import rest as _rest
+    import invite as _invite
+
+    class _PagedClient:
+        """A Client whose transport is a list of pages and a request log."""
+
+        def __init__(self, pages: list, ignore_after: bool = False) -> None:
+            self.pages = pages
+            self.ignore_after = ignore_after
+            self.calls: list[dict] = []
+
+        async def try_request(self, method: str, route: str, **kw):
+            params = dict(kw.get("params") or {})
+            self.calls.append(params)
+            index = 0 if self.ignore_after else min(len(self.calls) - 1, len(self.pages) - 1)
+            return self.pages[index] if self.pages else None
+
+    def page(start: int, count: int) -> list[dict]:
+        return [{"id": str(start + i), "name": f"g{start + i}"} for i in range(count)]
+
+    client = _PagedClient([page(1, 200), page(201, 200), page(401, 5)])
+    rows = asyncio.run(_rest.Client.guilds(client))
+    check("three pages are all read", len(rows) == 405, str(len(rows)))
+    check("the cursor is the last id of each page",
+          [c.get("after") for c in client.calls] == [None, "200", "400"],
+          str([c.get("after") for c in client.calls]))
+    check("no guild is counted twice", len({r["id"] for r in rows}) == len(rows))
+
+    # A bot token's route ignores `after`; the same page arriving twice must
+    # stop the loop instead of filling the list with duplicates.
+    stubborn = _PagedClient([page(1, 200)], ignore_after=True)
+    rows = asyncio.run(_rest.Client.guilds(stubborn))
+    check("a server that ignores after cannot loop", len(rows) == 200, str(len(rows)))
+    check("it is asked twice, no more", len(stubborn.calls) == 2, str(len(stubborn.calls)))
+
+    for payload in (None, True, {"message": "nope"}):
+        # 403/404 come back as None and a bodiless success as True; neither is
+        # an empty account, and neither may raise out of a snapshot.
+        bare = _PagedClient([])
+        bare.try_request = lambda *a, _p=payload, **k: _async_value(_p)
+        check(f"a non-list payload reads as no guilds ({payload!r})",
+              asyncio.run(_rest.Client.guilds(bare)) == [])
+
+    print("\n[fleet and operator reads survive a hand-edited file]")
+    app_id = "907000000000000001"
+    bots = _invite.fleet({"bots": [
+        "not a dict",
+        {"name": "old config", "token": "t-old", "bot_id": app_id},
+        {"name": "new config", "token": "t-new", "application_id": app_id},
+        {"name": "empty", "token": ""},
+    ]})
+    check("a non-dict bot row is skipped", len(bots) == 2, str(bots))
+    check("bot_id stands in for a missing application_id", bots[0]["app_id"] == app_id, str(bots[0]))
+    check("application_id still wins", bots[1]["app_id"] == app_id, str(bots[1]))
+
+    saved_conf = _invite.CONF
+    harvest_dir = Path(tempfile.mkdtemp(prefix="nuke-harvest-"))
+    try:
+        _invite.CONF = harvest_dir
+        (harvest_dir / "harvest.json").write_text("{not json", encoding="utf-8")
+        check("a broken harvest file falls back to the config token",
+              _invite.load_operator({"operator_token": "from-config"}) == "from-config")
+        (harvest_dir / "harvest.json").write_text(json.dumps(
+            {"valid": ["junk", {"validation": {"bot": True}, "token": "bot-token"},
+                       {"validation": {"bot": False}, "token": "user-token"}]}),
+            encoding="utf-8")
+        check("a bot entry is not an operator",
+              _invite.load_operator({}) == "user-token")
+    finally:
+        _invite.CONF = saved_conf
+
+    print("\n[confirm reads the whole list]")
+    target = "1576774477264457858"
+
+    class _Operator:
+        def __init__(self, shown: list[dict]) -> None:
+            self.shown = shown
+
+        async def guilds(self):
+            return self.shown
+
+    class _BotClient:
+        def __init__(self, *a, **kw) -> None:
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return None
+
+        async def identify(self):
+            return {"_is_bot": True}
+
+        async def guilds(self):
+            return [{"id": target}]
+
+    saved_client = _invite.Client
+    _invite.Client = _BotClient
+    try:
+        one = [{"name": "b1", "token": "t1", "app_id": app_id}]
+        late = _Operator([{"id": "1"}, {"id": target}])
+        check("a guild on page two still confirms",
+              asyncio.run(_invite.confirm(late, target, one)) == {"b1": True})
+        check("an operator without the guild confirms nothing",
+              asyncio.run(_invite.confirm(_Operator([{"id": "1"}]), target, one)) == {"b1": False})
+        check("a row with no id does not raise",
+              asyncio.run(_invite.confirm(_Operator([{"name": "no id"}]), target, one)) == {"b1": False})
+    finally:
+        _invite.Client = saved_client
 
     print("\n[live probe of the operator token]")
     # This is the one part of the suite that talks to Discord, so it only runs

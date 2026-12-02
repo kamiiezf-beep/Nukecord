@@ -29,6 +29,12 @@ import aiohttp
 
 API = "https://discord.com/api/v10"
 
+# /users/@me/guilds returns at most 200 rows per page and takes `after` for the
+# next one. Ten pages is 2000 guilds - past anything a bench drives - and the
+# ceiling keeps a hostile or confused route from paging forever.
+GUILD_PAGE = 200
+GUILD_PAGES_MAX = 10
+
 # Discord's user endpoints look at the browser fingerprint headers. These are
 # a stable Chrome-on-Windows pair; the values are not secrets.
 _USER_AGENT = (
@@ -497,10 +503,45 @@ class Client:
         return me
 
     async def guilds(self, with_counts: bool = False) -> list[dict]:
-        params = {"limit": 200}
-        if with_counts:
-            # approximate_member_count only arrives when asked for.
-            params["with_counts"] = "true"
-        payload = await self.try_request("GET", "/users/@me/guilds", params=params)
-        return payload or []
+        """Every guild this token is in, page by page.
+
+        `/users/@me/guilds` caps a page at 200 and takes `after` for the next
+        one. Asking once and treating the answer as the whole list is how a
+        panel reports a bot as absent from a guild it is standing in - the
+        row is on page two. The loop stops on a short page, on a page that
+        added nothing new (a bot token's route ignores `after`), or on a
+        repeated cursor, so a server that does not paginate cannot spin.
+        """
+        out: list[dict] = []
+        seen: set[str] = set()
+        after: str | None = None
+        for _page in range(GUILD_PAGES_MAX):
+            params: dict[str, Any] = {"limit": GUILD_PAGE}
+            if with_counts:
+                # approximate_member_count only arrives when asked for.
+                params["with_counts"] = "true"
+            if after:
+                params["after"] = after
+            payload = await self.try_request("GET", "/users/@me/guilds", params=params)
+            # try_request hands back None on 403/404 and True for a bodiless
+            # success; neither is a page, and neither means "empty account".
+            if not isinstance(payload, list):
+                break
+            added = 0
+            for row in payload:
+                if not isinstance(row, dict):
+                    continue
+                guild_id = str(row.get("id") or "")
+                if not guild_id or guild_id in seen:
+                    continue
+                seen.add(guild_id)
+                out.append(row)
+                added += 1
+            if len(payload) < GUILD_PAGE or added == 0:
+                break
+            tail = str(out[-1].get("id") or "")
+            if not tail or tail == after:
+                break
+            after = tail
+        return out
 

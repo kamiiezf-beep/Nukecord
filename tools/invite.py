@@ -48,11 +48,21 @@ def load_operator(cfg: dict) -> str:
     """The account that performs the grant. Bot tokens cannot do this."""
     harvest = CONF / "harvest.json"
     if harvest.is_file():
-        data = json.loads(harvest.read_text(encoding="utf-8-sig"))
-        for entry in data.get("valid") or []:
-            if not (entry.get("validation") or {}).get("bot"):
-                return entry["token"]
-    token = (cfg.get("operator_token") or "").strip()
+        try:
+            data = json.loads(harvest.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            # A half-written harvest file is not a reason to stop: config may
+            # still carry an operator token, and both sources are optional.
+            data = {}
+        valid = data.get("valid") if isinstance(data, dict) else None
+        for entry in valid if isinstance(valid, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            token = str(entry.get("token") or "").strip()
+            validation = entry.get("validation")
+            if token and not (validation if isinstance(validation, dict) else {}).get("bot"):
+                return token
+    token = str(cfg.get("operator_token") or "").strip()
     if token:
         return token
     raise SystemExit("no operator (user) token — run tools/harvest.py first")
@@ -61,14 +71,19 @@ def load_operator(cfg: dict) -> str:
 def fleet(cfg: dict) -> list[dict]:
     out = []
     for index, bot in enumerate(cfg.get("bots") or []):
-        token = (bot.get("token") or "").strip()
+        if not isinstance(bot, dict):
+            continue
+        token = str(bot.get("token") or "").strip()
         if not token:
             continue
         out.append(
             {
                 "name": bot.get("name") or f"bot{index}",
                 "token": token,
-                "app_id": str(bot.get("application_id") or "").strip() or None,
+                # application_id is what the grant needs; bot_id is what the
+                # older GUI validate path wrote and holds the same value.
+                "app_id": str(bot.get("application_id") or bot.get("bot_id") or "").strip()
+                or None,
             }
         )
     return out
@@ -121,6 +136,12 @@ async def grant(operator: Client, guild_id: str, channel_id: str | None, bot: di
         elif exc.status == 400:
             hint = str(exc.payload)[:120]
         return Outcome(bot["name"], f"FAIL {exc.status}", hint or str(exc.payload)[:120], ms)
+    except Exception as exc:  # noqa: BLE001 - one bot's dead socket is one row
+        # The batch promises that a bad slot never costs the ones after it.
+        # A connection reset, a DNS blip or a body that is not JSON raised past
+        # the RestError handler and took the rest of the fleet with it.
+        ms = round((time.perf_counter() - started) * 1000)
+        return Outcome(bot["name"], "FAIL", f"{type(exc).__name__}: {exc}"[:120], ms)
 
     ms = round((time.perf_counter() - started) * 1000)
     location = ""
@@ -134,9 +155,8 @@ async def grant(operator: Client, guild_id: str, channel_id: str | None, bot: di
 
 async def confirm(operator: Client, guild_id: str, bots: list[dict]) -> dict[str, bool]:
     """A grant can answer OK and still be pending; the guild list is truth."""
-    payload = await operator.try_request("GET", "/users/@me/guilds", params={"limit": 200})
-    guilds = payload or []
-    if not any(g["id"] == guild_id for g in guilds):
+    guilds = await operator.guilds()
+    if not any(str(g.get("id") or "") == guild_id for g in guilds):
         return {bot["name"]: False for bot in bots}
 
     present: dict[str, bool] = {}
@@ -150,7 +170,7 @@ async def confirm(operator: Client, guild_id: str, bots: list[dict]) -> dict[str
             async with Client(bot["token"], label=bot["name"], rps=3) as client:
                 await client.identify()
                 mine = await client.guilds()
-                present[bot["name"]] = any(g["id"] == guild_id for g in mine)
+                present[bot["name"]] = any(str(g.get("id") or "") == guild_id for g in mine)
         except Exception:
             present[bot["name"]] = False
     return present
@@ -176,13 +196,20 @@ async def amain() -> int:
         if not bots:
             raise SystemExit(f"no bot named {args.bot!r}")
 
-    guild_id = args.guild
+    guild_id = args.guild or ""
     if not guild_id:
         lock = CONF / "sandbox_lock.json"
-        if lock.is_file():
-            guild_id = json.loads(lock.read_text(encoding="utf-8"))["guild_id"]
-        else:
+        if not lock.is_file():
             raise SystemExit("pass --guild <id>")
+        try:
+            locked = json.loads(lock.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"sandbox_lock.json is not readable JSON: {exc}") from exc
+        # A hand-edited lock can carry the id as a number, and an int has no
+        # .isdigit(); the grant endpoint takes the id in the path either way.
+        guild_id = str((locked if isinstance(locked, dict) else {}).get("guild_id") or "")
+        if not guild_id:
+            raise SystemExit("sandbox_lock.json has no guild_id — pass --guild <id>")
 
     operator_token = load_operator(cfg)
 

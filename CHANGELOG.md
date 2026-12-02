@@ -4,6 +4,59 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.42 - 2026-12-01
+
+### Fixed
+
+- **`/users/@me/guilds` was read as one page.** Discord caps that route at 200
+  rows and takes `after` to continue. `rest.Client.guilds()` asked once and
+  returned whatever came back, so for an account in more than 200 servers the
+  list was silently truncated. Everything downstream believed it:
+  - Deploy's guild picker lost the rest of the account's servers;
+  - `hydrate()` built `guild_ids` from the truncated list, so a bot in a guild
+    on page two read as **absent** — `missing_bots()` offered to grant it again,
+    `present_count()` counted it as out;
+  - `invite.confirm()` said the grant had not landed, for every bot, whenever
+    the target guild sat on page two.
+  - `guilds()` now pages with `after`, stops on a short page, on a page that
+    added nothing new (a bot token's route ignores `after`) or on a repeated
+    cursor, de-duplicates by id, and reads a non-list payload as no guilds
+    rather than raising. Ten pages maximum.
+- **One bot's dead socket aborted the whole grant batch.** `invite.grant()`
+  only caught `RestError`, so a connection reset or a non-JSON body raised past
+  it and the bots after that slot never got their grant — the opposite of the
+  module's own promise. Each slot now records `FAIL <TypeName>: <msg>` and the
+  batch continues.
+- **`invite.py` reads a hand-edited file too literally.** `load_operator()`
+  raised `KeyError` on a harvest entry without `token`, and `AttributeError` on
+  a `valid` that was not a list or a `validation` that was not an object; a
+  harvest file that was not valid JSON crashed the command. `fleet()` raised on
+  a non-dict bot row, and ignored `bot_id` — the field the older GUI wrote — so
+  a bot from an older config was skipped for having no `application_id`.
+  `--guild` from `sandbox_lock.json` is now coerced to `str`, so an id stored as
+  a JSON number no longer dies on `.isdigit()`.
+
+### Tests
+
+`deploy_selftest.py` gained three sections:
+
+- `[guild list pagination]` — three pages of 200/200/5 are all read, the
+  cursor is the last id of each page, nothing is counted twice; a server that
+  ignores `after` is asked twice and no more; `None`, `True` and a dict payload
+  all read as no guilds.
+- `[fleet and operator reads survive a hand-edited file]` — a non-dict bot row
+  is skipped, `bot_id` stands in for a missing `application_id`, `application_id`
+  still wins, a broken harvest file falls back to the config token, a bot entry
+  is not an operator.
+- `[confirm reads the whole list]` — a guild on page two still confirms, an
+  operator without the guild confirms nothing, a row with no `id` does not raise.
+
+51 passed on 3.12 and 3.14 (was 35). Live on the workspace build: the first live
+bot's `guilds()` still resolves in a single request (`2` guilds, all ids present,
+no duplicates), so the paged loop costs a short list nothing.
+
+---
+
 ## 2.3.41 - 2026-12-01
 
 ### Fixed
