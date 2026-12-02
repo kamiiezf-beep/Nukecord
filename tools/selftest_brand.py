@@ -176,6 +176,19 @@ def test_config_survives_a_bad_file() -> None:
     check("a numeric default is read, not clamped away", settings.get_int("nope", "5", 1, 250) == 5)
     check("a junk default falls to the floor", settings.get_int("nope", "x", 1, 250) == 1)
 
+    # A token that is a number or an object is a hand-edited mistake. It used to
+    # raise AttributeError from `.strip()` inside `TOKEN = get_token()` at
+    # import, which stops every module; the string form is at least something a
+    # probe can refuse by name.
+    for junk in (12345, {"a": 1}, ["x"], True):
+        CONFIG.write_text(json.dumps({"token": junk}), encoding="utf-8")
+        try:
+            got = settings.get_token()
+            ok = isinstance(got, str)
+        except Exception as exc:  # noqa: BLE001
+            ok, got = False, f"{type(exc).__name__}: {exc}"
+        check(f"a {type(junk).__name__} token does not raise", ok, str(got)[:40])
+
     write_config()
     check("a normal config is untouched", settings.get_int("channel_count", 5) == 1)
 

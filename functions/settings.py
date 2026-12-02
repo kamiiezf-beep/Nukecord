@@ -88,7 +88,10 @@ def load_config():
                 with open(path, encoding="utf-8") as f:
                     config_data = _as_object(json.load(f))
                     return config_data
-        except:
+        except (OSError, ValueError):
+            # Unreadable or not JSON: try the next location, exactly as if it
+            # were absent. A legacy `config` module that raises is handled by
+            # get_token; nothing here needs a bare except.
             continue
     
     return {}
@@ -102,15 +105,18 @@ def get_token():
     
     # PRIORITY 2: Root "token" field in config.json
     cfg = load_config()
-    token = (cfg.get("token") or "").strip()
+    # A hand-edited file can hold a number or an object here. `(12345).strip()`
+    # raised AttributeError at import, and this module is imported by every
+    # module, so one wrong type in "token" stopped the whole run.
+    token = str(cfg.get("token") or "").strip()
     if token:
         return token
     
     # PRIORITY 3: Legacy config.py import
     try:
         from config import TOKEN
-        return (TOKEN or "").strip()
-    except:
+        return str(TOKEN or "").strip()
+    except Exception:  # noqa: BLE001 - no legacy module, or one that misbehaves
         return ""
 
 

@@ -4,6 +4,36 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.50 - 2026-12-01
+
+### Fixed
+
+- **One wrong type in `"token"` stopped every module before it started.**
+  `TOKEN = get_token()` runs at import in `functions/settings.py`, and the
+  reader trusted the file: `(cfg.get("token") or "").strip()`. A hand-edited
+  `config.json` holding `{"token": 12345}` raised
+  `AttributeError: 'int' object has no attribute 'strip'` at import, so the run
+  exited instantly with a traceback and no clue which field was wrong. The
+  legacy `config.py` fallback had the same line and the same failure.
+  - `get_token()` now coerces both sources: `str(cfg.get("token") or "").strip()`
+    and `str(TOKEN or "").strip()`. A non-string token reaches the bot as its
+    string form; a probe that cannot use it refuses it by name in that bot's
+    line instead of killing the process.
+- **Two bare `except:` clauses in `functions/settings.py`.** The config-path
+  loop now catches `(OSError, ValueError)` — unreadable or not JSON, try the
+  next location, exactly as if it were absent — and the legacy import catches
+  `Exception`, so a broken `config` module returns `""` instead of aborting the
+  import. Neither catches `KeyboardInterrupt` or `SystemExit` any more.
+
+### Tests
+
+`selftest_brand.py` gained four checks that write a real `config.json` with a
+junk `token` (int, dict, list, bool) and read it through `get_token()`: each must
+return a `str` without raising. The old build fails all four; the new build
+passes 4/4. Suite is 51 → 55 checks. Twelve suites green on 3.12 and 3.14.
+
+---
+
 ## 2.3.49 - 2026-12-01
 
 ### Fixed
