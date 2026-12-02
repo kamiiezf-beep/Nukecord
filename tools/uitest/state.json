@@ -1,5 +1,6 @@
 {
   "ok": true,
+  "app_version": "9.9.9-test",
   "panel": {
     "account": "",
     "last_guild": "",

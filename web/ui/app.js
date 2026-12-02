@@ -41,6 +41,7 @@ const S = {
   modDry: false,
   cmdRows: [],
   cmdIndex: -1,
+  appVersion: "",
 };
 
 /* ------------------------------------------------------------------ util */
@@ -82,6 +83,16 @@ function setConn(kind, text) {
   const dot = $("conn-dot");
   dot.className = "dot" + (kind ? " " + kind : "");
   $("conn-text").textContent = text;
+}
+
+// The build number in the top bar. An older backend answers without one, so an
+// empty value hides the chip instead of printing "v" and looking broken.
+function renderVersion() {
+  const chip = $("app-ver");
+  const version = String(S.appVersion || "").trim();
+  chip.textContent = version ? "v" + version : "";
+  chip.hidden = !version;
+  chip.title = version ? "Nukecord " + version + " — running in this window" : "";
 }
 
 /* -------------------------------------------------------------- presets */
@@ -1245,6 +1256,8 @@ async function boot(force = false) {
     if (data.verify) S.verify = data.verify;
     S.runs = data.runs || [];
     S.config_path = data.config_path;
+    S.appVersion = data.app_version || "";
+    renderVersion();
 
     S.picked = S.panel.last_guild && S.guilds.some((g) => g.id === S.panel.last_guild)
       ? S.panel.last_guild : (S.guilds[0] ? S.guilds[0].id : "");

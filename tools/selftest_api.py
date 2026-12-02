@@ -103,6 +103,49 @@ check("messages cap is 100", A.clamp_count("messages_per_channel", 999) == 100)
 check("concurrency cap is 40 (omega's)", A.clamp_count("channel_concurrency", 41) == 40)
 check("concurrency floor is 1", A.clamp_count("channel_concurrency", -3) == 1)
 
+print("=== the build number ===")
+status, payload = call(A.api_health, method="GET")
+check("health answers", status == 200, str(status))
+check("health carries an app version", bool(payload.get("app_version")), str(payload))
+check("the version looks like one", A._VERSION_OK.match(payload.get("app_version") or "") is not None,
+      payload.get("app_version", ""))
+check("it is the version this tree is stamped with", payload.get("app_version") == A._app_version(),
+      f"{payload.get('app_version')} vs {A._app_version()}")
+
+
+async def _empty_hydrate(force=False):
+    return {}
+
+
+_real_hydrate = A.hydrate
+A.hydrate = _empty_hydrate
+try:
+    status, payload = call(A.api_state, method="GET")
+finally:
+    A.hydrate = _real_hydrate
+check("state answers", status == 200, str(status))
+check("state carries the same version", payload.get("app_version") == A.APP_VERSION,
+      str(payload.get("app_version")))
+
+# The shell hands the number over in NUKECORD_VERSION because a packaged server
+# cannot read package.json from inside the asar. Junk in that variable must fall
+# back to the file, not print garbage in the top bar.
+saved_env = os.environ.get("NUKECORD_VERSION")
+try:
+    os.environ["NUKECORD_VERSION"] = "1.2.3-rc1"
+    check("the shell's version wins", A._app_version() == "1.2.3-rc1", A._app_version())
+    os.environ["NUKECORD_VERSION"] = "latest"
+    check("junk falls back to package.json",
+          A._VERSION_OK.match(A._app_version()) is not None, A._app_version())
+    os.environ["NUKECORD_VERSION"] = ""
+    check("an empty value falls back too",
+          A._VERSION_OK.match(A._app_version()) is not None, A._app_version())
+finally:
+    if saved_env is None:
+        os.environ.pop("NUKECORD_VERSION", None)
+    else:
+        os.environ["NUKECORD_VERSION"] = saved_env
+
 print("=== clamp_or ===")
 check("first usable candidate wins", A.clamp_or("channels", None, "x", 300) == 300, str(A.clamp_or("channels", None, "x", 300)))
 check("falls through to the engine default", A.clamp_or("channels", None, "x") == 250)

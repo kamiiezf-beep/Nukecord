@@ -70,6 +70,40 @@ TEMP.mkdir(parents=True, exist_ok=True)
 # number read from a body or a file catches this tuple instead.
 BAD_NUMBER = (TypeError, ValueError, OverflowError)
 
+# The build number the top bar prints. Nothing checked it before: the panel had
+# no way to tell a 2.3.2 from a 2.3.35, and a bug report opened with "the latest
+# version" told the reader nothing.
+_VERSION_OK = re.compile(r"^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]{1,24})?$")
+
+
+def _app_version() -> str:
+    """The version this build was stamped with, or "" when nothing says.
+
+    The packaged server cannot read ``web/electron/package.json`` — it lives
+    inside the asar, not in resources — so the Electron shell hands over the
+    number it was built with in ``NUKECORD_VERSION``. A dev run has no shell,
+    and the package.json beside this server is the same number electron-builder
+    stamps the exe with.
+    """
+    env = (os.environ.get("NUKECORD_VERSION") or "").strip()
+    if _VERSION_OK.match(env):
+        return env
+    for candidate in (
+        Path(__file__).resolve().parent.parent / "electron" / "package.json",
+        Path(os.environ.get("NUKECORD_ROOT") or ".") / "electron" / "package.json",
+    ):
+        try:
+            blob = json.loads(candidate.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            continue
+        value = str((blob or {}).get("version") or "").strip()
+        if _VERSION_OK.match(value):
+            return value
+    return ""
+
+
+APP_VERSION = _app_version()
+
 # ---------------------------------------------------------------------------
 # log ring + broadcast
 # ---------------------------------------------------------------------------
@@ -2591,7 +2625,10 @@ def live_state() -> dict:
 
 
 async def api_health(request: web.Request) -> web.Response:
-    return web.json_response({"ok": True, "pid": os.getpid(), "version": 1})
+    # `version` is the API shape, not the build: a client that speaks it must
+    # keep working across releases. The build number is `app_version`.
+    return web.json_response({"ok": True, "pid": os.getpid(), "version": 1,
+                              "app_version": APP_VERSION})
 
 
 async def api_state(request: web.Request) -> web.Response:
@@ -2600,6 +2637,7 @@ async def api_state(request: web.Request) -> web.Response:
     except Exception as exc:  # noqa: BLE001
         return web.json_response({"ok": False, "error": f"{type(exc).__name__}: {exc}"}, status=500)
     return web.json_response({"ok": True, **data, "run": run_snapshot(), "metrics": METRICS,
+                              "app_version": APP_VERSION,
                               "supervisor": supervisor().snapshot(live_state()),
                               "verify": verify_snapshot(),
                               "runs": history_snapshot()})

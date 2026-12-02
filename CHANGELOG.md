@@ -4,6 +4,30 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.36 - 2026-12-01
+
+### Added
+
+- **The build number is on screen.** The panel never said which version it was,
+  so a screenshot or a bug report could not name the build. `/api/health` and
+  `/api/state` carry `app_version` now, and the top bar prints it as a chip
+  (`v2.3.36`) beside the connection dot.
+  - The packaged server cannot read `web/electron/package.json` — it lives
+    inside the asar — so the Electron shell passes `NUKECORD_VERSION` from
+    `app.getVersion()`. A dev run falls back to the package.json in the tree.
+  - A value that is not a version (or a missing one) hides the chip instead of
+    printing junk.
+  - `version: 1` in `/api/health` is the API shape and stays as it is.
+
+### Tests
+
+`selftest_api.py`: health and state carry a version that looks like one and
+matches the tree; `NUKECORD_VERSION` wins when set, junk falls back to
+package.json. Panel suite: the chip reads `v9.9.9-test` from the fixture and is
+visible.
+
+---
+
 ## 2.3.35 - 2026-12-01
 
 ### Fixed

@@ -140,6 +140,12 @@ async function main() {
   console.log("\n=== boot ===");
   check("page title", (await d.evaluate("document.title")) === "Nukecord", await d.evaluate("document.title"));
   check("connection chip goes live", (await textOf("#conn-text")) === "connected", await textOf("#conn-text"));
+// Which build is on screen. The panel had no version anywhere, so a report
+// could not say what it was running.
+check("the build number is in the top bar", (await textOf("#app-ver")) === "v9.9.9-test",
+      await textOf("#app-ver"));
+check("the version chip is visible", (await d.evaluate(
+      "!document.getElementById('app-ver').hidden")) === true, "hidden");
   check("no toast on a clean boot", (await count(".toast")) === 0,
     `${await count(".toast")} · ${JSON.stringify(await toastLog())}`
     + ` · dom=${JSON.stringify(await d.evaluate('[...document.querySelectorAll(".toast")].map((el) => el.textContent)'))}`);

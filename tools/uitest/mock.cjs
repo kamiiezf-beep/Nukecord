@@ -235,7 +235,7 @@ async function route(req, res) {
     return sendJson(res, 200, state);
   }
 
-  if (routePath === "/api/health") return sendJson(res, 200, { ok: true, pid: process.pid, version: 1 });
+  if (routePath === "/api/health") return sendJson(res, 200, { ok: true, pid: process.pid, version: 1, app_version: "9.9.9-test" });
 
   if (routePath === "/api/modules") {
     const state = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));

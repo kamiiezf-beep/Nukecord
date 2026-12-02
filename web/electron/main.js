@@ -108,6 +108,10 @@ function startBackend() {
         PYTHONUNBUFFERED: "1",
         PYTHONNOUSERSITE: "1",
         NUKECORD_ROOT: app.isPackaged ? process.resourcesPath : cwd,
+        // The panel prints this in the top bar. The packaged server cannot read
+        // package.json — it lives in the asar, not in resources — so the shell
+        // that owns the build number hands it over.
+        NUKECORD_VERSION: app.getVersion(),
         NUKECORD_DATA: path.dirname(configPath),
         NUKECORD_CONF: path.dirname(configPath),
         CONFIG_PATH: configPath,
