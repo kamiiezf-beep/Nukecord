@@ -4,6 +4,32 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.35 - 2026-12-01
+
+### Fixed
+
+- **A sweep of more than 25 servers claimed to have read them all.** `POST
+  /api/verify_all` caps a sweep at 25 read-backs so one click cannot spend an
+  hour on children, and the cap was silent: an operator with 31 servers read
+  `25/25 servers read back · all ok`. The summary counts the whole inventory
+  now — `25/31 servers read back (6 over the 25-item cap) · all ok` — the route
+  returns `skipped`, and a post-run sweep logs the count at warn level before
+  the children start.
+- **A failed sweep pasted the same sentence once per server.** Each failing
+  server contributed its whole reason, so 24 servers no bot could see produced
+  a single line repeating "guild not visible to this bot" 24 times — unreadable
+  in the toast and in the log. The summary names three distinct reasons at 80
+  characters each and counts the rest: `mismatch: … (+21 more reasons)`.
+
+### Tests
+
+`selftest_api.py` checks a full sweep does not mention a cap, a capped sweep
+names the skipped count and counts the whole inventory (`1/7`), repeated
+reasons are named once, and a four-reason sweep lists three and counts the
+fourth.
+
+---
+
 ## 2.3.34 - 2026-12-01
 
 ### Fixed

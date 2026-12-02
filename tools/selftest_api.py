@@ -1182,6 +1182,28 @@ line = A.sweep_summary([{"guild": "555555555555555555", "ok": False, "line": "ba
 check("it names the guild", "badplace" in line, line)
 check("it counts the good ones", line.startswith("0/1"), line)
 
+# The cap is 25 read-backs per sweep. Six extra servers used to vanish: the
+# line read "25/25 · all ok" and the operator had no way to know.
+check("a full sweep does not mention a cap",
+      "cap" not in A.sweep_summary([{"guild": "1", "ok": True, "line": "a · ok"}]), "")
+capped = A.sweep_summary([{"guild": "1", "ok": True, "line": "a · ok"}], skipped=6)
+check("a capped sweep says how many were not read", "6" in capped and "cap" in capped, capped)
+check("a capped sweep still counts the whole inventory", capped.startswith("1/7"), capped)
+
+# 24 servers no bot could see used to paste the same sentence 24 times.
+REPEAT = {"ok": False, "line": "no bot could see the guild — b1: guild not visible to this bot"}
+many = A.sweep_summary([dict(REPEAT, guild=str(i)) for i in range(1, 25)])
+check("repeated reasons are named once", many.count("no bot could see the guild") == 1, many)
+check("a long mismatch list is short", len(many) < 200, str(len(many)))
+mixed = A.sweep_summary([
+    {"guild": "1", "ok": False, "line": "empty · channels 0"},
+    {"guild": "2", "ok": False, "line": "walled · channels 3"},
+    {"guild": "3", "ok": False, "line": "gone · 404"},
+    {"guild": "4", "ok": False, "line": "readless · timeout"},
+])
+check("three reasons are listed", "empty" in mixed and "walled" in mixed and "gone" in mixed, mixed)
+check("the fourth reason is counted", "+1 more reasons" in mixed, mixed)
+
 print("=== run history: open, close, newest first, capped ===")
 A.write_history([])
 row = A.open_run(["nuke_fleet.py", "--bots", "b1,b2", "--guilds", "42"], "nuke")

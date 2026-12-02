@@ -2216,15 +2216,33 @@ async def run_verify_sweep(guilds: list[str], expect_channels=None) -> list[dict
     return results
 
 
-def sweep_summary(results: list[dict]) -> str:
+def sweep_summary(results: list[dict], skipped: int = 0) -> str:
     ok = sum(1 for row in results if row.get("ok"))
+    size = len(results) + max(0, skipped)
+    head = f"{ok}/{size} servers read back"
+    if skipped:
+        # The sweep is capped so one click cannot spend an hour on read-backs,
+        # but the cap used to be silent: 31 servers read "25/25 · all ok".
+        head += f" ({skipped} over the {len(results)}-item cap)"
     if ok == len(results):
-        return f"{ok}/{len(results)} servers read back · all ok"
-    bad = ", ".join(
-        ((VERIFY["by_guild"].get(row["guild"]) or {}).get("line") or row["line"]).split(" · ")[0]
-        for row in results if not row.get("ok")
-    )
-    return f"{ok}/{len(results)} servers read back · mismatch: {bad}"
+        return f"{head} · all ok"
+    # Naming every failure made the line unreadable at scale: 24 servers that
+    # no bot could see produced one sentence repeating the same clause 24
+    # times, and the operator's toast showed the first 30 characters of it.
+    # Three distinct reasons and a count say the same thing in one screen.
+    reasons: list[str] = []
+    for row in results:
+        if row.get("ok"):
+            continue
+        reason = ((VERIFY["by_guild"].get(row["guild"]) or {}).get("line")
+                  or row.get("line") or "failed").split(" · ")[0].strip()
+        reason = reason[:80] or "failed"
+        if reason not in reasons:
+            reasons.append(reason)
+    shown = ", ".join(reasons[:3])
+    if len(reasons) > 3:
+        shown += f" (+{len(reasons) - 3} more reasons)"
+    return f"{head} · mismatch: {shown}"
 
 
 async def api_verify_all(request: web.Request) -> web.Response:
@@ -2258,7 +2276,9 @@ async def api_verify_all(request: web.Request) -> web.Response:
         for guild in guilds
         if isinstance(guild, (str, int)) and not isinstance(guild, bool)
         and str(guild).strip() and guild_id_ok(str(guild).strip())
-    ][:25]
+    ]
+    skipped = max(0, len(guilds) - 25)
+    guilds = guilds[:25]
     if not guilds:
         return web.json_response({"ok": False, "error": "no servers to read back"}, status=400)
     results = await run_verify_sweep(guilds, body.get("expect_channels"))
@@ -2267,7 +2287,8 @@ async def api_verify_all(request: web.Request) -> web.Response:
     return web.json_response({
         "ok": True,
         "results": results,
-        "line": sweep_summary(results),
+        "line": sweep_summary(results, skipped),
+        "skipped": skipped,
         "by_guild": dict(VERIFY["by_guild"]),
     })
 
@@ -2294,16 +2315,20 @@ async def auto_verify_all() -> list[dict] | None:
     except Exception as exc:  # noqa: BLE001 - a dead token is not a dead panel
         log(f"[verify] could not inventory the fleet: {exc}", "warn")
         return None
-    guilds = [row["id"] for row in inventory.get("guilds") or []][:25]
+    guilds = [row["id"] for row in inventory.get("guilds") or []]
+    skipped = max(0, len(guilds) - 25)
+    guilds = guilds[:25]
     if not guilds:
         log("[verify] the run reported no servers to read back.", "warn")
         return None
+    if skipped:
+        log(f"[verify] {skipped} server(s) over the 25-item sweep cap were not read", "warn")
     results = await run_verify_sweep(
         guilds, (read_cfg().get("omega") or {}).get("channels")
     )
     if results:
         level = "good" if all(row["ok"] for row in results) else "warn"
-        log(f"[verify] {sweep_summary(results)}", level)
+        log(f"[verify] {sweep_summary(results, skipped)}", level)
     return results
 
 
