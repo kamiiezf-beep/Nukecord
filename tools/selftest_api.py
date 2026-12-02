@@ -2058,8 +2058,45 @@ try:
     check("the stale key is reported", payload.get("skipped") == ["b9"], str(payload))
     argv = module_calls[0]["argv"] if module_calls else []
     check("only the live key is passed", argv[argv.index("--bots") + 1] == "b1", str(argv))
+
+    # A text field becomes one command-line argument. Windows refuses a command
+    # line past 32k, so a 40k message never reached a child — the spawn raised
+    # and the route answered 500 with no clue which field did it.
+    module_calls.clear()
+    status, payload = call(A.api_module, {
+        "module": "super_nuke", "bots": ["b1"], "guild": "111111111111111111",
+        "values": {"messages": "A" * 40000}, "dry_run": True,
+    })
+    check("an over-long text is a 400, not a 500", status == 400, f"{status} {payload}")
+    check("the refusal names the field", "messages" in (payload.get("error") or ""),
+          str(payload.get("error")))
+    check("nothing was spawned for it", module_calls == [], str(module_calls))
 finally:
     A.spawn = real_spawn
+
+print("=== a spawn that cannot start says so instead of raising ===")
+# A missing interpreter or a command line over the OS limit raises OSError from
+# create_subprocess_exec. Uncaught, the route answered 500 and the log said
+# nothing about which child failed.
+saved_exec = A.asyncio.create_subprocess_exec
+
+
+async def _refuse_exec(*_argv, **_kwargs):
+    raise OSError(206, "The filename or extension is too long")
+
+
+A.asyncio.create_subprocess_exec = _refuse_exec
+try:
+    failed = asyncio.run(A.spawn(["definitely-not-a-real-binary.exe"], "test"))
+finally:
+    A.asyncio.create_subprocess_exec = saved_exec
+check("the spawn reports the failure", failed.get("ok") is False, str(failed))
+check("the message says what went wrong", "could not start" in (failed.get("error") or ""),
+      str(failed))
+check("the run slot stays free", A.RUN["proc"] is None, str(A.RUN["proc"]))
+check("no half-open row was written", A.read_history() == [] or
+      all(row.get("code") is not None for row in A.read_history()),
+      str(A.read_history()[:1]))
 
 print("=== POST /api/bots: a token is a way in on its own ===")
 saved_probe = A.deploy.probe_account

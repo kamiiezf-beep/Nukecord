@@ -2440,14 +2440,22 @@ async def spawn(argv: list[str], kind: str, env_extra: dict | None = None) -> di
         if env_extra:
             env.update(env_extra)
         log(f"[run] {' '.join(Path(argv[0]).name if i == 0 else a for i, a in enumerate(argv))}")
-        proc = await asyncio.create_subprocess_exec(
-            *argv,
-            cwd=str(ROOT),
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.STDOUT,
-            creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0),
-        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                cwd=str(ROOT),
+                env=env,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                creationflags=getattr(__import__("subprocess"), "CREATE_NO_WINDOW", 0),
+            )
+        except OSError as exc:
+            # A command line over the Windows limit, a missing interpreter, a
+            # script that is not there: the child never existed. A 500 reads as
+            # "the panel is broken" and leaves no clue; this says what failed.
+            log(f"[run] could not start {Path(argv[0]).name}: {exc}", "bad")
+            return {"ok": False,
+                    "error": f"could not start the run: {exc.strerror or exc}"[:200]}
         RUN.update({"proc": proc, "kind": kind, "started": time.time(), "argv": argv,
                     "row": open_run(argv, kind), "stopped": False})
         # The job is what survives a panel that is killed outright: without it a

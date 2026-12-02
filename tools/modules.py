@@ -29,6 +29,12 @@ from typing import Any
 
 __all__ = ["MODULES", "ORDER", "get", "public", "env_for", "field_by_env"]
 
+# A text field ends up inside a command-line argument. Windows refuses a command
+# line past 32k characters, so a value longer than this could never reach the
+# child at all — the spawn raised and the panel answered 500. Refuse it here, by
+# name, where the caller can fix it.
+TEXT_MAX = 4000
+
 
 MODULES: list[dict[str, Any]] = [
     {
@@ -334,6 +340,9 @@ def _coerce(field: dict[str, Any], value: Any) -> str:
     text = str(value if value is not None else "").strip()
     if not text and field.get("default"):
         text = str(field["default"])
+    if len(text) > TEXT_MAX:
+        raise ValueError(
+            f"{field['key']}: {len(text)} characters — the limit is {TEXT_MAX}")
     return text
 
 

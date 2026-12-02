@@ -4,7 +4,30 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
-## 2.3.29 - 2026-12-01
+## 2.3.30 - 2026-12-01
+
+### Fixed
+
+- **A text field too long for a command line answered 500.** A module field
+  travels as `--set messages=<value>`; Windows refuses a command line past 32k,
+  `create_subprocess_exec` raised `OSError(206)`, nothing caught it and
+  `POST /api/module` returned `500 Internal Server Error` with no field name and
+  no log line. `modules.TEXT_MAX = 4000` now raises
+  `messages: 40000 characters — the limit is 4000`, which the route turns into a
+  400 before the launcher is built; `run_module.py` applies the same rule to
+  `--set`.
+- **`spawn()` catches a child that cannot start.** A missing interpreter, a
+  removed script or an over-long command line now returns
+  `could not start the run: …` and logs which binary failed, instead of a 500.
+
+### Tests
+
+`selftest_modules.py` gained the at-limit and over-limit text checks with the
+field named; `selftest_api.py` proves the 40k value is a 400 with nothing spawned
+and that an `OSError` from `create_subprocess_exec` leaves a clean run slot and
+no half-open history row.
+
+---
 
 ### Fixed
 

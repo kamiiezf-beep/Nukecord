@@ -133,6 +133,18 @@ try:
     check("an unknown field raises", False, "no exception")
 except ValueError as exc:
     check("an unknown field raises", "unknown field" in str(exc), str(exc))
+# A text field becomes a command-line argument; Windows refuses a command line
+# past 32k, so a value that long never reached a child — the spawn raised and
+# the panel answered 500. It is a named refusal now.
+env = catalogue.env_for(super_nuke, {"messages": "A" * catalogue.TEXT_MAX})
+check("a text value at the limit is accepted", env["BOT_MESSAGES"] == "A" * catalogue.TEXT_MAX,
+      str(len(env.get("BOT_MESSAGES") or "")))
+try:
+    catalogue.env_for(super_nuke, {"messages": "A" * (catalogue.TEXT_MAX + 1)})
+    check("an over-long text raises", False, "no exception")
+except ValueError as exc:
+    check("an over-long text raises", "the limit is" in str(exc), str(exc))
+    check("the refusal names the field", str(exc).startswith("messages:"), str(exc))
 
 omega = catalogue.get("omega")
 check("a bool default exports as 1", catalogue.env_for(omega, {})["OMEGA_ONESHOT"] == "1",
