@@ -4,6 +4,37 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.49 - 2026-12-01
+
+### Fixed
+
+- **A sweep stopped by its own budget read as twenty-five broken servers.**
+  2.3.43 records a server the sweep never reached as `unread: true`, and
+  `sweep_summary()` counted every `!ok` row as a mismatch. A budget stop
+  therefore produced **`0/25 servers read back · mismatch: not read: the 150s
+  sweep budget ran out`**, and the panel turns its toast red on `!row.ok` —
+  telling the operator their servers were broken when the truth was that the
+  sweep stopped asking.
+  - Unread rows are now counted separately: `failed = [row for row in results if
+    not row.get("ok") and not row.get("unread")]`.
+  - All-reached sweeps still say `all ok`; a budget stop says
+    `12/25 servers read back · 13 not read (budget spent)` with no `mismatch`;
+    a sweep with both says both — `mismatch: … · 6 not read`.
+  - The sweep's own `not read: …` sentence can no longer displace a real reason
+    from the three-reason budget.
+
+### Tests
+
+`selftest_api.py` gained checks around the budget stop:
+
+- real failures plus unread rows: the unread ones are counted (`8 not read`)
+  **and** the real failure is still named;
+- all-unread: `0/2 servers read back · 2 not read (budget spent)`;
+- mixed: `mismatch: gone … · 1 not read`, and `not read: budget` never appears as
+  a mismatch reason.
+
+---
+
 ## 2.3.48 - 2026-12-01
 
 ### Fixed

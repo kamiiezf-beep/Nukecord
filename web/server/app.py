@@ -2292,22 +2292,26 @@ async def run_verify_sweep(guilds: list[str], expect_channels=None) -> list[dict
 
 def sweep_summary(results: list[dict], skipped: int = 0) -> str:
     ok = sum(1 for row in results if row.get("ok"))
+    # A row the sweep never reached is not a mismatch: nobody asked Discord.
+    # Counting it as one made a budget stop read as twenty-five broken servers.
+    unread = sum(1 for row in results if row.get("unread"))
     size = len(results) + max(0, skipped)
     head = f"{ok}/{size} servers read back"
     if skipped:
         # The sweep is capped so one click cannot spend an hour on read-backs,
         # but the cap used to be silent: 31 servers read "25/25 · all ok".
         head += f" ({skipped} over the {len(results)}-item cap)"
-    if ok == len(results):
+    failed = [row for row in results if not row.get("ok") and not row.get("unread")]
+    if not failed:
+        if unread:
+            return f"{head} · {unread} not read (budget spent)"
         return f"{head} · all ok"
     # Naming every failure made the line unreadable at scale: 24 servers that
     # no bot could see produced one sentence repeating the same clause 24
     # times, and the operator's toast showed the first 30 characters of it.
     # Three distinct reasons and a count say the same thing in one screen.
     reasons: list[str] = []
-    for row in results:
-        if row.get("ok"):
-            continue
+    for row in failed:
         reason = ((VERIFY["by_guild"].get(row["guild"]) or {}).get("line")
                   or row.get("line") or "failed").split(" · ")[0].strip()
         reason = reason[:80] or "failed"
@@ -2316,7 +2320,10 @@ def sweep_summary(results: list[dict], skipped: int = 0) -> str:
     shown = ", ".join(reasons[:3])
     if len(reasons) > 3:
         shown += f" (+{len(reasons) - 3} more reasons)"
-    return f"{head} · mismatch: {shown}"
+    line = f"{head} · mismatch: {shown}"
+    if unread:
+        line += f" · {unread} not read"
+    return line
 
 
 async def api_verify_all(request: web.Request) -> web.Response:

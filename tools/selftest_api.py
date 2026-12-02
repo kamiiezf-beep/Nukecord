@@ -1275,6 +1275,23 @@ check("the sweep state is cleared", A.VERIFY["sweep"] == {}, str(A.VERIFY["sweep
 line = A.sweep_summary(rows, 0)
 check("the summary does not claim all ok", "all ok" not in line, line)
 check("the summary names the unread ones", "not read" in line, line)
+check("the unread ones are counted, not listed as mismatches", "8 not read" in line, line)
+check("and the real failure is still named", "GETFUCKED" in line, line)
+
+A.VERIFY["by_guild"] = {}
+only_unread = [{"guild": "1", "ok": False, "unread": True, "line": "not read: budget"},
+               {"guild": "2", "ok": False, "unread": True, "line": "not read: budget"}]
+line = A.sweep_summary(only_unread, 0)
+check("an all-unread sweep counts none as read", line.startswith("0/2"), line)
+check("an all-unread sweep names the count", "2 not read" in line, line)
+
+mixed = [{"guild": "3", "ok": True, "line": "a · ok"},
+         {"guild": "4", "ok": False, "line": "gone · 404"},
+         {"guild": "5", "ok": False, "unread": True, "line": "not read: budget"}]
+line = A.sweep_summary(mixed, 0)
+check("a mixed sweep still names the real failure", "mismatch: gone" in line, line)
+check("and counts the unread beside it", line.endswith("· 1 not read"), line)
+check("the unread reason is not repeated as a mismatch", "not read: budget" not in line, line)
 A.VERIFY_SWEEP_SECONDS = original_budget
 A._verify_child = original_child
 A.VERIFY["by_guild"] = {}
