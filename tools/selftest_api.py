@@ -969,6 +969,61 @@ check("it keeps the facts behind the verdict",
       (row.get("facts") or {}).get("sampled_pings") == 37, json.dumps(row.get("facts")))
 check("it is not marked a dry run", row.get("dry_run") is False, str(row.get("dry_run")))
 
+print("=== a read-back that cannot start says so instead of raising ===")
+# A read-back is a child process like any run. A missing interpreter or a
+# removed verify.py raised straight out of /api/verify as a 500 naming no file,
+# and out of the run's own exit hook where it took the log pump with it.
+
+
+async def _stub_no_interpreter(argv, timeout):
+    raise OSError(2, "The system cannot find the file specified")
+
+
+A.write_history([])
+A._verify_child = _stub_no_interpreter
+status, payload = call(A.api_verify, {"guild": "111111111111111111"})
+check("200, not a 500", status == 200, f"{status} {payload}")
+check("the read-back is reported as not ok", (payload.get("verify") or {}).get("ok") is False,
+      str(payload)[:160])
+check("the error names the start",
+      "could not start the read-back" in ((payload.get("verify") or {}).get("error") or ""),
+      str((payload.get("verify") or {}).get("error")))
+check("the error carries the reason",
+      "cannot find the file" in ((payload.get("verify") or {}).get("error") or ""),
+      str((payload.get("verify") or {}).get("error")))
+check("the busy flag came back down", A.VERIFY["busy"] is False, str(A.VERIFY["busy"]))
+rows = A.read_history()
+check("one row was still written", len(rows) == 1, str(len(rows)))
+row = rows[0] if rows else {}
+check("the row reads as a failure", row.get("code") == 1, str(row.get("code")))
+check("the row's verdict says what happened",
+      "could not start the read-back" in str(row.get("line")), str(row.get("line")))
+
+A._verify_child = _stub_child
+
+print("=== a read-back file with a junk timestamp does not stop the boot ===")
+# load_verify() runs at import. "at": "soon" was a float() away from keeping the
+# whole panel from starting, which is a heavy consequence for one bad scalar.
+bad_verify = A.verify_path()
+A.VERIFY["by_guild"].clear()
+bad_verify.write_text(json.dumps({
+    "verify": {"ok": True, "facts": {"channels": 4}, "problems": []},
+    "at": "soon",
+    "guild": "111111111111111111",
+    "by_guild": {"111111111111111111": {"ok": True, "at": "later", "line": "x", "channels": 4}},
+}), encoding="utf-8")
+try:
+    A.load_verify()
+    check("the garbage timestamp reads as zero", A.VERIFY["at"] == 0.0, str(A.VERIFY["at"]))
+    check("the saved report still loaded", (A.VERIFY["last"] or {}).get("ok") is True,
+          str(A.VERIFY["last"]))
+    check("the junk badge was dropped",
+          "111111111111111111" not in A.VERIFY["by_guild"], str(A.VERIFY["by_guild"]))
+finally:
+    bad_verify.unlink()
+    A.VERIFY["by_guild"].clear()
+    A.VERIFY.update({"last": {}, "at": 0.0, "guild": ""})
+
 print("=== the facts a row keeps are the six the panel renders ===")
 raw = {
     "ok": True,

@@ -4,7 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
-## 2.3.30 - 2026-12-01
+## 2.3.31 - 2026-12-01
+
+### Fixed
+
+- **A read-back that cannot start answered 500.** `_verify_child()` called
+  `create_subprocess_exec` unguarded, so a missing interpreter or a quarantined
+  `verify.py` raised `OSError` straight out of `POST /api/verify` — the panel's
+  most-pressed button — with no file named. The route now answers 200 with
+  `could not start the read-back: <reason>`, logs it, and writes a history row
+  whose verdict is that sentence.
+- **The run's own post-exit read-back could kill the log pump.** The same
+  unguarded call ran after a run closed its row; the exception escaped the pump
+  task, so the read-back never happened and the final state push never ran — the
+  page never heard the run ended. It is wrapped now: a read-back is a courtesy
+  on top of a finished run.
+- **A junk timestamp in `verify.json` stopped the panel booting.** `load_verify()`
+  runs at import and did `float(payload.get("at") or 0)`; `"at": "soon"` raised
+  out of module import. The scalar goes through `_float_or()` now, like the
+  per-guild badge loop already did.
+
+### Tests
+
+`selftest_api.py` gained the `OSError` read-back (200, not ok, reason in the
+error, busy cleared, row written as a failure) and a `verify.json` holding junk
+timestamps.
+
+---
 
 ### Fixed
 

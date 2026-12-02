@@ -1858,6 +1858,14 @@ def verify_path() -> Path:
     return state_home() / "verify.json"
 
 
+def _float_or(value, default: float = 0.0) -> float:
+    """A number from a file that may hold anything."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def load_verify() -> None:
     target = verify_path()
     if not target.is_file():
@@ -1872,7 +1880,10 @@ def load_verify() -> None:
     if isinstance(last, dict):
         VERIFY.update({
             "last": last,
-            "at": float(payload.get("at") or 0),
+            # A hand-edited "at": "soon" raised out of load_verify, and this is
+            # called at import — one bad scalar kept the whole panel from
+            # booting. A timestamp that is not a number is simply not a time.
+            "at": _float_or(payload.get("at")),
             "guild": str(payload.get("guild") or ""),
         })
     # One badge per guild survives the restart too: the panel is a wall of
@@ -1981,10 +1992,23 @@ async def run_verify(guild: str, expect_channels=None, flags: dict | None = None
     """One read-back, logged, shared. Returns the dict the route sends back."""
     argv = verify_argv(guild, expect_channels, flags)
     log(f"[verify] reading back guild {guild}…")
-    code, out = await _verify_child(argv, timeout)
+    failure = ""
+    try:
+        code, out = await _verify_child(argv, timeout)
+    except OSError as exc:
+        # A read-back is a child process like any run. A missing interpreter or
+        # a removed verify.py raised straight out of /api/verify as a 500 that
+        # named no file, and out of the run's own exit hook, where it took the
+        # log pump with it. Same rule as spawn(): say what could not start.
+        code, out = 0, ""
+        failure = f"could not start the read-back: {exc.strerror or exc}"[:200]
+        log(f"[verify] {failure}", "bad")
     payload = _json_object(out)
 
-    if code == 124:
+    if failure:
+        result = {"guild": str(guild), "facts": None, "problems": [], "ok": False,
+                  "error": failure}
+    elif code == 124:
         result = {"guild": str(guild), "facts": None, "problems": [], "ok": False,
                   "error": f"timed out after {timeout:.0f}s"}
     elif not payload:
@@ -2413,7 +2437,15 @@ async def pump(proc, label: str) -> None:
     # useful half of a failure.
     guild, claim = read_back_plan(label, argv, code, stopped)
     if guild and not VERIFY["busy"]:
-        result = await update_verify(guild, claim)
+        try:
+            result = await update_verify(guild, claim)
+        except Exception as exc:  # noqa: BLE001 - the row is already closed
+            # The read-back is a courtesy on top of a finished run. Anything it
+            # raises past this point used to kill the pump task after the row
+            # was closed and before the final state push, so the page kept the
+            # last frame it had and never heard the run ended.
+            log(f"[verify] the run's own read-back failed: {exc}", "warn")
+            result = None
         # The read-back lands a moment after the row closed, so the panel that
         # is already open needs a fresh state or it shows the row without it.
         if result and result.get("facts") and stamp_facts(row, compact_facts(result)):
