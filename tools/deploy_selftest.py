@@ -345,6 +345,12 @@ def main() -> int:
     check("the shell seeds media into the app home", "seed\", \"media\"" in main_js
           or 'seed", "media"' in main_js, "no seed/media copy in main.js")
     check("the shell never overwrites a media file", "!fs.existsSync(to)" in main_js)
+    check("the port match survives a split chunk", "tail = (tail + text)" in main_js,
+          "stdout is matched per chunk")
+    check("an external link must be http(s)", 'if (/^https?:\\/\\//i.test(url)) shell.openExternal(url);'
+          in main_js, "openExternal is called with any string")
+    check("the window cannot navigate away from the engine",
+          'on("will-navigate"' in main_js, "no will-navigate guard")
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

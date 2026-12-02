@@ -123,6 +123,11 @@ function startBackend() {
     });
 
     let settled = false;
+    // The port line is a few bytes and a pipe hands over whatever arrived.
+    // Matching each chunk on its own meant a split `NUKECORD_PORT=5` / `1234`
+    // was never seen, and the shell sat there until the 30 s timeout told the
+    // operator the backend had failed when it was serving fine.
+    let tail = "";
     const timer = setTimeout(() => {
       if (!settled) { settled = true; reject(new Error("backend did not report a port in 30s")); }
     }, 30000);
@@ -130,7 +135,8 @@ function startBackend() {
     backend.stdout.on("data", (chunk) => {
       const text = chunk.toString();
       process.stdout.write(text);
-      const match = /NUKECORD_PORT=(\d+)/.exec(text);
+      tail = (tail + text).slice(-256);
+      const match = /NUKECORD_PORT=(\d+)/.exec(tail);
       if (match && !settled) {
         settled = true;
         clearTimeout(timer);
@@ -182,10 +188,27 @@ function createWindow(port) {
   });
   window.loadURL(`http://127.0.0.1:${port}/`);
 
-  // External links go to the real browser, never into the shell.
+  // External links go to the real browser, never into the shell - and only
+  // http(s) ones. `shell.openExternal` hands the string to the OS, so a link
+  // written as `file:///C:/Windows/System32/calc.exe` or a custom protocol
+  // registered by something else would have launched a program from the panel.
   window.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url);
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
     return { action: "deny" };
+  });
+
+  // The window shows the engine. A link without target=_blank would navigate
+  // the whole panel off 127.0.0.1 and leave a page with no engine behind it.
+  window.webContents.on("will-navigate", (event, url) => {
+    let sameOrigin = false;
+    try {
+      sameOrigin = new URL(url).origin === `http://127.0.0.1:${port}`;
+    } catch {
+      sameOrigin = false;
+    }
+    if (sameOrigin) return;
+    event.preventDefault();
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
   });
 }
 

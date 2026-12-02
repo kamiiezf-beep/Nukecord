@@ -4,6 +4,36 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.48 - 2026-12-01
+
+### Fixed
+
+- **A port line split across two pipe reads was never matched.** The shell
+  learns the engine's port from `NUKECORD_PORT=<n>` on stdout:
+  `backend.stdout.on("data", chunk => /NUKECORD_PORT=(\d+)/.exec(chunk.toString()))`.
+  A pipe hands over whatever arrived, so `NUKECORD_PORT=5` / `1234\n` in two
+  chunks matched nothing, the start promise never settled, and thirty seconds
+  later the panel said *"backend did not report a port in 30s"* while the engine
+  was serving that port. The match now runs over the last 256 bytes of
+  everything printed (`tail = (tail + text).slice(-256)`).
+- **`shell.openExternal` was called with any string the page asked for.**
+  `setWindowOpenHandler` passed `url` straight to the OS: a `file:///…/x.exe`
+  link or a custom protocol registered by another program launches that program
+  from the panel. Only `http(s)` is opened now; everything else is denied.
+- **The window could navigate off the engine.** `setWindowOpenHandler` only
+  covers `target="_blank"`; a plain link navigated the whole window away from
+  `127.0.0.1:<port>` and left a page with no engine behind it. `will-navigate`
+  now refuses any other origin (malformed URLs are caught, not thrown) and hands
+  `http(s)` to the real browser.
+
+### Tests
+
+`deploy_selftest.py` `[packaging]` gained three checks (51 → 54): the stdout
+match accumulates, `openExternal` is reached only behind an `http(s)` test, and
+the shell registers `will-navigate`. `node --check web/electron/main.js` clean.
+
+---
+
 ## 2.3.47 - 2026-12-01
 
 ### Fixed
