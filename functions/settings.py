@@ -19,6 +19,34 @@ ROOT_DIR = os.path.dirname(FUNCTIONS_DIR)
 CONFIG_PATH = os.path.join(ROOT_DIR, "config.json")
 
 
+# A config file is written by the panel, but it is also a file an operator can
+# open in Notepad. `json.load` will happily return a list, a string or a number
+# for a file that is valid JSON and not an object, and every reader below then
+# calls `.get` on it: `TOKEN = get_token()` runs at import, so one stray bracket
+# would stop every module before it started. Everything that reaches a reader is
+# an object or nothing.
+def _as_object(value):
+    return value if isinstance(value, dict) else {}
+
+
+# `int(1e400)` is `OverflowError`, not `ValueError`, and JSON has no infinity
+# literal to reject: `{"messages_per_channel": 1e400}` parses to `inf` and lands
+# in the same clamp. Same tuple the web server uses for its own numeric guards.
+NUMBER_ERRORS = (TypeError, ValueError, OverflowError)
+
+
+def _clamp_int(value, minimum: int, maximum: int):
+    """`value` as an int inside [minimum, maximum], or None when it is not one.
+
+    None means "this source had no usable number" so the caller can fall through
+    to the next one; a zero or a negative is a real number and stays clamped.
+    """
+    try:
+        return max(minimum, min(int(value), maximum))
+    except NUMBER_ERRORS:
+        return None
+
+
 def load_config():
     """Load config.json, handling env var, AppData, dev, and bundled EXE paths."""
     # Priority 1: Environment variable set by GUI launcher
@@ -27,7 +55,7 @@ def load_config():
         try:
             if os.path.exists(env_config_path):
                 with open(env_config_path, encoding="utf-8") as f:
-                    return json.load(f)
+                    return _as_object(json.load(f))
         except Exception:
             pass
 
@@ -37,7 +65,7 @@ def load_config():
         if os.path.exists(bundled_config_path):
             try:
                 with open(bundled_config_path, encoding="utf-8") as f:
-                    return json.load(f)
+                    return _as_object(json.load(f))
             except Exception:
                 pass
 
@@ -58,7 +86,7 @@ def load_config():
         try:
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as f:
-                    config_data = json.load(f)
+                    config_data = _as_object(json.load(f))
                     return config_data
         except:
             continue
@@ -97,11 +125,10 @@ def get_str(key, default=""):
 
 
 def get_int(key, default, minimum=1, maximum=250):
-    try:
-        n = int(load_config().get(key, default))
-    except:
-        n = default
-    return max(minimum, min(n, maximum))
+    n = _clamp_int(load_config().get(key, default), minimum, maximum)
+    if n is not None:
+        return n
+    return _clamp_int(default, minimum, maximum) or minimum
 
 
 def get_list(key, default=None):
@@ -134,14 +161,13 @@ def get_messages_per_channel(default=10):
     top-level key, then the default.
     """
     cfg = load_config()
-    omega = cfg.get("omega") if isinstance(cfg.get("omega"), dict) else {}
+    omega = _as_object(cfg.get("omega"))
     for source in (omega, cfg):
         if "messages_per_channel" in source:
-            try:
-                return max(1, min(int(source["messages_per_channel"]), 100))
-            except (TypeError, ValueError):
-                continue
-    return max(1, min(int(default), 100))
+            n = _clamp_int(source["messages_per_channel"], 1, 100)
+            if n is not None:
+                return n
+    return _clamp_int(default, 1, 100) or 1
 
 
 def keep_branding() -> bool:
@@ -221,13 +247,12 @@ def get_webhook_burst(default=30):
     every preset.
     """
     cfg = load_config()
-    omega = cfg.get("omega") if isinstance(cfg.get("omega"), dict) else {}
+    omega = _as_object(cfg.get("omega"))
     for source in (omega, cfg):
         if "webhook_messages_per_channel" in source:
-            try:
-                return max(1, min(int(source["webhook_messages_per_channel"]), 200))
-            except (TypeError, ValueError):
-                continue
+            n = _clamp_int(source["webhook_messages_per_channel"], 1, 200)
+            if n is not None:
+                return n
     return max(1, min(speed_knob("webhook_burst", default), 200))
 
 
@@ -406,7 +431,7 @@ def speed_knob(key: str, default: int) -> int:
     """
     try:
         return max(1, int(get_speed_preset().get(key, default)))
-    except (TypeError, ValueError):
+    except NUMBER_ERRORS:
         return max(1, int(default))
 
 
@@ -414,15 +439,13 @@ def speed_float(key: str, default: float) -> float:
     """Float knob from the active speed preset. Never negative."""
     try:
         return max(0.0, float(get_speed_preset().get(key, default)))
-    except (TypeError, ValueError):
+    except NUMBER_ERRORS:
         return max(0.0, float(default))
 
 
 def get_omega_config():
     """The ``omega`` block from config, normalised to dict."""
-    cfg = load_config()
-    omega = cfg.get("omega")
-    return omega if isinstance(omega, dict) else {}
+    return _as_object(load_config().get("omega"))
 
 
 async def ban_member(member, reason=" "):

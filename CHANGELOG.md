@@ -4,6 +4,59 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.44 - 2026-12-01
+
+### Fixed
+
+- **A config that is not an object stopped every module at import.**
+  `functions/settings.py` runs `TOKEN = get_token()` at import, and `get_token()`
+  calls `load_config().get("token")`. `load_config()` returned whatever
+  `json.load` produced, so a file that is valid JSON and not an object — `[]`,
+  `[1, 2, 3]`, `"nuke"`, `17`, `null` — handed a list, a string, a number or
+  `None` to `.get()` and raised `AttributeError` **during import**. Every module
+  died at startup on a file the panel never wrote. `load_config()` now returns
+  `_as_object(json.load(...))` on all three read paths, so a non-object document
+  reads as an empty config, exactly like a missing one.
+- **`1e400` in the config raised `OverflowError`, which no clamp caught.**
+  JSON has no infinity literal but it does have overflow: `1e400` parses to
+  `inf`, and `int(inf)` raises `OverflowError` — not `ValueError`, not
+  `TypeError`, the two the clamps caught. `get_messages_per_channel()` and
+  `get_webhook_burst()` both died on a config that held one.
+  - `NUMBER_ERRORS = (TypeError, ValueError, OverflowError)`, the same tuple the
+    web server uses, and `_clamp_int(value, minimum, maximum)` returning `None`
+    for "no usable number here" so the reader can fall through to the next
+    source: `omega`, then the top-level key, then the caller's default.
+  - `get_int()` lost its bare `except:`, which assigned the default and then
+    clamped it *outside* the guard — a string default raised `TypeError` from
+    `min()`. The default now goes through the same clamp.
+  - `speed_knob()` / `speed_float()` widen to `NUMBER_ERRORS`; a hand-edited
+    preset can hold `inf` too.
+  - A zero is still a number and clamps up to 1; a numeric string is still a
+    number; junk is the only thing that falls through.
+- `get_omega_config()` reads through the same `_as_object()` helper, so the
+  "is this block an object" question has one answer in the file.
+
+### Tests
+
+`selftest_brand.py` gained `=== a hand-edited config does not stop a module ===`
+(30 → 51 checks):
+
+- five non-object documents all read as `{}`, and `get_int()` still answers;
+- `messages_per_channel: 1e400` and `webhook_messages_per_channel: 1e400` fall
+  back to the caller's default instead of raising;
+- `omega.messages_per_channel: Infinity` is skipped, not raised;
+- a usable value still wins over the default; `"12"` counts, `"lots"` falls
+  back, `0` clamps to 1;
+- a junk default lands on the floor instead of raising from `min()`.
+
+Both holes were reproduced on the previous build first: `bad.json IMPORT FAILED
+AttributeError 'list' object has no attribute 'get'` and `messages_per_channel
+-> OverflowError: cannot convert float infinity to integer`. On the fixed file,
+`bad.json` reads `{}` with the readers answering 9 / 30 / 5, and `inf.json`
+answers all three defaults with the block still readable.
+
+---
+
 ## 2.3.43 - 2026-12-01
 
 ### Fixed

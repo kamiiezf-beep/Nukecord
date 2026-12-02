@@ -112,6 +112,74 @@ def test_keep_branding_helper() -> None:
     check("a truthy string counts", settings.keep_branding() is True)
 
 
+def test_config_survives_a_bad_file() -> None:
+    """The config is a file an operator can open in Notepad.
+
+    Two shapes are valid JSON and still unusable: a document that is not an
+    object at all, and a number too large for an int (`1e400` parses to `inf`,
+    and `int(inf)` raises OverflowError, not ValueError).
+    """
+    print("=== a hand-edited config does not stop a module ===")
+
+    raw = CONFIG.read_text(encoding="utf-8")
+
+    for junk in ("[]", "[1, 2, 3]", '"nuke"', "17", "null"):
+        CONFIG.write_text(junk, encoding="utf-8")
+        try:
+            cfg = settings.load_config()
+            ok = cfg == {}
+        except Exception as exc:  # noqa: BLE001 - the point is that nothing raises
+            ok = False
+            cfg = f"{type(exc).__name__}: {exc}"
+        check(f"a {junk} document reads as an empty config", ok, str(cfg))
+        check("and every reader still answers", settings.get_int("channel_count", 5) == 5)
+
+    CONFIG.write_text(raw, encoding="utf-8")
+
+    # `1e400` is how a too-large number arrives from a real file.
+    for key, limit in (("messages_per_channel", 100), ("webhook_messages_per_channel", 200)):
+        CONFIG.write_text('{"' + key + '": 1e400}', encoding="utf-8")
+        reader = settings.get_messages_per_channel if key == "messages_per_channel" else settings.get_webhook_burst
+        try:
+            value = reader(7)
+            ok = 1 <= value <= limit
+        except Exception as exc:  # noqa: BLE001
+            ok, value = False, f"{type(exc).__name__}: {exc}"
+        check(f"{key} of 1e400 falls back to the caller's default", ok, str(value))
+
+    # Infinity inside the omega block too: the block is the first source read.
+    CONFIG.write_text('{"omega": {"messages_per_channel": Infinity}}', encoding="utf-8")
+    try:
+        value = settings.get_messages_per_channel(4)
+        ok = value == 4
+    except Exception as exc:  # noqa: BLE001
+        ok, value = False, f"{type(exc).__name__}: {exc}"
+    check("an infinite omega knob is skipped, not raised", ok, str(value))
+
+    # A real number in range must still win over the default.
+    write_config()
+    CONFIG.write_text('{"omega": {"messages_per_channel": 3}}', encoding="utf-8")
+    check("a usable value still wins", settings.get_messages_per_channel(9) == 3)
+
+    # A string number is a number for the clamp, junk is not, zero is clamped up.
+    CONFIG.write_text('{"messages_per_channel": "12"}', encoding="utf-8")
+    check("a numeric string counts", settings.get_messages_per_channel(1) == 12)
+    CONFIG.write_text('{"messages_per_channel": "lots"}', encoding="utf-8")
+    check("junk falls back", settings.get_messages_per_channel(6) == 6)
+    CONFIG.write_text('{"messages_per_channel": 0}', encoding="utf-8")
+    check("zero is clamped to one, not treated as junk", settings.get_messages_per_channel(6) == 1)
+
+    # get_int had a bare `except:` and then clamped the default: a string default
+    # raised TypeError outside the guard.
+    write_config()
+    check("a bad default is still an int", isinstance(settings.get_int("nope", "5"), int))
+    check("a numeric default is read, not clamped away", settings.get_int("nope", "5", 1, 250) == 5)
+    check("a junk default falls to the floor", settings.get_int("nope", "x", 1, 250) == 1)
+
+    write_config()
+    check("a normal config is untouched", settings.get_int("channel_count", 5) == 1)
+
+
 def test_nuke() -> None:
     print("=== nuke ===")
     write_config(keep_branding=True)
@@ -244,6 +312,7 @@ def test_community_floor() -> None:
 
 def main() -> int:
     test_keep_branding_helper()
+    test_config_survives_a_bad_file()
     test_nuke()
     test_purge()
     test_omega()
