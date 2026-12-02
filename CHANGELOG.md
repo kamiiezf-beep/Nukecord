@@ -4,6 +4,42 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.59 - 2026-12-02
+
+### Fixed
+
+- **`POST /api/brand` with a junk `guild` edited the panel's last server.** The
+  helper read `str(body.get("guild") or "")`, and an empty list or dict is falsy
+  in Python, so the value read as *absent* and fell through to `last_guild`: a
+  typo'd body renamed and re-described a live guild instead of being refused.
+  A list also used to reach Discord as the literal id `"[]"`.
+  - New `guild_param()`: a guild id is a string or an int, nothing else. A
+    non-string on the body is now `400 that server id is not a discord id`;
+    `brand_guild_id()` only falls back when the key is genuinely missing.
+- **`POST /api/verify_all` with `guild` swept every server.** `guild` is the
+  single-server key; the sweep route read it as "no filter" and hydrated the
+  whole fleet, spending a 45 s verify child per guild and answering for servers
+  nobody asked about. It is now `400 this route sweeps a list — pass guilds:
+  [...]`, and the refusal happens before any hydrate.
+- **`POST /api/tokens {"action": "remove"}` accepted any type.** A number or an
+  object compared unequal to every saved token and answered `200`, so a typo
+  looked like a successful removal. It is now `400 token must be a string`, the
+  same rule `add` already had.
+- **A missing listen address was an `IndexError` during startup.**
+  `runner.addresses[0][1]` ran unguarded; an empty list now raises
+  `RuntimeError("the api bound no address")` — a sentence in the shell's log
+  instead of a traceback the shell cannot classify.
+
+### Suite
+
+`selftest_api.py` gains 9 checks: the guild type table, a junk guild that must
+not fall back to the remembered server, the sweep refusal (and that it never
+hydrates), and the token-remove type check.
+
+14/14 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.58 - 2026-12-02
 
 ### Fixed

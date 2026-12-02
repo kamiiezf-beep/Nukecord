@@ -562,12 +562,28 @@ def split_text_payload(payload: dict[str, str]) -> dict[str, str]:
     return {key: value for key, value in payload.items() if key in ("name", "description")}
 
 
+def guild_param(value: object) -> str:
+    """A guild id from a JSON body or a query string, or "" for anything else.
+
+    `str([])` is `"[]"` and `str({})` is `"{}"` — both truthy — so a typo'd field
+    used to travel to Discord as an id. Worse, `[] or ""` reads as *absent*,
+    which made a brand call fall back to whatever server the panel picked last:
+    a junk body edited a live guild instead of being refused.
+    """
+    if isinstance(value, bool) or not isinstance(value, (str, int)):
+        return ""
+    return str(value).strip()
+
+
 def brand_guild_id(body: dict, cfg: dict) -> str:
-    """The guild a brand call is about: what the caller picked, or the panel's last pick."""
-    guild_id = str(body.get("guild") or "").strip()
-    if not guild_id:
-        guild_id = str(deploy.read_panel(config_path()).get("last_guild") or "").strip()
-    return guild_id
+    """The guild a brand call is about: what the caller picked, or the panel's last pick.
+
+    A `guild` key that is present but unusable answers "" — it must not fall back
+    to the remembered server, or a junk body edits a live guild.
+    """
+    if "guild" in body:
+        return guild_param(body.get("guild"))
+    return str(deploy.read_panel(config_path()).get("last_guild") or "").strip()
 
 
 def brand_icon_path(cfg: dict) -> Path | None:
@@ -658,7 +674,7 @@ async def api_brand_pull(request: web.Request) -> web.Response:
     bot = _first_bot(cfg)
     if bot is None:
         return web.json_response({"ok": False, "error": "no bot token in the config"}, status=400)
-    guild_id = str(request.query.get("guild") or "").strip()
+    guild_id = guild_param(request.query.get("guild"))
     if not guild_id:
         guild_id = brand_guild_id({}, cfg)
     if not guild_id:
@@ -717,6 +733,9 @@ async def api_brand(request: web.Request) -> web.Response:
 
     guild_id = brand_guild_id(body, cfg)
     if not guild_id:
+        if "guild" in body and not guild_param(body.get("guild")):
+            return web.json_response(
+                {"ok": False, "error": "that server id is not a discord id"}, status=400)
         return web.json_response({"ok": False, "error": "pick a server first"}, status=400)
     if not guild_id_ok(guild_id):
         return web.json_response(
@@ -2429,6 +2448,14 @@ async def api_verify_all(request: web.Request) -> web.Response:
         )
     guilds = body.get("guilds")
     if not isinstance(guilds, list) or not guilds:
+        # `guild` is the single-server route's key. Accepting it here read as
+        # "no filter" and swept every server in the panel — a typo that spends
+        # a 45s verify child per guild and answers for servers never asked about.
+        if "guild" in body:
+            return web.json_response(
+                {"ok": False,
+                 "error": "this route sweeps a list — pass guilds: [\"<id>\", …]"},
+                status=400)
         # The sweep is "every server the panel shows", so it asks the same
         # inventory the panel does instead of trusting a client-side list.
         try:
@@ -2824,7 +2851,10 @@ async def api_tokens(request: web.Request) -> web.Response:
         await hydrate(force=True)
         return web.json_response({"ok": True, "label": record.get("label")})
     if action == "remove":
-        token = body.get("token") or ""
+        raw_token = body.get("token")
+        if not isinstance(raw_token, str) or not raw_token.strip():
+            return web.json_response({"ok": False, "error": "token must be a string"}, status=400)
+        token = raw_token.strip()
         panel["tokens"] = [t for t in saved if t.get("token") != token]
         deploy.write_panel(panel, config_path())
         STATE["data"] = None
@@ -3999,6 +4029,8 @@ async def main() -> None:
     await runner.setup()
     site = web.TCPSite(runner, args.host, args.port)
     await site.start()
+    if not runner.addresses:
+        raise RuntimeError("the api bound no address")
     port = runner.addresses[0][1]
     print(f"NUKECORD_PORT={port}", flush=True)
     log(f"[api] listening on http://{args.host}:{port}", "good")

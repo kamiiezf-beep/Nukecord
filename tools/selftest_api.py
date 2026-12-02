@@ -1236,6 +1236,15 @@ async def _stub_empty(force=False):
 A.hydrate = _stub_empty
 status, payload = call(A.api_verify_all, {})
 check("400 when there is nothing to read", status == 400, str(status))
+
+# `guild` is the single-server key. Reading it as an empty filter swept every
+# server in the panel, which spends a verify child per guild and answers for
+# servers nobody asked about.
+_stub_empty.calls = 0
+status, payload = call(A.api_verify_all, {"guild": "900900900900900900"})
+check("a single-server key on the sweep route is refused", status == 400, str(status))
+check("the refusal names guilds", "guilds" in (payload.get("error") or ""), str(payload.get("error")))
+check("a refused sweep never hydrates", getattr(_stub_empty, "calls", 0) == 0)
 A.hydrate = original_hydrate
 A._verify_child = original_child
 
@@ -1939,6 +1948,19 @@ print("=== brand: the pull action reads before it edits ===")
 write_cfg({"channels": 10}, panel={"selected": []})
 check("an explicit guild wins over the remembered one",
       A.brand_guild_id({"guild": " 42 "}, {}) == "42", A.brand_guild_id({"guild": " 42 "}, {}))
+# `[] or ""` read as absent, so a junk body applied the brand to the panel's
+# last pick instead of being refused.
+check("a list is not a guild id",
+      A.guild_param([1, 2]) == "", repr(A.guild_param([1, 2])))
+check("a dict is not a guild id", A.guild_param({}) == "", repr(A.guild_param({})))
+check("a bool is not a guild id", A.guild_param(True) == "", repr(A.guild_param(True)))
+check("an int is a guild id", A.guild_param(42) == "42", repr(A.guild_param(42)))
+check("a junk guild does not fall back to the remembered one",
+      A.brand_guild_id({"guild": []}, {}) != "42", A.brand_guild_id({"guild": []}, {}))
+status, payload = call(A.api_brand, {"guild": []})
+check("a junk guild is a 400, not an edit of the last pick", status == 400, str(status))
+check("the refusal is about the id", "server id" in (payload.get("error") or ""),
+      str(payload.get("error")))
 
 # The PATCH was accepted; the read-back behind it is what failed. "dropped"
 # there is a lie the operator acts on by sending the field again.
@@ -2529,7 +2551,9 @@ try:
     check("nothing was saved", not [t for t in A.deploy.read_panel(A.config_path()).get("tokens") or []
                                     if t.get("token") == 7], "token 7 on disk")
     status, payload = call(A.api_tokens, {"action": "remove", "token": 7})
-    check("a non-string token on remove is a 200, not a crash", status == 200, str(status))
+    check("a non-string token on remove is a 400", status == 400, str(status))
+    check("the remove refusal names the type", payload.get("error") == "token must be a string",
+          payload.get("error", ""))
 finally:
     A.hydrate = saved_hydrate
 
