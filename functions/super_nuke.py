@@ -20,6 +20,7 @@ from core import (
     bounded_map,
     call,
     channel_snapshot,
+    env_int,
     FAILED,
     giveups,
     GOVERNOR,
@@ -44,23 +45,19 @@ from settings import describe_speed, speed_float, speed_knob
 # getting its first ping.
 SENT = {"n": 0}
 
-BOT_INDEX = int(os.environ.get("BOT_INDEX", "0"))
-BOT_COUNT = max(1, int(os.environ.get("BOT_COUNT", "5")))
-TOTAL_CHANNELS = max(1, min(int(os.environ.get("SN_CHANNELS", "250")), 500))
-CONCURRENCY = max(
-    1,
-    min(int(os.environ.get("SN_CONCURRENCY") or speed_knob("super_concurrency", 16)), 40),
-)
+BOT_INDEX = env_int("BOT_INDEX", 0, 0)
+BOT_COUNT = env_int("BOT_COUNT", 5, 1)
+TOTAL_CHANNELS = env_int("SN_CHANNELS", 250, 1, 500)
+CONCURRENCY = env_int("SN_CONCURRENCY", speed_knob("super_concurrency", 16), 1, 40)
 # Channels written to at once during the flood. The per-channel bucket is the
 # only per-channel ceiling, so more channels in flight means more of the bot's
 # 50 req/s global can be used.
-FLOOD_CONCURRENCY = max(
-    1,
-    min(int(os.environ.get("SN_FLOOD_CONCURRENCY") or speed_knob("super_flood_concurrency", 64)), 100),
+FLOOD_CONCURRENCY = env_int(
+    "SN_FLOOD_CONCURRENCY", speed_knob("super_flood_concurrency", 64), 1, 100
 )
 # 0 keeps the classic behaviour: flood until the process is killed. Anything
 # above zero turns the run into a measured burst that drains and exits.
-SECONDS = max(0, int(os.environ.get("SN_SECONDS", "0") or 0))
+SECONDS = env_int("SN_SECONDS", 0, 0)
 TOKEN = os.environ.get("BOT_TOKEN", "")
 
 RAW_MESSAGES = os.environ.get("BOT_MESSAGES", "@everyone @here NUKE")

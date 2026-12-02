@@ -4,6 +4,46 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.46 - 2026-12-01
+
+### Fixed
+
+- **The other six env knobs had the same import-time crash.** 2.3.45 fixed
+  `NUKE_RPS`; `NUKE_PROBE`, `SN_CHANNELS`, `SN_SECONDS`, `SN_CONCURRENCY`,
+  `SN_FLOOD_CONCURRENCY` and `BOT_INDEX`/`BOT_COUNT` (in two modules) were read
+  the same way and are documented the same way — typed by hand in
+  `README.md`/`GUIDE.md`. Any non-numeric value raised before the module
+  existed:
+  - `SN_CHANNELS=lots` → `ValueError: invalid literal for int() with base 10:
+    'lots'` — Super Nuke could not start, and because the same read sits at the
+    top of `omega.py`, Omega could not start either;
+  - `NUKE_PROBE=soon` → `core.py` does not import, which takes out **every**
+    module, the governor and the fleet with it.
+- **Two shared helpers in `core.py`**: `env_int(name, default, minimum=None,
+  maximum=None)` and `env_float(name, default, minimum=None)`. Junk reads as the
+  default, bounds are arguments so the clamp is stated once at the call site,
+  and `OverflowError` is in the tuple so `inf` is caught alongside a word.
+  `_env_ceiling()` from 2.3.45 is now one line over `env_int`; `super_nuke.py`
+  and `omega.py` read all six knobs through it.
+- Valid values behave exactly as documented; `0` still means "flood until
+  stopped" for `SN_SECONDS`.
+
+### Tests
+
+`selftest_core.py` — `=== NUKE_RPS survives a bad value ===` grew into a sweep of
+every knob (102 → 112 checks):
+
+- `super_nuke` and `omega` imported in a **child process** with junk in all
+  eight variables at once (`SN_CHANNELS=lots`, `SN_SECONDS=`, `BOT_COUNT=x`,
+  `NUKE_PROBE=soon`, …), asserting exit 0 and `10.0 250 0 5 16 64 1 0`;
+- `env_int`/`env_float` in-process: a real number, both clamps, junk, `inf`, a
+  400-character string, a negative floored, an unset knob.
+
+Old build: `ValueError: invalid literal for int() with base 10: 'lots'`. New
+build: `imported 250`.
+
+---
+
 ## 2.3.45 - 2026-12-01
 
 ### Fixed

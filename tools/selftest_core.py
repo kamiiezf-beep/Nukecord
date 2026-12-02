@@ -148,6 +148,64 @@ def test_env_ceiling() -> None:
         (done.stderr or "").strip()[-200:],
     )
 
+    # Every knob below is documented and typed by hand. One child, junk in all
+    # of them, asserting the modules imported and fell back to the defaults.
+    junk = {
+        "NUKE_RPS": "fast",
+        "NUKE_PROBE": "soon",
+        "SN_CHANNELS": "lots",
+        "SN_SECONDS": "",
+        "SN_CONCURRENCY": "many",
+        "SN_FLOOD_CONCURRENCY": "wide",
+        "BOT_COUNT": "x",
+        "BOT_INDEX": "first",
+    }
+    code = (
+        "import super_nuke as s, omega as o, core as c;"
+        "print(c.RATELIMIT_PROBE, s.TOTAL_CHANNELS, s.SECONDS, s.BOT_COUNT,"
+        " s.CONCURRENCY, s.FLOOD_CONCURRENCY, o.BOT_COUNT, o.BOT_INDEX)"
+    )
+    done = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=str(ROOT / "functions"),
+        env={**os.environ, **junk, "PYTHONIOENCODING": "utf-8"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    got = done.stdout.strip()
+    check(
+        "super_nuke and omega import with every SN_*/BOT_* knob junk",
+        done.returncode == 0 and got == "10.0 250 0 5 16 64 1 0",
+        f"exit {done.returncode} out={got!r} err={(done.stderr or '').strip()[-160:]}",
+    )
+
+    # The helpers themselves, in this process.
+    saved = {key: os.environ.get(key) for key in ("PROBE_A", "PROBE_B")}
+    try:
+        os.environ["PROBE_A"] = "24"
+        check("env_int reads a real number", core.env_int("PROBE_A", 1) == 24)
+        check("env_int clamps low", core.env_int("PROBE_A", 1, 30) == 30)
+        check("env_int clamps high", core.env_int("PROBE_A", 1, None, 20) == 20)
+        os.environ["PROBE_A"] = "x" * 400
+        check("env_int reads junk as the default", core.env_int("PROBE_A", 7) == 7)
+        os.environ["PROBE_B"] = "inf"
+        check("env_int reads inf as the default", core.env_int("PROBE_B", 9, 1, 48) == 9)
+        check("env_float reads a real number", core.env_float("PROBE_A", 1.5) == 1.5)
+        os.environ["PROBE_B"] = "soon"
+        check("env_float reads junk as the default", core.env_float("PROBE_B", 2.5) == 2.5)
+        os.environ["PROBE_B"] = "-4"
+        check("env_float floors at its minimum", core.env_float("PROBE_B", 2.5, 0.0) == 0.0)
+        check("an unset knob reads as the default", core.env_int("PROBE_NEVER_SET", 3) == 3)
+    finally:
+        for key, value in saved.items():
+            if value is None:
+                os.environ.pop(key, None)
+            else:
+                os.environ[key] = value
+        for key in ("PROBE_A", "PROBE_B"):
+            os.environ.pop(key, None)
+
 
 # ------------------------------------------------------------------- governor
 async def test_governor() -> None:

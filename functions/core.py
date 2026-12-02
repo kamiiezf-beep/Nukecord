@@ -43,6 +43,8 @@ __all__ = [
     "call",
     "channel_snapshot",
     "clear_ratelimits",
+    "env_float",
+    "env_int",
     "giveups",
     "in_scope",
     "log",
@@ -89,6 +91,38 @@ class _Gone:
 
 GONE = _Gone()
 
+
+# Every knob below is an operator override: documented in README.md/GUIDE.md and
+# typed by hand in a shell or inherited from a launcher. A module-level `int(os
+# .environ[...])` raises before the module exists, and every module imports this
+# file - one bad character in the environment stopped a whole run with a
+# traceback about a string. Junk reads as the default instead.
+NUMBER_ERRORS = (TypeError, ValueError, OverflowError)
+
+
+def env_int(name: str, default: int, minimum: int | None = None, maximum: int | None = None) -> int:
+    """Integer env knob, clamped when bounds are given. Junk reads as ``default``."""
+    try:
+        value = int(os.environ.get(name, default))
+    except NUMBER_ERRORS:
+        value = default
+    if minimum is not None:
+        value = max(minimum, value)
+    if maximum is not None:
+        value = min(maximum, value)
+    return value
+
+
+def env_float(name: str, default: float, minimum: float | None = None) -> float:
+    """Float env knob, floored when a bound is given. Junk reads as ``default``."""
+    try:
+        value = float(os.environ.get(name, default))
+    except NUMBER_ERRORS:
+        value = default
+    if minimum is not None:
+        value = max(minimum, value)
+    return value
+
 # A guild-level bucket can hand back a retry_after in the thousands of seconds
 # (a rename/icon PATCH after repeated edits). discord.py would sleep it out
 # inside the call, so a single rebrand froze a whole nuke for 22 minutes. Past
@@ -103,7 +137,7 @@ RATELIMIT_WAIT = 60.0
 # drain time, and honouring it literally throws away work that would have
 # landed. The probe costs one sleep; a real day-long block costs the same sleep
 # and then still refuses.
-RATELIMIT_PROBE = float(os.environ.get("NUKE_PROBE", "10"))
+RATELIMIT_PROBE = env_float("NUKE_PROBE", 10.0)
 
 # How many probe windows one label may open before its block counts as real.
 # Two is enough: a punishment timer clears inside the first window, and a
@@ -411,7 +445,7 @@ class Governor:
 
 
 def _env_ceiling(name: str, default: int) -> int:
-    """An integer env knob, floored at 2 and capped at 48.
+    """The governor's request ceiling, floored at 2 and capped at 48.
 
     `NUKE_RPS` is documented as an operator override, which means it is typed by
     hand: `NUKE_RPS=fast` used to raise ValueError from the module-level
@@ -419,10 +453,7 @@ def _env_ceiling(name: str, default: int) -> int:
     character in the environment stopped the whole run before it connected.
     Junk now reads as the default.
     """
-    try:
-        return max(2, min(int(os.environ.get(name, default)), 48))
-    except (TypeError, ValueError, OverflowError):
-        return default
+    return env_int(name, default, 2, 48)
 
 
 GOVERNOR = Governor(_env_ceiling("NUKE_RPS", 48))

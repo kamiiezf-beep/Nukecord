@@ -26,6 +26,7 @@ from core import (
     call,
     channel_snapshot,
     client_proxy,
+    env_int,
     FAILED,
     giveups,
     GOVERNOR,
@@ -131,8 +132,8 @@ def _targeted(guild: discord.Guild) -> bool:
 # race each other. Broadcast phases (flood) stay on every channel on purpose:
 # each token carries its own per-channel bucket, so five bots put five times
 # the messages into the same channel.
-BOT_INDEX = max(0, int(os.environ.get("BOT_INDEX", "0") or 0))
-BOT_COUNT = max(1, int(os.environ.get("BOT_COUNT", "1") or 1))
+BOT_INDEX = env_int("BOT_INDEX", 0, 0)
+BOT_COUNT = env_int("BOT_COUNT", 1, 1)
 
 
 def _shard(items: list) -> list:
