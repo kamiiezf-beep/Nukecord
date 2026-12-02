@@ -404,6 +404,18 @@ def main() -> int:
     # `unread`.
     check("an unread server does not turn the sweep toast red",
           "!row.ok && !row.unread" in app_js, "the toast counts unread rows as failures")
+    release_ps1 = (ROOT / "tools" / "release.ps1").read_text(encoding="utf-8")
+    # The release workflow and the suites workflow are independent jobs, so a
+    # red suite used to ship. The gate is what stops that.
+    check("publishing refuses a red CI run",
+          'if ($run.conclusion -ne "success")' in release_ps1,
+          "release.ps1 publishes whatever CI said")
+    check("the CI gate names the run it refused", "$($run.html_url)" in release_ps1,
+          "a refusal with no URL is not actionable")
+    check("a gate that cannot read runs still releases",
+          "releasing without a verdict" in release_ps1, "the gate can block on its own plumbing")
+    check("the gate can be skipped on purpose", "[switch] $SkipCI" in release_ps1, "")
+    check("the gate can be proven without a release", "[switch] $CIGateOnly" in release_ps1, "")
 
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:

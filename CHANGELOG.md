@@ -4,6 +4,39 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.56 - 2026-12-01
+
+### Fixed
+
+- **A release could go out on a commit whose suites were red.** `release.ps1`
+  checked that the installer exists, that its version resource matches the tag,
+  and that it is newer than the packaged payload — all stale-build checks, none
+  of them a broken-build check. The release workflow and the suites workflow are
+  independent jobs, so the order that really happened was: push, release, CI
+  finishes red an hour later on the commit that was already downloadable.
+  - The commit's own verdict is now read before anything is created
+    (`GET /actions/runs?head_sha=<sha>`). Finished and green → publish.
+    Finished and anything else → refuse with the run URL. Still running → wait
+    in 10 s steps up to `-CIWaitSeconds` (default 300). Still running at the
+    deadline, or no run at all → publish anyway and print the URL, because a
+    stuck queue must not hold a build hostage.
+  - A lookup that fails (no permission, 404, network) publishes without a
+    verdict and says so once. The gate's own plumbing is never a verdict, and
+    the gate never prints two contradicting lines.
+  - `-SkipCI` for an emergency publish; `-CIGateOnly` runs every check and the
+    gate, then stops before creating a release — provable without shipping.
+
+### Tests
+
+`deploy_selftest.py` gained five packaging checks: the refusal on a non-success
+conclusion, the run URL in that refusal, an unreadable run log still releasing,
+`-SkipCI`, `-CIGateOnly` (73 → 78 checks). The gate was exercised live against a
+green commit, a repo that does not exist, and `-SkipCI`.
+
+Twelve suites green on 3.12 and 3.14.
+
+---
+
 ## 2.3.55 - 2026-12-01
 
 ### Fixed

@@ -28,6 +28,15 @@ param(
         "web/dist-web/Nukecord-Setup.exe",
         "web/dist-web/Nukecord-Setup.exe.blockmap"
     ),
+    # A release used to go out whatever CI said, because the publish job and the
+    # suites job are independent. 300s is a little longer than a run takes on a
+    # warm runner; a run that is still going after that is released anyway with
+    # its URL printed, because a stuck queue must not hold a build hostage.
+    [int] $CIWaitSeconds = 300,
+    [switch] $SkipCI,
+    # Runs the checks and the CI gate, then stops before anything is created.
+    # The one path in this script that touches GitHub, provable without a release.
+    [switch] $CIGateOnly,
     [switch] $Draft
 )
 
@@ -89,6 +98,59 @@ try {
                 throw "installer is older than the packaged payload ($($newest.Name)) - rerun npm run dist"
             }
         }
+    }
+
+    # CI is the tree's own verdict on this exact commit, and publishing used to
+    # ignore it: the release workflow and the suites workflow are independent
+    # jobs, so a red suite shipped anyway and the next patch had to explain it.
+    # A finished run that is not green refuses the release; a run that is still
+    # going after $CIWaitSeconds (or a lookup that fails) prints its URL and lets
+    # the release through - a stuck queue must not hold a build hostage.
+    if (-not $SkipCI) {
+        $sha = (git rev-parse HEAD | Select-Object -First 1)
+        if ($sha) { $sha = $sha.Trim() }
+        if (-not $sha) {
+            Write-Host "  ci: no HEAD sha in this checkout - releasing without a verdict"
+        } else {
+            $verdict = ""
+            $deadline = (Get-Date).AddSeconds($CIWaitSeconds)
+            while ($true) {
+                try {
+                    $runs = Invoke-RestMethod -Uri "$api/actions/runs?head_sha=$sha&per_page=10" `
+                        -Headers $headers -Method Get -TimeoutSec 30
+                    $run = @($runs.workflow_runs) | Where-Object { $_.head_sha -eq $sha } |
+                        Select-Object -First 1
+                } catch {
+                    # The gate's own plumbing is not a verdict. A token that cannot
+                    # read actions must not block a release, and must not print a
+                    # second, contradicting line either.
+                    $verdict = "cannot read runs ($($_.Exception.Message)) - releasing without a verdict"
+                    break
+                }
+                if ($run -and $run.status -eq "completed") {
+                    if ($run.conclusion -ne "success") {
+                        throw "CI for $sha is $($run.conclusion) - fix it before releasing: $($run.html_url)"
+                    }
+                    $verdict = "green for $sha ($($run.html_url))"
+                    break
+                }
+                if ((Get-Date) -ge $deadline) {
+                    $verdict = if ($run) {
+                        "still $($run.status) after ${CIWaitSeconds}s - releasing anyway: $($run.html_url)"
+                    } else {
+                        "no run for $sha after ${CIWaitSeconds}s - releasing anyway"
+                    }
+                    break
+                }
+                Start-Sleep -Seconds 10
+            }
+            Write-Host "  ci: $verdict"
+        }
+    }
+
+    if ($CIGateOnly) {
+        Write-Host "ci gate only - nothing created or uploaded"
+        return
     }
 
     # Release notes are markdown with newlines and non-ASCII punctuation. Passing
