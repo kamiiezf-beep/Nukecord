@@ -336,6 +336,36 @@ async def _warm_cache(users: list[dict], guilds: list[dict]) -> None:
 # --------------------------------------------------------------------------
 # hydration
 # --------------------------------------------------------------------------
+def explain_error(exc: Exception) -> str:
+    """A panel-shaped sentence for a probe that failed.
+
+    The first thing a new operator does is paste a token, and what a bad one
+    showed them was `RestError: GET /users/@me -> 401: {'message': '401:
+    Unauthorized', 'code': 0}` — an exception class and a raw dict. The status
+    is the whole answer; the dict is noise.
+    """
+    status = getattr(exc, "status", None)
+    try:
+        status = int(status) if status is not None else None
+    except (TypeError, ValueError):
+        status = None
+    if status == 401:
+        return "Discord rejected that token (401) — copy it again from the app"
+    if status == 403:
+        return "Discord refused that account (403) — it may be locked or flagged"
+    if status == 429:
+        return "Discord is rate limiting that account — try again in a minute"
+    if status is not None:
+        return f"Discord answered {status} for that token"
+    if isinstance(exc, TimeoutError):
+        return "Discord did not answer in time"
+    name = type(exc).__name__
+    text = str(exc).strip()
+    if "Connector" in name or "connector" in text.lower() or "resolve" in text.lower():
+        return "could not reach Discord — check the connection or a proxy setting"
+    return f"{name}: {text}"[:160]
+
+
 async def _snapshot_now(token: str, label: str, with_counts: bool) -> dict:
     from rest import Client
 
@@ -353,7 +383,7 @@ async def _snapshot_now(token: str, label: str, with_counts: bool) -> dict:
             record["guilds"] = await client.guilds(with_counts=with_counts)
             record["ok"] = True
     except Exception as exc:  # a dead token must not take the panel down
-        record["error"] = f"{type(exc).__name__}: {exc}"[:160]
+        record["error"] = explain_error(exc)
     return record
 
 
@@ -373,7 +403,7 @@ async def _snapshot(token: str, label: str, with_counts: bool) -> dict:
     except TimeoutError:  # asyncio.TimeoutError is this same class on 3.11+
         record["error"] = f"no answer in {PROBE_SECONDS:g}s"
     except Exception as exc:  # noqa: BLE001 - a dead token is a row, not a crash
-        record["error"] = f"{type(exc).__name__}: {exc}"[:160]
+        record["error"] = explain_error(exc)
     return record
 
 

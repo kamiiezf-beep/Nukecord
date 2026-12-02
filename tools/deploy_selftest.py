@@ -165,6 +165,28 @@ def main() -> int:
                 ok, got = False, f"{type(exc).__name__}: {exc}"
             check(f"readable_name survives a {name} of the wrong type", ok, str(got)[:40])
 
+    print("\n[probe errors read like sentences]")
+    # Pasting a token is the first thing a buyer does. A 401 used to read
+    # "RestError: GET /users/@me -> 401: {'message': '401: Unauthorized', ...}".
+    class _Err(Exception):
+        def __init__(self, status):
+            self.status = status
+            super().__init__(f"GET /users/@me -> {status}")
+
+    for status, want in [(401, "rejected that token"), (403, "refused that account"),
+                         (429, "rate limiting"), (500, "answered 500")]:
+        line = deploy.explain_error(_Err(status))
+        check(f"a {status} reads like a sentence", want in line, line)
+        check(f"a {status} names no exception class", "Error:" not in line, line)
+    check("a timeout reads like a sentence",
+          "did not answer" in deploy.explain_error(TimeoutError()), deploy.explain_error(TimeoutError()))
+    check("a connector error mentions the connection",
+          "could not reach Discord" in deploy.explain_error(RuntimeError("Connector closed")), "")
+    check("a junk status does not raise",
+          isinstance(deploy.explain_error(_Err(object())), str), "")
+    check("an unknown error keeps its text",
+          "socket gone" in deploy.explain_error(RuntimeError("socket gone")), "")
+
     print("\n[missing-bot maths]")
     guild = "1574582874718609468"
     state = {b["key"]: {"ok": True, "guild_ids": {guild}} for b in roster}

@@ -4,6 +4,36 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.54 - 2026-12-01
+
+### Fixed
+
+- **Pasting a bad token showed a Python exception class and a raw dict.**
+  `probe_account()` refused a junk token correctly and then passed the failure
+  through as `f"{type(exc).__name__}: {exc}"`, which the panel printed as
+  `RestError: GET /users/@me -> 401: {'message': '401: Unauthorized', 'code': 0}`.
+  Adding a token is the first thing a buyer does.
+  - New `explain_error()`: 401 → `Discord rejected that token (401) — copy it
+    again from the app`; 403 → refused, may be locked or flagged; 429 → rate
+    limited, try in a minute; any other status → `Discord answered <n>`;
+    timeout → did not answer in time; connector → check the connection or a
+    proxy setting; anything else keeps its type and text.
+  - It reads `status` defensively, so a failure carrying a non-numeric status
+    still produces a sentence instead of raising inside the error path.
+  - Both `_snapshot_now()` and `_snapshot()` use it, so the token panel, the
+    fleet rows and the hydrate path all speak the same way.
+
+### Tests
+
+`deploy_selftest.py` gained twelve checks: 401/403/429/500 each read as a
+sentence and never name an exception class; a timeout says it did not answer; a
+connector failure mentions the connection; a non-numeric status does not raise;
+an unknown error keeps its own text. 61 → 73 checks.
+
+Twelve suites green on 3.12 and 3.14.
+
+---
+
 ## 2.3.53 - 2026-12-01
 
 ### Fixed
