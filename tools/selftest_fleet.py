@@ -169,15 +169,29 @@ def conf_of(**env_over) -> str:
     return (done.stdout or "").strip() or (done.stderr or "").strip()[-160:]
 
 
-check("a plain checkout uses NukeBotConfig/",
-      conf_of() == str(ROOT / "NukeBotConfig"), conf_of())
+def same_dir(got: str, want: Path) -> bool:
+    """Compare as directories on disk, not as strings.
+
+    `_conf_dir()` resolves a CONFIG_PATH, and resolving canonicalises the case
+    the filesystem holds. A temp dir whose env var was spelled with different
+    case therefore answers a path that looks identical and is not equal — which
+    is exactly how this check passed locally and failed on the runner.
+    """
+    try:
+        return Path(got).resolve() == want.resolve()
+    except OSError:
+        return False
 
 
-check("NUKECORD_CONF wins over the checkout", conf_of(NUKECORD_CONF=str(TMP)) == str(TMP),
-      conf_of(NUKECORD_CONF=str(TMP)))
-check("CONFIG_PATH is enough on its own",
-      conf_of(CONFIG_PATH=str(TMP / "config.json")) == str(TMP),
-      conf_of(CONFIG_PATH=str(TMP / "config.json")))
+plain = conf_of()
+check("a plain checkout uses NukeBotConfig/", same_dir(plain, ROOT / "NukeBotConfig"),
+      f"got {plain!r} want {str(ROOT / 'NukeBotConfig')!r}")
+conf_override = conf_of(NUKECORD_CONF=str(TMP))
+check("NUKECORD_CONF wins over the checkout", same_dir(conf_override, TMP),
+      f"got {conf_override!r} want {str(TMP)!r}")
+conf_path = conf_of(CONFIG_PATH=str(TMP / "config.json"))
+check("CONFIG_PATH is enough on its own", same_dir(conf_path, TMP),
+      f"got {conf_path!r} want {str(TMP)!r}")
 
 print()
 if fails:

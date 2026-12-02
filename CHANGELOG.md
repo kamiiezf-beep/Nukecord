@@ -47,7 +47,10 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 New suite `tools/selftest_fleet.py` — 38 offline checks covering `_text`,
 `_object`, `_dicts`, `discover()` against every malformed shape, `sandbox_guild()`,
 `run_fleet()` with duplicate names and a failing worker, and `_conf_dir()` in a
-fresh interpreter. `selftest_all.py` picks it up automatically.
+fresh interpreter. The `_conf_dir()` checks compare resolved directories, not
+strings — resolving canonicalises case, which is how a temp path spelled in a
+different case looked identical and compared unequal on the runner.
+`selftest_all.py` picks it up automatically.
 
 **13/13 suites green on 3.12 and 3.14.**
 
