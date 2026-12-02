@@ -2508,6 +2508,49 @@ if sys.platform == "win32":
 else:
     print("  ..   pid watch is Windows-only")
 
+print("=== verify.py spends its timeout on the sweep, not per bot ===")
+# The panel kills the child at VERIFY_TIMEOUT. A sweep that spent 20 s on each
+# of four bots ran 80 s and came back as "timed out after 45s", naming none of
+# them, so the one useful answer - which bots can see the guild - was lost.
+import contextlib as _ctx  # noqa: E402
+import io as _io  # noqa: E402
+import time as _time  # noqa: E402
+import types as _types  # noqa: E402
+
+import verify as V  # noqa: E402
+
+tried: list[tuple[str, float]] = []
+
+
+async def _slow_probe(token, guild_id, timeout):
+    tried.append((token, round(float(timeout), 1)))
+    await asyncio.sleep(timeout)
+    return {"error": "timed out connecting"}
+
+
+saved_probe = V._probe
+V._probe = _slow_probe
+try:
+    sweep_cfg = TMP / "verify-sweep.json"
+    sweep_cfg.write_text(json.dumps({"bots": BOTS}), encoding="utf-8")
+    sweep_args = _types.SimpleNamespace(
+        config=str(sweep_cfg), guild="111111111111111111", bot="", json=True,
+        expect_channels=None, expect_name="", expect_description="",
+        expect_icon=False, expect_topics=False, expect_roles=None,
+        expect_attachments=None, expect_webhook_messages=None, timeout=1.0,
+    )
+    started = _time.monotonic()
+    with _ctx.redirect_stdout(_io.StringIO()):
+        code = asyncio.run(V.run(sweep_args))
+    took = _time.monotonic() - started
+finally:
+    V._probe = saved_probe
+
+check("the sweep is cut at its own timeout", took < 4, f"{took:.1f}s")
+check("one attempt is what the budget allows", len(tried) == 1, str(tried))
+check("that attempt gets what is left, not a fixed 20s", tried and tried[0][1] <= 1.0, str(tried))
+check("a read-back nobody answered is not ok", code == 1, str(code))
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

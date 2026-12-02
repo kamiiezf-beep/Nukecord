@@ -20,6 +20,7 @@ import argparse
 import asyncio
 import json
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -185,10 +186,19 @@ async def run(args) -> int:
     # bot can actually see it.
     order = [bot for bot in bots if not args.bot or bot["key"] == args.bot] or bots
     per_bot = max(8.0, min(20.0, args.timeout / max(1, len(order)) * 2))
+    # args.timeout is the ceiling for the whole read-back, not for one bot. The
+    # panel kills this child at that mark, so a sweep that spent its full 20 s on
+    # each of four bots ran 80 s and came back as "timed out after 45s" with no
+    # answer about any of them. Each attempt now gets what is left of the budget.
+    deadline = time.monotonic() + max(1.0, float(args.timeout))
     result: dict = {"guild": args.guild, "bot": None, "facts": None, "messages": None}
     misses: list[str] = []
     for bot in order:
-        attempt = await _probe(bot["token"], args.guild, per_bot)
+        left = deadline - time.monotonic()
+        if left < 0.5:
+            misses.append(f"{bot['key']} {bot['name']}: out of time")
+            continue
+        attempt = await _probe(bot["token"], args.guild, min(per_bot, left))
         if attempt.get("facts"):
             attempt["bot_key"] = bot["key"]
             result = attempt

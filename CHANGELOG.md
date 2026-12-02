@@ -4,6 +4,32 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.40 - 2026-12-01
+
+### Fixed
+
+- **`verify.py --timeout` was per bot, not per read-back.** The panel runs the
+  read-back as a child and kills it at `VERIFY_TIMEOUT = 45`, but the child gave
+  each bot up to `max(8, min(20, timeout / bots * 2))` seconds — 20 s each with
+  four bots. A fleet whose tokens could not see the guild spent 80 s on the
+  sweep, was killed at 45, and answered `timed out after 45s` with no word about
+  any bot. The one useful answer — which of them can actually see the server —
+  was thrown away.
+  - `verify.run()` now takes one deadline for the whole sweep and gives each
+    attempt `min(per_bot, remaining)`; bots left after the budget is spent are
+    recorded as `<key> <name>: out of time`.
+  - A live bot on the roster still answers immediately, so the common case pays
+    nothing for this.
+
+### Tests
+
+`selftest_api.py` gained `[verify.py spends its timeout on the sweep]`: a
+stubbed probe that sleeps for its whole budget, `--timeout 1.0` and four bots —
+the sweep returns in under 4 s, makes exactly one attempt with ≤ 1 s, and exits
+1 instead of claiming a read-back.
+
+---
+
 ## 2.3.39 - 2026-12-01
 
 ### Fixed
