@@ -140,6 +140,31 @@ def main() -> int:
         path.write_text('"a string"', encoding="utf-8")
         check("a string-shaped config reads as empty", deploy.read_config(path) == {})
 
+        # A type in the wrong place is a hand-edit, not a reason to lose the
+        # whole deploy view. Each of these raised AttributeError before: `.strip()`
+        # on a number, `.get()` on a string panel block.
+        for name, junk in [
+            ("operator_token", {"operator_token": 12345}),
+            ("panel", {"panel": "fast"}),
+            ("panel token", {"panel": {"tokens": [{"token": 99}]}}),
+            ("panel name", {"panel": {"tokens": [{"token": "t", "name": ["x"]}]}}),
+        ]:
+            try:
+                got = deploy.operator_tokens(junk)
+                ok = isinstance(got, list) and all(isinstance(o["token"], str) for o in got)
+            except Exception as exc:  # noqa: BLE001
+                ok, got = False, f"{type(exc).__name__}: {exc}"
+            check(f"a wrong-type {name} does not raise", ok, str(got)[:60])
+
+        for name, me, want in [("global_name", {"global_name": 5}, "5"),
+                                ("username", {"username": ["a"]}, "account")]:
+            try:
+                got = deploy.readable_name(me)
+                ok = isinstance(got, str) and got == want
+            except Exception as exc:  # noqa: BLE001
+                ok, got = False, f"{type(exc).__name__}: {exc}"
+            check(f"readable_name survives a {name} of the wrong type", ok, str(got)[:40])
+
     print("\n[missing-bot maths]")
     guild = "1574582874718609468"
     state = {b["key"]: {"ok": True, "guild_ids": {guild}} for b in roster}

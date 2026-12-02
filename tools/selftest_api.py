@@ -1275,7 +1275,9 @@ check("the sweep state is cleared", A.VERIFY["sweep"] == {}, str(A.VERIFY["sweep
 line = A.sweep_summary(rows, 0)
 check("the summary does not claim all ok", "all ok" not in line, line)
 check("the summary names the unread ones", "not read" in line, line)
-check("the unread ones are counted, not listed as mismatches", "8 not read" in line, line)
+check("the unread ones are counted, not listed as mismatches",
+      f"{len(unread)} not read" in line, line)
+check("the unread reason is not quoted as a failure", "budget" not in line, line)
 check("and the real failure is still named", "GETFUCKED" in line, line)
 
 A.VERIFY["by_guild"] = {}

@@ -4,6 +4,42 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.51 - 2026-12-01
+
+### Fixed
+
+- **One wrong type in the config took down the whole deploy view.**
+  `tools/deploy.py` reads config the operator can hand-edit and API replies from
+  a remote, and coerced neither before calling `.strip()` / `.get()`.
+  `operator_tokens()` runs on every hydrate, so `{"operator_token": 12345}`,
+  `{"panel": "fast"}` or `{"panel": {"tokens": [{"token": 99}]}}` each produced
+  a 500 on Deploy, Fleet and every view that asks for the guild list —
+  `AttributeError: 'int' object has no attribute 'strip'` (or `'str' object has
+  no attribute 'get'`).
+  - New `_text(value)` helper (`str(value if value is not None else "").strip()`)
+    used for `operator_token`, harvest entries, panel tokens and names, and the
+    bot roster.
+  - The `panel` block is only read when it is a dict.
+  - `readable_name()` coerces too and skips containers: `str(["a"])` is
+    `"['a']"`, which has letters in it and would have been shown as a name chip.
+    A list where a name belongs now falls back to `account`.
+
+### Tests
+
+- **A 2.3.49 test counted a moving number.** The sweep-summary check asserted
+  the literal `"8 not read"`, but how many servers a budget-limited sweep
+  reaches depends on machine speed — Linux CI read `7 not read` and the build
+  went red over a correct line. It now derives the count from the rows:
+  `f"{len(unread)} not read" in line`. A new check also asserts the sweep's own
+  `budget` sentence is never quoted as a mismatch reason.
+- `deploy_selftest.py` gained six checks: four wrong-type configs through
+  `operator_tokens()` and two wrong-type user records through `readable_name()`
+  must all return their declared shape without raising. 54 → 60 checks.
+
+Twelve suites green on 3.12 and 3.14.
+
+---
+
 ## 2.3.50 - 2026-12-01
 
 ### Fixed

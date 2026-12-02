@@ -107,6 +107,18 @@ def read_config(path: str | os.PathLike | None = None) -> dict:
     return loaded if isinstance(loaded, dict) else {}
 
 
+def _text(value) -> str:
+    """Any JSON value as a stripped string, without raising on `.strip()`.
+
+    The config and the harvest file are hand-editable and the API replies are
+    remote: a token or a display name that arrives as a number, a list or an
+    object used to raise AttributeError from `.strip()` on the deploy path,
+    which is the panel's whole inventory. `str()` of a junk value is at least a
+    value the caller can refuse by name.
+    """
+    return str(value if value is not None else "").strip()
+
+
 def read_panel(path: str | os.PathLike | None = None) -> dict:
     """The persisted view state, with every key guaranteed present."""
     stored = read_config(path).get("panel")
@@ -146,17 +158,17 @@ def bot_roster(cfg: dict) -> list[dict]:
     for index, bot in enumerate(cfg.get("bots") or []):
         if not isinstance(bot, dict):
             continue
-        token = str(bot.get("token") or "").strip()
+        token = _text(bot.get("token"))
         if not token:
             continue
         roster.append(
             {
                 "key": f"b{index + 1}",
-                "name": str(bot.get("name") or f"bot{index + 1}"),
+                "name": _text(bot.get("name")) or f"bot{index + 1}",
                 "token": token,
                 # application_id is what the grant needs; bot_id is written by
                 # the older validate path in the GUI and holds the same value.
-                "app_id": str(bot.get("application_id") or bot.get("bot_id") or "").strip() or None,
+                "app_id": _text(bot.get("application_id") or bot.get("bot_id")) or None,
             }
         )
     return roster
@@ -175,7 +187,7 @@ def operator_tokens(cfg: dict) -> list[dict]:
         for entry in data.get("valid") or []:
             if not isinstance(entry, dict):
                 continue
-            token = str(entry.get("token") or "").strip()
+            token = _text(entry.get("token"))
             if not token or token in seen:
                 continue
             validation = entry.get("validation")
@@ -187,29 +199,31 @@ def operator_tokens(cfg: dict) -> list[dict]:
             found.append(
                 {
                     "token": token,
-                    "name": validation.get("global_name") or validation.get("username") or "operator",
+                    "name": _text(validation.get("global_name")
+                                  or validation.get("username")) or "operator",
                     "source": "harvest",
                 }
             )
 
-    fallback = (cfg.get("operator_token") or "").strip()
+    fallback = _text(cfg.get("operator_token"))
     if fallback and fallback not in seen:
         seen.add(fallback)
         found.append({"token": fallback, "name": "operator_token", "source": "config"})
 
-    saved = (cfg.get("panel") or {}).get("tokens")
+    panel = cfg.get("panel")
+    saved = panel.get("tokens") if isinstance(panel, dict) else None
     if isinstance(saved, list):
         for entry in saved:
             if not isinstance(entry, dict):
                 continue
-            token = (entry.get("token") or "").strip()
+            token = _text(entry.get("token"))
             if not token or token in seen:
                 continue
             seen.add(token)
             found.append(
                 {
                     "token": token,
-                    "name": entry.get("name") or "pasted",
+                    "name": _text(entry.get("name")) or "pasted",
                     "source": "panel",
                 }
             )
@@ -225,7 +239,11 @@ def readable_name(me: dict, fallback: str = "account") -> str:
     """Discord display names are often emoji-only. A chip needs letters."""
     me = me or {}
     for value in (me.get("global_name"), me.get("username"), fallback):
-        text = (value or "").strip()
+        # A container is not a name. `str(["a"])` is "['a']", which has letters
+        # in it and would have been shown as a chip.
+        if isinstance(value, (list, dict, tuple, set)):
+            continue
+        text = _text(value)
         if text and any(character.isalnum() for character in text):
             return text
     return fallback or "account"
