@@ -63,6 +63,23 @@ function toast(text, bad = false) {
 
 /* ------------------------------------------------------------------ nav */
 const VIEWS = ["deploy", "modules", "content", "fleet", "autopilot", "log", "settings"];
+async function loadLog() {
+  try {
+    const res = await api("/api/log");
+    const rows = Array.isArray(res.rows) ? res.rows : [];
+    $("log-body").innerHTML = "";
+    S.log = [];
+    for (const row of rows) addLogLine(row);
+    const last = rows.length ? Number(rows[rows.length - 1].seq || 0) : 0;
+    S.logSeq = Math.max(S.logSeq, last, Number(res.seq || 0));
+  } catch (err) {
+    toast("log failed: " + err.message, true);
+  }
+}
+
+// The stream carries what happens next, and the panel is usually opened long
+// after the server started — the Log view used to be blank until the next event.
+// First look paints the ring and moves the marker past what the server sent.
 function show(view) {
   VIEWS.forEach((name) => {
     const el = $("view-" + name);
@@ -74,6 +91,7 @@ function show(view) {
     btn.classList.toggle("active", btn.dataset.view === view));
   if (view === "autopilot") drawSpark();
   if (view === "modules" && !S.modules.length) loadModules();
+  if (view === "log" && !S.log.length) loadLog();
 }
 document.querySelectorAll(".nav-item").forEach((btn) =>
   btn.addEventListener("click", () => show(btn.dataset.view)));
@@ -1190,7 +1208,7 @@ function dropStaleVerify(prev, next) {
 
 function connectStream() {
   const source = new EventSource("/api/stream");
-  source.onopen = () => { setConn("live", "connected"); S.connected = true; };
+  source.onopen = () => { setConn("live", "connected"); S.connected = true; if (!S.log.length) loadLog(); };
   source.onerror = () => { setConn("dead", "reconnecting"); S.connected = false; };
   source.onmessage = (event) => {
     const payload = JSON.parse(event.data);
@@ -1222,7 +1240,9 @@ function renderMeters() {
   $("m-rate").className = "v" + (rate > 0 ? " live" : "");
   $("m-bans").innerHTML = `${fmt(m.bans || 0)}<span class="unit">/s</span>`;
   $("m-pings").textContent = fmt(m.pings || 0);
-  const rps = m.rps || 48;
+  // 0 is a reading, not a missing value: a fully throttled governor reports
+  // rps 0, and `|| 48` painted that as a healthy 48 with a green class.
+  const rps = Number.isFinite(Number(m.rps)) && m.rps !== null ? Number(m.rps) : 48;
   $("m-gov").innerHTML = `${Math.round(rps)}<span class="unit">rps</span>`;
   $("m-gov").className = "v" + (rps < 30 ? " bad" : rps < 44 ? " warn" : " live");
   $("m-phase").textContent = m.phase || "idle";

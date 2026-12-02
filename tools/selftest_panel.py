@@ -67,6 +67,16 @@ with tempfile.TemporaryDirectory() as tmp:
         panel = app.deploy.read_panel(target)
         check(f"{label}: panel survives", panel.get("selected") == ["b1", "b9"], str(panel.get("selected")))
 
+print("=== the panel tells the truth about what it is showing ===")
+UI = (ROOT / "web" / "ui" / "app.js").read_text(encoding="utf-8")
+# The stream carries what happens next. The Log view used to paint nothing until
+# the next event, because nothing ever read the ring the server already had.
+check("the log view backfills from /api/log", 'api("/api/log")' in UI, "no /api/log call")
+check("the backfill runs on first look", 'view === "log" && !S.log.length' in UI, "no show() hook")
+# 0 rps is a reading — a collapsed governor — not a missing value.
+check("rps 0 is not painted as 48", "m.rps || 48" not in UI, "falsy fallback is back")
+check("rps keeps a numeric guard", "Number(m.rps)" in UI, "no numeric guard")
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

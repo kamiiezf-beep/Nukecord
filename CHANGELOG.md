@@ -4,6 +4,34 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.60 - 2026-12-02
+
+### Fixed
+
+- **The Log view was blank until something new happened.** The panel's log only
+  ever grew from the `/api/stream` event source. Open the app five minutes after
+  the server started and the Log tab showed an empty box, because nothing had
+  ever read the ring the server was already holding — the one place an operator
+  looks to find out what went wrong was the one place with no history.
+  - `loadLog()` reads `/api/log` and paints the ring on the first look at the
+    view (`show()`), and again after `EventSource` reconnects while the local
+    buffer is empty. The sequence marker moves to the last row the server sent,
+    so the stream resumes from there instead of replaying it.
+- **A collapsed governor painted as healthy.** `renderMeters()` read
+  `m.rps || 48`, and 0 is Python-falsy on the way out and JS-falsy here: a
+  governor reporting `rps 0.0` — fully throttled, nothing going out — showed a
+  green `48 rps`. 0 is a reading, not a missing value; the fallback now applies
+  only to a non-number, and the severity class follows the real value.
+
+### Suite
+
+`selftest_panel.py` gains 4 checks: the log backfill exists and is hooked to the
+first look at the view, and `rps` has no falsy fallback left.
+
+14/14 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.59 - 2026-12-02
 
 ### Fixed
