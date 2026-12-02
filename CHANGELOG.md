@@ -4,6 +4,33 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.38 - 2026-12-01
+
+### Fixed
+
+- **One dead token could hold the whole panel.** `deploy.hydrate()` probes every
+  token before the fleet paints, and each probe went through `rest.Client`,
+  whose retry budget is 20 attempts of up to 20 s plus its own 429 and 5xx
+  sleeps — over an hour in the worst case. `hydrate()` also holds `STATE_LOCK`
+  for the entire sweep, so a host that accepted the connection and then stalled,
+  or a token parked on a long rate-limit bucket, queued every route that
+  repaints behind it. Adding such a token from the panel hung `/api/tokens` the
+  same way.
+  - `deploy.PROBE_SECONDS = 45.0` bounds one snapshot end to end;
+    `_snapshot()` is now the deadline and `_snapshot_now()` the network half.
+    Cancelling it closes the client's aiohttp sessions on the way out.
+  - A token that does not answer is a row with `no answer in 45s`, never a
+    panel that never opens.
+
+### Tests
+
+`deploy_selftest.py` stubs the network half and checks both failure paths: a
+snapshot that never returns is cut at the deadline (under 5 s in the suite)
+and still carries the record shape, and a raising client becomes a row with
+the message attached.
+
+---
+
 ## 2.3.37 - 2026-12-01
 
 ### Fixed

@@ -148,6 +148,42 @@ def main() -> int:
     check("present count", deploy.present_count(roster, state, guild) == len(roster) - 2,
           str(deploy.present_count(roster, state, guild)))
 
+    print("\n[bounded probe]")
+    # A token that never answers must cost the operator a row with an error, not
+    # a panel that never opens. _snapshot_now is the network half, so stubbing it
+    # is enough to prove the deadline without a socket.
+    import time as _time
+
+    async def _never(_token: str, _label: str, _counts: bool) -> dict:
+        await asyncio.sleep(3600)
+        return {}
+
+    async def _boom(_token: str, _label: str, _counts: bool) -> dict:
+        raise RuntimeError("socket gone")
+
+    saved_now, saved_seconds = deploy._snapshot_now, deploy.PROBE_SECONDS
+    try:
+        deploy._snapshot_now = _never
+        deploy.PROBE_SECONDS = 0.05
+        started = _time.perf_counter()
+        record = asyncio.run(deploy.probe_account("stalled-token"))
+        took = _time.perf_counter() - started
+        check("a stalled probe returns", took < 5, f"{took:.1f}s")
+        check("a stalled probe is not ok", record.get("ok") is False, str(record))
+        check("a stalled probe names the wait", "no answer in" in record.get("error", ""),
+              str(record.get("error")))
+        check("a stalled probe still carries the shape",
+              record.get("me") == {} and record.get("guilds") == [], str(record))
+
+        deploy._snapshot_now = _boom
+        record = asyncio.run(deploy.probe_account("broken-token"))
+        check("a raising probe is a row, not a crash", record.get("ok") is False, str(record))
+        check("a raising probe keeps the message", "socket gone" in record.get("error", ""),
+              str(record.get("error")))
+    finally:
+        deploy._snapshot_now = saved_now
+        deploy.PROBE_SECONDS = saved_seconds
+
     print("\n[live probe of the operator token]")
     # This is the one part of the suite that talks to Discord, so it only runs
     # when somebody asks for it. CI has no token and should not need one: every

@@ -60,6 +60,14 @@ CDN = "https://cdn.discordapp.com"
 # business in the picker regardless of what the operator can read.
 MANAGE_GUILD = 0x20
 
+# One token, one deadline. A snapshot is two requests, and rest.Client spends
+# 20 attempts of up to 20 s each before it gives up: a host that accepts the
+# connection and then stalls (or a token sitting on a long 429 bucket) would
+# hold hydrate() for hours. hydrate() also holds STATE_LOCK while it waits, so
+# every route that repaints the fleet would queue behind one dead token. A row
+# with an error is the honest answer; a panel that never opens is not.
+PROBE_SECONDS = 45.0
+
 PANEL_DEFAULTS = {
     "account": "",
     "last_guild": "",
@@ -310,7 +318,7 @@ async def _warm_cache(users: list[dict], guilds: list[dict]) -> None:
 # --------------------------------------------------------------------------
 # hydration
 # --------------------------------------------------------------------------
-async def _snapshot(token: str, label: str, with_counts: bool) -> dict:
+async def _snapshot_now(token: str, label: str, with_counts: bool) -> dict:
     from rest import Client
 
     record = {"ok": False, "me": {}, "guilds": [], "error": ""}
@@ -327,6 +335,26 @@ async def _snapshot(token: str, label: str, with_counts: bool) -> dict:
             record["guilds"] = await client.guilds(with_counts=with_counts)
             record["ok"] = True
     except Exception as exc:  # a dead token must not take the panel down
+        record["error"] = f"{type(exc).__name__}: {exc}"[:160]
+    return record
+
+
+async def _snapshot(token: str, label: str, with_counts: bool) -> dict:
+    """One account, bounded by ``PROBE_SECONDS``.
+
+    The timeout has to wrap the whole snapshot rather than sit on each request:
+    rest.Client retries 429s and 5xx with its own sleeps, so the deadline that
+    matters is the one on the caller. Cancelling it also closes the client's
+    aiohttp sessions on the way out.
+    """
+    record = {"ok": False, "me": {}, "guilds": [], "error": ""}
+    try:
+        return await asyncio.wait_for(
+            _snapshot_now(token, label, with_counts), PROBE_SECONDS
+        )
+    except TimeoutError:  # asyncio.TimeoutError is this same class on 3.11+
+        record["error"] = f"no answer in {PROBE_SECONDS:g}s"
+    except Exception as exc:  # noqa: BLE001 - a dead token is a row, not a crash
         record["error"] = f"{type(exc).__name__}: {exc}"[:160]
     return record
 
