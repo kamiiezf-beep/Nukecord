@@ -628,7 +628,12 @@ class Supervisor:
         bots = max(1, _count(spec.get("bot_count")) or len(spec.get("bots") or []) or 1)
         channels = max(1, _count(spec.get("channels")) or 1)
         messages = max(1, _count(spec.get("messages")) or 1)
-        per_cycle = bots * channels * messages
+        # bots x channels x messages is only the ping count for the guild shape.
+        # A DM flood or a webhook cycle lands a completely different number, so
+        # when the last cycle measured one, that measurement beats the product.
+        last = self.state.get("last_cycle") or {}
+        measured = _count(last.get("pings"))
+        per_cycle = measured or bots * channels * messages
 
         live_cycle = self.state.get("live_cycle") or {}
         if _count(live_cycle.get("pings")):
@@ -657,7 +662,6 @@ class Supervisor:
             pct = max(0.0, min(100.0, fraction * 100.0))
             counter = f"cycle {_count(self.state.get('cycles_done')) + 1}"
 
-        last = self.state.get("last_cycle") or {}
         pieces = [counter, f"{pct:.0f}%", f"{_count(self.state.get('pings_total')):,} pings"]
         if fails:
             pieces.append(f"{fails} retry" if fails == 1 else f"{fails} retries")

@@ -48,6 +48,11 @@ const S = {
 const fmt = (n) => (n == null ? "—" : Number(n).toLocaleString("en-US"));
 const clamp = (n, lo, hi) => Math.min(hi, Math.max(lo, n));
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+/* The first glyph of a name, not the first UTF-16 unit.
+ *
+ * `name[0]` on a server called "🎮 Arena" is half a surrogate pair, which
+ * paints as U+FFFD in the icon tile. Array.from walks code points instead. */
+const initial = (s) => (Array.from(String(s ?? "").trim())[0] || "?").toUpperCase();
 
 function toast(text, bad = false) {
   const el = document.createElement("div");
@@ -332,9 +337,11 @@ function renderGuilds() {
         const inGuild = guild.bots[bot.key];
         return `<span class="bdot ${inGuild ? "in" : bot.ok ? "" : "dead"}" title="${esc(bot.name)}: ${inGuild ? "present" : "absent"}"></span>`;
       }).join("");
+      // The hash and the id come from Discord, but they arrive through a JSON
+      // body and land inside an attribute — escape them like any other field.
       const icon = guild.icon
-        ? `<img src="https://cdn.discordapp.com/icons/${guild.id}/${guild.icon}.png?size=64" alt="">`
-        : esc((guild.name[0] || "?").toUpperCase());
+        ? `<img src="https://cdn.discordapp.com/icons/${esc(guild.id)}/${esc(guild.icon)}.png?size=64" alt="">`
+        : esc(initial(guild.name));
       // The badge answers the question the card is for: was this one actually
       // built, and when was the last time anyone looked? A guild that was never
       // read back says so instead of pretending to be fine.
@@ -434,7 +441,7 @@ function renderBots() {
     grid.innerHTML = `<div class="empty">No bot tokens yet. Paste one above — it does not need an operator account.</div>`;
   } else {
     grid.innerHTML = S.bots.map((bot) => {
-      const avatar = bot.avatar ? `<img src="${bot.avatar}" alt="">` : esc(bot.name[0] || "?");
+      const avatar = bot.avatar ? `<img src="${esc(bot.avatar)}" alt="">` : esc(initial(bot.name));
       const state = bot.ok ? `<span class="bot-state ok">live</span>` : `<span class="bot-state bad">dead</span>`;
       // The whole token flow lives on the card: invite it somewhere, ask Discord
       // whether it is still alive, or take it out of the fleet.

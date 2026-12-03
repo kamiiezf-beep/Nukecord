@@ -164,6 +164,13 @@ check("the version chip is visible", (await d.evaluate(
   check("note names the picked server", note.includes("bot(s) selected"), note);
   check("nuke is enabled", (await d.evaluate('!document.getElementById("btn-nuke").disabled')) === true);
 
+  // `name[0]` is half a surrogate pair on an emoji-named server, which paints
+  // as U+FFFD in the tile. The initial must be the whole glyph.
+  const emojiInitial = await d.evaluate(
+    '(() => { const name = "🎮 Arena"; return initial(name); })()');
+  check("an emoji initial is the whole glyph", emojiInitial === "🎮", JSON.stringify(emojiInitial));
+  check("and it is not a replacement char", !String(emojiInitial).includes("\uFFFD"), JSON.stringify(emojiInitial));
+
   console.log("\n=== verify: the button asks Discord and shows the answer ===");
   const pickedGuild = await d.evaluate(
     'document.querySelector(".server-card.picked")?.dataset.guild || ""');

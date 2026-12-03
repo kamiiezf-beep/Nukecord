@@ -236,6 +236,19 @@ with tempfile.TemporaryDirectory() as td:
     check("per_cycle is bots*channels*messages", prog["per_cycle"] == 60, str(prog["per_cycle"]))
     check("line carries the pings", "600 pings" in prog["line"], prog["line"])
 
+    # A DM flood or a webhook cycle lands a different number of pings than the
+    # guild product. Once a cycle has measured one, that measurement is what the
+    # bar divides by - otherwise the estimate describes a cycle nobody ran.
+    sup.state["last_cycle"] = {"pings": 7, "wall": 30}
+    prog = sup.progress()
+    check("a measured cycle wins over the product", prog["per_cycle"] == 7, str(prog["per_cycle"]))
+    check("the estimate is capped by the measured cycle",
+          prog["in_cycle"] <= 7, str(prog["in_cycle"]))
+    check("pct stays inside the cycle", prog["pct"] <= 75.0, str(prog["pct"]))
+    sup.state["last_cycle"] = {}
+    check("with no measurement the product is back",
+          sup.progress()["per_cycle"] == 60, str(sup.progress()["per_cycle"]))
+
     print("=== persistence round trip ===")
     sup, _ = fresh(tmp, "roundtrip.json")
     sup.arm({"bots": ["b1"], "cycles": 3, "interval": 30})

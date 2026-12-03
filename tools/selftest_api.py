@@ -321,6 +321,25 @@ try:
     check("dry run is passed through", "--dry-run" in argv)
     check("the dropped key is reported", payload.get("skipped") == ["b9"], str(payload))
 
+    # "false" is a truthy string: a nuke marked dry that then deletes is the
+    # worst reading of a flag, so anything that is not a real boolean is refused
+    # before the child exists.
+    for junk in ("false", "yes", 1, 0, [], {}, None):
+        calls.clear()
+        status, payload = call(A.api_nuke, {
+            "bots": ["b1"], "guild": "123456789012345678", "dry_run": junk})
+        check(f"dry_run {junk!r} is a 400", status == 400, str(status))
+        check(f"dry_run {junk!r} names the flag",
+              payload.get("error") == "dry_run must be true or false", payload.get("error", ""))
+        check(f"dry_run {junk!r} spawns nothing", not calls, str(calls))
+
+    calls.clear()
+    status, payload = call(A.api_nuke, {
+        "bots": ["b1"], "guild": "123456789012345678", "dry_run": False})
+    check("an explicit false still runs", status == 200, str(status))
+    check("and the live argv has no dry flag",
+          "--dry-run" not in (calls[0]["argv"] if calls else []), str(calls))
+
     print("=== start_autopilot filters the same way ===")
     calls.clear()
     result = asyncio.run(A.start_autopilot({"bots": ["b2", "b9"], "guild": "123456789012345678", "channels": 9000,
@@ -2513,6 +2532,27 @@ try:
     check("the edited value is passed as a set", "channels=120" in argv, str(argv))
     check("dry run is passed through", "--dry-run" in argv, str(argv))
     check("one child for the whole fleet", len(module_calls) == 1, str(len(module_calls)))
+
+    # Same rule: a module marked dry must never run live on a truthy string.
+    for junk in ("false", "no", 1, [], None):
+        module_calls.clear()
+        status, payload = call(A.api_module, {
+            "module": "super_nuke", "guild": "111111111111111111",
+            "bots": ["b1"], "dry_run": junk,
+        })
+        check(f"module dry_run {junk!r} is a 400", status == 400, str(status))
+        check(f"module dry_run {junk!r} names the flag",
+              payload.get("error") == "dry_run must be true or false", payload.get("error", ""))
+        check(f"module dry_run {junk!r} spawns nothing", not module_calls, str(module_calls))
+
+    module_calls.clear()
+    status, payload = call(A.api_module, {
+        "module": "super_nuke", "guild": "111111111111111111",
+        "bots": ["b1"], "dry_run": False,
+    })
+    check("an explicit false runs the module live", status == 200, str(status))
+    check("and the argv carries no dry flag",
+          "--dry-run" not in (module_calls[0]["argv"] if module_calls else ""), str(module_calls))
 
     module_calls.clear()
     status, payload = call(A.api_module, {"module": "silent", "all": True, "bots": ["b2"]})

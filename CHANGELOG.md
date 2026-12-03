@@ -4,6 +4,36 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.71 - 2026-12-02
+
+### Fixed
+
+- **A nuke or a module marked `dry_run: "false"` ran live.** Both handlers tested
+  `if body.get("dry_run")`, and `bool("false")` is `True`. The panel sends real
+  booleans, so this only fired on a malformed caller — but the reading is the
+  worst one in the product: a request that said dry ran deletes. `dry_run` now
+  goes through `_flag()`, and anything that is not a literal `true`/`false` is a
+  **400** (`dry_run must be true or false`) before any child process exists.
+  Applies to `POST /api/nuke` and `POST /api/module`.
+- **The loop's progress bar divided by a cycle nobody ran.** `progress()` built
+  `per_cycle = bots × channels × messages`, which is the ping count for the guild
+  shape only. A DM flood or a webhook cycle lands a completely different number,
+  so while a cycle was mid-flight the bar advanced against a product that did not
+  describe it. Once a cycle has reported its pings, that measurement wins; with
+  no measurement the product is still the fallback.
+
+### Changed
+
+- **Panel: emoji-named servers lost their initial.** `guild.name[0]` and
+  `bot.name[0]` take the first UTF-16 unit, which is half a surrogate pair on a
+  name like `🎮 Arena` and paints as `�`. A shared `initial()` walks code points.
+- **Panel: the image `src` attributes are escaped.** Guild icon id/hash and the
+  bot avatar URL come out of a JSON body and were interpolated into
+  `<img src="…">` raw. `esc()` on all three, matching every other Discord-sourced
+  field on the page.
+
+---
+
 ## 2.3.70 - 2026-12-02
 
 ### Fixed

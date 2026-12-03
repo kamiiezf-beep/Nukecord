@@ -2993,11 +2993,18 @@ async def api_nuke(request: web.Request) -> web.Response:
         return web.json_response(
             {"ok": False, "error": "that server id is not a discord id"}, status=400)
 
+    # "false" is a truthy string. A nuke marked dry that then deletes is the
+    # worst possible reading of a flag, so the value has to be a real boolean.
+    dry_run = _flag(body, "dry_run")
+    if dry_run is None:
+        return web.json_response(
+            {"ok": False, "error": "dry_run must be true or false"}, status=400)
+
     argv = child_cmd("nuke_fleet.py") + ["--bots", ",".join(selected)]
     if guild:
         argv += ["--guilds", guild]
     argv += ["--config", str(config_path())]
-    if body.get("dry_run"):
+    if dry_run:
         argv.append("--dry-run")
     result = await spawn(argv, "nuke")
     if unknown and result.get("ok"):
@@ -3123,6 +3130,12 @@ async def api_module(request: web.Request) -> web.Response:
     except ValueError as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=400)
 
+    # Same rule as the nuke button: a module marked dry must never run live.
+    dry_run = _flag(body, "dry_run")
+    if dry_run is None:
+        return web.json_response(
+            {"ok": False, "error": "dry_run must be true or false"}, status=400)
+
     argv = child_cmd("run_module.py") + [
         "--module", module["key"],
         "--config", str(config_path()),
@@ -3133,7 +3146,7 @@ async def api_module(request: web.Request) -> web.Response:
         argv += ["--guild", guild]
     for key, value in values.items():
         argv += ["--set", f"{key}={value}"]
-    if body.get("dry_run"):
+    if dry_run:
         argv.append("--dry-run")
 
     result = await spawn(argv, module["key"])
