@@ -25,6 +25,7 @@ import argparse
 import asyncio
 import base64
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -66,6 +67,11 @@ def data_uri(path: Path) -> str:
     return f"data:image/{mime};base64," + base64.b64encode(path.read_bytes()).decode()
 
 
+def _object(value: object) -> dict:
+    """A response body as an object. A list or string body still gets to name itself."""
+    return value if isinstance(value, dict) else {"error": str(value)[:400]}
+
+
 class Client:
     def __init__(self, bot_token: str) -> None:
         self.session: aiohttp.ClientSession | None = None
@@ -104,7 +110,7 @@ class Client:
                 body = await res.json()
             except aiohttp.ContentTypeError:
                 body = {"error": await res.text()}
-            return res.status, body
+            return res.status, _object(body)
 
     async def patch(self, guild: str, payload: dict) -> tuple[int, dict]:
         assert self.session
@@ -113,7 +119,24 @@ class Client:
                 body = await res.json()
             except aiohttp.ContentTypeError:
                 body = {"error": (await res.text())[:400]}
-            return res.status, body
+            return res.status, _object(body)
+
+
+def retry_wait(body: object) -> float:
+    """The 429 wait in seconds, 0.0 when the body holds no usable number.
+
+    `float(body.get("retry_after") or 0)` was the whole read: a proxy that
+    answers with a string wait raised ValueError out of the tool, and `1e400`
+    parsed to inf, which compares False against the 45 s ceiling and is then
+    harmless — but the raise is not, and a non-object body has no `.get`.
+    """
+    if not isinstance(body, dict):
+        return 0.0
+    try:
+        wait = float(body.get("retry_after") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return wait if math.isfinite(wait) and wait > 0 else 0.0
 
 
 def compare(field: str, want, before: dict, after: dict) -> tuple[bool, str]:
@@ -221,7 +244,7 @@ async def run(args) -> int:
                 # Guild PATCH is bucketed per-field: the icon is the tight one.
                 # Wait out a short bucket instead of calling a two-minute gate a
                 # refusal.
-                wait = float(body.get("retry_after") or 0)
+                wait = retry_wait(body)
                 if 0 < wait <= 45:
                     print(f"  {field}: rate limited, waiting {wait:.0f}s")
                     await asyncio.sleep(wait + 1)

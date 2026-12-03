@@ -19,6 +19,7 @@ import asyncio
 import base64
 import itertools
 import json
+import math
 import os
 import random
 import re
@@ -69,6 +70,37 @@ TEMP.mkdir(parents=True, exist_ok=True)
 # coerce turned a hand-typed "cycles": 1e400 into a 500 on the arm route. Every
 # number read from a body or a file catches this tuple instead.
 BAD_NUMBER = (TypeError, ValueError, OverflowError)
+
+# The longest wait a 429 body is allowed to advertise in a panel response. The
+# guild-image bucket closes for up to an hour; anything past that is a proxy
+# quoting a number no real bucket uses.
+RETRY_WAIT_MAX = 3600.0
+
+
+def _retry_wait(text: str, default: float = 0.0) -> float:
+    """The ``retry_after`` in a 429 body, finite and bounded.
+
+    Three shapes used to get through raw: a body that is valid JSON but not an
+    object (``.get`` on a list raised AttributeError), a string wait (``float``
+    raised ValueError outside the narrow catch at one call site), and ``1e400``,
+    which parses to ``inf`` and then shipped as ``Infinity`` — valid Python
+    JSON, rejected by ``res.json()`` in the browser, so one tight bucket blanked
+    the whole panel. An infinite wait reads as the ceiling: the bucket does
+    reopen, and "try again in 3600s" is true where "0s" is not.
+    """
+    try:
+        body = json.loads(text)
+    except (TypeError, ValueError):
+        return default
+    if not isinstance(body, dict):
+        return default
+    try:
+        seconds = float(body.get("retry_after") or default)
+    except BAD_NUMBER:
+        return default
+    if not math.isfinite(seconds):
+        return RETRY_WAIT_MAX
+    return max(0.0, min(seconds, RETRY_WAIT_MAX))
 
 # The build number the top bar prints. Nothing checked it before: the panel had
 # no way to tell a 2.3.2 from a 2.3.35, and a bug report opened with "the latest
@@ -810,10 +842,7 @@ async def api_brand(request: web.Request) -> web.Response:
                 status = res.status
                 text = await res.text()
             if status == 429:
-                try:
-                    throttled = float(json.loads(text).get("retry_after") or 0)
-                except (ValueError, json.JSONDecodeError):
-                    throttled = 0.0
+                throttled = _retry_wait(text)
                 # The image bucket is separate from the guild bucket and closes
                 # for minutes after a few icon changes. Text is not worth
                 # throwing away over it: send the text, report the images as
@@ -991,10 +1020,7 @@ async def api_guild_settings(request: web.Request) -> web.Response:
                     status = res.status
                     text = await res.text()
                 if status == 429:
-                    try:
-                        wait = float(json.loads(text).get("retry_after") or 0)
-                    except (ValueError, json.JSONDecodeError):
-                        wait = 0.0
+                    wait = _retry_wait(text)
                     return web.json_response(
                         {"ok": False, "retry_after": wait,
                          "error": f"rate limited — try again in {wait:.0f}s"}, status=429)
@@ -3351,7 +3377,7 @@ def spec_from(body: dict) -> dict:
         # literally True claims nothing rather than reading "false" as truthy.
         "expect_icon": body.get("expect_icon", icon_default) is True,
         "expect_topics": body.get("expect_topics", topics_default) is True,
-        "egress": [str(p) for p in body.get("egress") or []],
+        "egress": clean_egress(body.get("egress"))[0],
     }
 
 
@@ -3377,6 +3403,9 @@ async def api_supervisor(request: web.Request) -> web.Response:
             if key in spec_body and not isinstance(spec_body.get(key), bool):
                 return web.json_response(
                     {"ok": False, "error": f"{key} must be true or false"}, status=400)
+        _pool, bad_pool = clean_egress(spec_body.get("egress"))
+        if bad_pool:
+            return web.json_response({"ok": False, "error": bad_pool}, status=400)
         _cycles, bad_cycles = clean_cycles(spec_body.get("cycles"))
         if bad_cycles:
             return web.json_response({"ok": False, "error": bad_cycles}, status=400)
@@ -3587,6 +3616,28 @@ def clean_cycles(value) -> tuple[int | None, str]:
     if number < 0:
         return None, "cycles must be 0 or more"
     return number, ""
+
+
+def clean_egress(value) -> tuple[list[str], str]:
+    """The proxy pool, or the reason it is not one.
+
+    ``[str(p) for p in body.get("egress") or []]`` was the whole read: a number
+    is not iterable (TypeError out of the arm route) and a dict quietly armed a
+    pool made of its keys. Neither shape is a pool the operator meant.
+    """
+    if value is None:
+        return [], ""
+    if not isinstance(value, list):
+        return [], "egress must be a list of proxy urls"
+    pool: list[str] = []
+    for item in value:
+        if isinstance(item, bool) or not isinstance(item, (str, int, float)):
+            return [], "every egress entry must be a proxy url"
+        text = str(item).strip()
+        if not text:
+            return [], "every egress entry must be a proxy url"
+        pool.append(text)
+    return pool, ""
 
 
 def clean_phases(value) -> list[str]:

@@ -431,6 +431,22 @@ check("the arm refusal names the number", payload.get("error") == "cycles must b
 check("a refused arm left the supervisor alone", A.supervisor().state["enabled"] is False,
       str(A.supervisor().state.get("enabled")))
 
+print("=== the loop refuses a proxy pool that is not a pool ===")
+# `[str(p) for p in egress or []]` raised TypeError on a number and silently
+# armed a pool made of a dict's keys. Neither is a pool an operator meant.
+for label, pool in (("a number", 5), ("a dict", {"host": 1}), ("a bool in the pool", [True]),
+                    ("a blank entry", ["  "]), ("a nested list", [["http://x"]])):
+    status, payload = call(A.api_supervisor, {"action": "arm", "spec": {
+        "bots": ["b1"], "guild": "123456789012345678", "egress": pool}})
+    check(f"{label} is a 400, not a 500", status == 400, f"{status} {payload}")
+check("the arm refusal names egress", "egress" in (payload.get("error") or ""),
+      str(payload.get("error")))
+check("the refused pool left the supervisor disarmed",
+      A.supervisor().state["enabled"] is False, str(A.supervisor().state.get("enabled")))
+spec = A.spec_from({"bots": ["b1"], "guild": "1", "egress": ["http://127.0.0.1:8888"]})
+check("a real pool survives", spec["egress"] == ["http://127.0.0.1:8888"], str(spec["egress"]))
+check("no pool is an empty pool", A.spec_from({"bots": ["b1"], "guild": "1"}).get("egress") == [])
+
 # The same regex the guild-settings card uses. An arm against "abc" used to be
 # accepted, spawn a cycle, fail, retry — and pay for it again every interval.
 print("=== the loop refuses a server id that is not an id ===")
@@ -2106,6 +2122,31 @@ check("it stops after one retry", fake.hits == 2, str(fake.hits))
 fake = _Session([_Resp(429, {"retry_after": "lots"}), _Resp(200, [])])
 status, _ = asyncio.run(A.discord_get(fake, "https://x/guilds"))
 check("a junk retry_after still retries", status == 200, str(status))
+
+print("=== a 429 body is never shipped as Infinity ===")
+# json.dumps(inf) writes Infinity, which Python reads back and the browser
+# refuses — one tight bucket would blank the panel. A body that is not an
+# object and a string wait used to raise out of the route.
+import brand as B  # noqa: E402
+
+for label, text, want in (
+    ("a string wait", '{"retry_after": "lots"}', 0.0),
+    ("a list body", '[{"retry_after": 5}]', 0.0),
+    ("html instead of json", "<html>429</html>", 0.0),
+    ("an infinite wait", '{"retry_after": 1e400}', A.RETRY_WAIT_MAX),
+    ("a negative wait", '{"retry_after": -30}', 0.0),
+    ("a real wait", '{"retry_after": 2.5}', 2.5),
+    ("a numeric string", '{"retry_after": "4"}', 4.0),
+):
+    got = A._retry_wait(text)
+    check(f"{label} reads as {want}", got == want, str(got))
+check("the ceiling is finite", __import__("math").isfinite(A._retry_wait('{"retry_after": 1e400}')))
+check("a body with no number is a zero wait", A._retry_wait("{}") == 0.0)
+check("brand's reader agrees on junk", B.retry_wait({"retry_after": "lots"}) == 0.0)
+check("brand's reader agrees on infinity", B.retry_wait({"retry_after": float("inf")}) == 0.0)
+check("brand's reader keeps a short wait", B.retry_wait({"retry_after": 4}) == 4.0)
+check("brand's reader survives a list body", B.retry_wait([1, 2]) == 0.0)
+check("a non-object body reads as an error object", isinstance(B._object(["x"]), dict))
 
 saved_state = A.STATE["data"]
 try:

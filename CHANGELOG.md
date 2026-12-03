@@ -4,6 +4,53 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.70 - 2026-12-02
+
+### Fixed
+
+- **A 429 `retry_after` could blank the panel or crash the brand routes.** Both
+  guild-PATCH handlers in `web/server/app.py` read the wait with
+  `float(json.loads(text).get("retry_after") or 0)`:
+  - `{"retry_after": 1e400}` parses to `inf`, and the route answered with
+    `"retry_after": Infinity`. That is valid Python JSON and invalid JSON to the
+    browser, so `res.json()` rejected the **whole** response — the same
+    panel-blanking failure 2.3.69 removed from `/api/state`, still reachable from
+    a tight image bucket.
+  - A string wait was a `ValueError` at the settings site, whose catch listed
+    `ValueError` — but the body being a JSON **array** was an `AttributeError`
+    at both sites, uncaught.
+  Both now go through one `_retry_wait()`: parse, require an object, coerce,
+  finite, `0 … 3600`. An infinite wait reads as the ceiling rather than `0s`,
+  because the bucket does reopen.
+- **`tools/brand.py` read the same field raw.** `float(body.get("retry_after")
+  or 0)` raised `ValueError` out of the CLI on a string wait, and a proxy that
+  answered with a non-object body had no `.get` at all. `retry_wait()` returns
+  `0.0` for every unusable shape, and response bodies are coerced to an object
+  at the source (`_object()`), so the refused/`gated` branches cannot
+  `AttributeError` on a list either.
+- **Arming with a malformed proxy pool was a 500 — or a silently wrong pool.**
+  `spec_from()` did `[str(p) for p in body.get("egress") or []]`:
+  - `"egress": 5` → `TypeError: 'int' object is not iterable` → 500 on
+    `/api/supervisor`.
+  - `"egress": {"host": 1}` → armed a pool of `["host"]`, silently discarding
+    the value.
+  - `[true]`, `["  "]`, `[["http://x"]]` all became junk entries.
+  `clean_egress()` refuses a non-list with a 400 that names the field, and
+  requires every entry to be a non-empty string or number (a bool is not an
+  address).
+
+### Suite
+
+`selftest_api.py` gains 23 checks: seven hostile 429 bodies through
+`_retry_wait` plus the finite ceiling, `brand.retry_wait` agreeing on junk,
+infinity, a short wait and a list body, `_object` on a non-object body, and the
+five malformed egress shapes refused as 400 (with the supervisor left
+disarmed), a real pool surviving and no pool reading as an empty pool.
+
+15/15 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.69 - 2026-12-02
 
 ### Fixed
