@@ -4,6 +4,30 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.72 - 2026-12-03
+
+### Fixed
+
+- **A bot entry with `"token": 5` turned every fleet route into a 500.**
+  `config.json` is hand-editable, and `(bot.get("token") or "").strip()` on a
+  number is `AttributeError: 'int' object has no attribute 'strip'`. That line
+  ran in three places on the `/api/bots` path — the duplicate-token check on
+  paste, the removal filter, the application-id backfill — so one malformed
+  entry left the fleet page empty. `token_of()` applies the coercion
+  `deploy.bot_roster()` already used, at all three sites.
+- **One guild with `approximate_member_count: "many"` blanked the whole panel.**
+  `_guild_rows()` sorts with `(-row["members"], row["name"].lower())`, and both
+  halves read a Discord response body raw. A string count is `TypeError: bad
+  operand type for unary -`; an integer `name` is `AttributeError: 'int' object
+  has no attribute 'lower'`. Either is a 500 on `/api/state`, the request the
+  panel makes on every refresh. `guild_row_members()` and `guild_row_name()`
+  coerce at the boundary and the sort key is stringified as a last guard.
+- **`modules.get()` raised on a non-string key.** `(key or "").strip()` throws
+  on `5` and on `[1, 2]`, so any caller passing a raw request-body value got a
+  traceback instead of `None`. Now `str(key or "")` first.
+
+---
+
 ## 2.3.71 - 2026-12-02
 
 ### Fixed

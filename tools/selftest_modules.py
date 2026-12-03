@@ -94,6 +94,10 @@ check("a known name is not a key", catalogue.get("Nuke")["key"] == "nuke")
 check("a ghost is None", catalogue.get("nonsense") is None)
 check("an empty key is None", catalogue.get("") is None)
 check("None is None", catalogue.get(None) is None)
+# `(key or "").strip()` raised AttributeError on a number, and `get()` is the
+# first thing a launcher calls with whatever the caller typed.
+check("a number is not a crash", catalogue.get(5) is None, str(catalogue.get(5)))
+check("a list is not a crash", catalogue.get(["super_nuke"]) is None, str(catalogue.get(["super_nuke"])))
 
 print("=== public() is the panel's copy, not the table itself ===")
 public = catalogue.public()

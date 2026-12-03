@@ -127,6 +127,32 @@ check("state answers", status == 200, str(status))
 check("state carries the same version", payload.get("app_version") == A.APP_VERSION,
       str(payload.get("app_version")))
 
+print("=== a junk guild row cannot 500 /api/state ===")
+# The rows are built from a remote body: a member count that arrived as a word
+# was `TypeError: bad operand type for unary -` inside the sort, and a name that
+# arrived as a number was an AttributeError on `.lower()`. Either one blanked the
+# whole panel at boot.
+junk_rows = A._guild_rows({
+    "accounts": {"t": {"manageable": [
+        {"id": "1", "name": "Alpha", "approximate_member_count": "many"},
+        {"id": "2", "name": 42, "approximate_member_count": 5},
+        {"id": "3", "name": None, "approximate_member_count": 1e400},
+        {"id": "4", "name": "Beta", "approximate_member_count": 7},
+    ]}},
+    "bots": {},
+})
+check("every row survives", len(junk_rows) == 4, str(junk_rows))
+check("a word for a member count reads as zero",
+      next(r for r in junk_rows if r["id"] == "1")["members"] == 0, str(junk_rows))
+check("a numeric name is a string",
+      next(r for r in junk_rows if r["id"] == "2")["name"] == "42", str(junk_rows))
+check("a missing name falls back to the id",
+      next(r for r in junk_rows if r["id"] == "3")["name"] == "3", str(junk_rows))
+check("an infinite member count reads as zero",
+      next(r for r in junk_rows if r["id"] == "3")["members"] == 0, str(junk_rows))
+check("the real counts still sort first",
+      [r["id"] for r in junk_rows][:2] == ["4", "2"], str([r["id"] for r in junk_rows]))
+
 # The shell hands the number over in NUKECORD_VERSION because a packaged server
 # cannot read package.json from inside the asar. Junk in that variable must fall
 # back to the file, not print garbage in the top bar.
@@ -2727,6 +2753,34 @@ roster = A.deploy.bot_roster(junk_cfg)
 check("a numeric token is coerced, not crashed",
       [bot["token"] for bot in roster] == ["7", "ok"], str(roster))
 check("every name is a string", all(isinstance(bot["name"], str) for bot in roster), str(roster))
+
+print("=== a junk token in config.json cannot 500 the fleet routes ===")
+# The same coercion the roster does has to happen in /api/bots: it compares the
+# raw entries, so `token: 5` was an AttributeError out of .strip() and every
+# branch that touches a token answered 500 - add, remove, invite, probe.
+saved_cfg = A.read_cfg()
+junk_roster = dict(saved_cfg)
+junk_roster["bots"] = [{"token": 5, "name": "numeric"}, {"token": "ok-token", "name": "ok"}]
+A.atomic_write_json(A.config_path(), junk_roster)
+A.hydrate = _stub_bot_hydrate
+try:
+    status, payload = call(A.api_bots, {"action": "add", "token": "ok-token"})
+    check("a numeric stored token does not 500 an add", status == 409, str(status))
+    check("and the duplicate is still detected",
+          payload.get("error") == "that token is already in the fleet", payload.get("error", ""))
+
+    status, payload = call(A.api_bots, {"action": "remove", "token": "ok-token"})
+    check("a numeric stored token does not 500 a remove", status == 200, str(status))
+    check("the named token is the one that left", payload.get("removed") == "ok", str(payload))
+    left = [bot.get("token") for bot in A.read_cfg().get("bots") or []]
+    check("the numeric entry survives untouched", left == [5], str(left))
+
+    status, payload = call(A.api_bots, {"action": "remove", "token": "5"})
+    check("the numeric token is removeable by its string form", status == 200, str(status))
+    check("and it is gone", A.read_cfg().get("bots") == [], str(A.read_cfg().get("bots")))
+finally:
+    A.atomic_write_json(A.config_path(), saved_cfg)
+    A.hydrate = saved_hydrate
 
 print("=== one profile is one directory ===")
 # The panel used to answer this question three ways: NUKECORD_DATA for the

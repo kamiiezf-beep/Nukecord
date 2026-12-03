@@ -1438,6 +1438,26 @@ async def api_media_fetch(request: web.Request) -> web.Response:
     }, status=200 if stored else 400)
 
 
+def guild_row_members(guild: dict) -> int:
+    """The member count a guild row sorts by, whatever Discord sent.
+
+    ``approximate_member_count`` is a display number from a remote body. A
+    string there used to be ``TypeError: bad operand type for unary -`` inside
+    the sort, which is a 500 on ``/api/state`` — the whole panel, blanked by one
+    member count.
+    """
+    try:
+        return max(0, int(guild.get("approximate_member_count") or 0))
+    except BAD_NUMBER:
+        return 0
+
+
+def guild_row_name(guild: dict, fallback: str) -> str:
+    """The guild's display name as a string, or the id when it has none."""
+    text = str(guild.get("name") or "").strip()
+    return text or fallback
+
+
 def _guild_rows(state: dict) -> list[dict]:
     """Flatten every guild the fleet can reach, with per-bot presence.
 
@@ -1456,17 +1476,17 @@ def _guild_rows(state: dict) -> list[dict]:
                 gid,
                 {
                     "id": gid,
-                    "name": guild.get("name") or gid,
+                    "name": guild_row_name(guild, gid),
                     "icon": guild.get("icon"),
                     "owner": bool(guild.get("owner")),
-                    "members": guild.get("approximate_member_count") or 0,
+                    "members": guild_row_members(guild),
                     "operator": True,
                     "bots": {},
                 },
             )
             row["operator"] = True
             if guild.get("approximate_member_count"):
-                row["members"] = guild["approximate_member_count"]
+                row["members"] = guild_row_members(guild)
     for key, bot in (state.get("bots") or {}).items():
         ids = bot.get("guild_ids") or set()
         for guild in bot.get("guilds") or []:
@@ -1477,21 +1497,21 @@ def _guild_rows(state: dict) -> list[dict]:
                 gid,
                 {
                     "id": gid,
-                    "name": guild.get("name") or gid,
+                    "name": guild_row_name(guild, gid),
                     "icon": guild.get("icon"),
                     "owner": bool(guild.get("owner")),
-                    "members": guild.get("approximate_member_count") or 0,
+                    "members": guild_row_members(guild),
                     "operator": False,
                     "bots": {},
                 },
             )
             if not row.get("name") or row["name"] == gid:
-                row["name"] = guild.get("name") or row["name"]
+                row["name"] = guild_row_name(guild, row["name"])
             if not row.get("icon"):
                 row["icon"] = guild.get("icon")
         for gid, row in rows.items():
             row["bots"][key] = gid in ids
-    return sorted(rows.values(), key=lambda row: (-row["members"], row["name"].lower()))
+    return sorted(rows.values(), key=lambda row: (-row["members"], str(row["name"]).lower()))
 
 
 def _live_panel(panel: dict, roster: list[dict]) -> dict:
@@ -3044,6 +3064,17 @@ def bot_by_key(cfg: dict, key: str) -> dict | None:
     return next((bot for bot in deploy.bot_roster(cfg) if bot["key"] == key), None)
 
 
+def token_of(bot: dict) -> str:
+    """A stored bot token as a stripped string, whatever the file holds.
+
+    config.json is hand-editable and ``token: 5`` was an ``AttributeError`` out
+    of ``.strip()`` — a 500 on every branch of ``/api/bots`` that compares
+    tokens, which is the whole panel token flow. ``deploy.bot_roster`` already
+    coerces the same field; this is the same rule for the raw entries.
+    """
+    return str((bot or {}).get("token") or "").strip()
+
+
 async def api_modules(request: web.Request) -> web.Response:
     """The ten original attacks, as the panel paints them.
 
@@ -3177,7 +3208,7 @@ async def api_bots(request: web.Request) -> web.Response:
         token = raw.strip()
         if not token:
             return web.json_response({"ok": False, "error": "empty token"}, status=400)
-        if any((bot.get("token") or "").strip() == token for bot in bots):
+        if any(token_of(bot) == token for bot in bots):
             return web.json_response({"ok": False, "error": "that token is already in the fleet"}, status=409)
         log("[api] probing pasted bot token…")
         record = await deploy.probe_account(token, "pasted bot")
@@ -3225,7 +3256,7 @@ async def api_bots(request: web.Request) -> web.Response:
             target = next((b for b in deploy.bot_roster(cfg) if b["token"] == token), None)
         if target is None:
             return web.json_response({"ok": False, "error": "no such bot"}, status=404)
-        cfg["bots"] = [bot for bot in bots if (bot.get("token") or "").strip() != target["token"]]
+        cfg["bots"] = [bot for bot in bots if token_of(bot) != target["token"]]
         if not write_cfg(cfg):
             return web.json_response({"ok": False, "error": "could not write config.json"}, status=500)
         # The panel's saved selection is positional, so a removal shifts every
@@ -3249,7 +3280,7 @@ async def api_bots(request: web.Request) -> web.Response:
             app_id = str(me.get("id") or "")
             if app_id:
                 for bot in bots:
-                    if (bot.get("token") or "").strip() == target["token"]:
+                    if token_of(bot) == target["token"]:
                         bot["application_id"] = app_id
                         bot["bot_id"] = app_id
                 cfg["bots"] = bots

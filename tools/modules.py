@@ -290,7 +290,7 @@ _BY_KEY = {module["key"]: module for module in MODULES}
 
 def get(key: str) -> dict[str, Any] | None:
     """The entry for a key, or None. Keys are case-insensitive and accept a space."""
-    return _BY_KEY.get((key or "").strip().lower().replace(" ", "_"))
+    return _BY_KEY.get(str(key or "").strip().lower().replace(" ", "_"))
 
 
 def public() -> list[dict[str, Any]]:
