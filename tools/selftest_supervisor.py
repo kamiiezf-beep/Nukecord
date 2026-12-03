@@ -362,6 +362,60 @@ with tempfile.TemporaryDirectory() as td:
     sup.arm({"bots": ["b1"], "cycles": 0})
     check("armed says spawning", "spawning" in sup.next_move(), sup.next_move())
 
+    print("=== a damaged state file cannot kill the panel ===")
+    # supervisor.json is a file on disk: a hand edit, a save cut short by a power
+    # loss, a restored backup. Every reader took the numbers raw, so one bad value
+    # turned every /api/state poll into a 500 for as long as the file stayed — a
+    # panel that could not be opened, never mind repaired from the UI.
+    ruin = [
+        ("channels is a word", {"spec": {"channels": "lots"}}),
+        ("messages is a list", {"spec": {"messages": ["a"]}}),
+        ("bot_count is an object", {"spec": {"bot_count": {"n": 1}}}),
+        ("retries is infinity", {"spec": {"retries": float("inf")}}),
+        ("interval is a word", {"spec": {"interval": "soon"}}),
+        ("history holds a string", {"history": ["nope"]}),
+        ("a history row is a number", {"history": [1, None]}),
+        ("last_cycle is a list", {"last_cycle": []}),
+        ("live_cycle is a string", {"live_cycle": "running"}),
+        ("live pings is infinity", {"live_cycle": {"pings": float("inf")}}),
+        ("egress is a list", {"egress": []}),
+        ("the wall clock is infinity", {"next_at": float("inf")}),
+        ("the backoff is NaN", {"backoff_s": float("nan")}),
+        ("an armed stamp is NaN", {"armed_at": float("nan")}),
+        ("the last exit is a word", {"last_exit": "crash"}),
+    ]
+    for label, payload in ruin:
+        path = tmp / "ruined.json"
+        path.write_text(json.dumps(payload), encoding="utf-8")
+        try:
+            broken = S.Supervisor(path)
+            blob = json.dumps(broken.snapshot({"running": True, "started": NOW - 5}))
+            # Infinity and NaN are not JSON: the browser's res.json() rejects the
+            # whole payload, so one bad float blanks every meter at once.
+            clean = "Infinity" not in blob and "NaN" not in blob
+            broken.decide(now=NOW)
+            broken.remaining()
+            broken.progress({"running": True, "started": NOW - 5})
+            broken.note_exit(0)
+            outcome = "ok" if clean else "non-finite number escaped into the payload"
+        except Exception as exc:  # noqa: BLE001 - the point is that nothing escapes
+            outcome = f"{type(exc).__name__}: {exc}"
+        check(f"a ruined state survives: {label}", outcome == "ok", outcome)
+
+    check("clamp_retries refuses infinity", S.clamp_retries(float("inf")) == S.DEFAULT_RETRIES,
+          str(S.clamp_retries(float("inf"))))
+    check("clamp_retries reads a numeric string", S.clamp_retries("7") == 7, str(S.clamp_retries("7")))
+
+    # Notepad's "UTF-8" writes a BOM, and a plain utf-8 read of one raises. The
+    # loop came back blank — counters, target, spec all zero — as if the operator
+    # had never armed it.
+    bom_path = tmp / "bom.json"
+    bom_path.write_text(json.dumps({"enabled": True, "cycles_target": 4}), encoding="utf-8-sig")
+    bom = S.Supervisor(bom_path)
+    check("a BOM on the state file does not blank it", bom.state["cycles_target"] == 4,
+          str(bom.state["cycles_target"]))
+    check("and it stays armed", bom.state["enabled"] is True)
+
 print()
 print(f"failures: {fails}")
 sys.exit(1 if fails else 0)

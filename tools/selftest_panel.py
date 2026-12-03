@@ -1,4 +1,5 @@
 """Offline check for the panel prune: no server, no network, no token use."""
+import re
 import sys
 from pathlib import Path
 
@@ -84,6 +85,23 @@ check("editing the field marks it dirty", 'supDirty.retries = true' in UI, "no i
 check("the submitted value clears the dirty mark", "supDirty.retries = false" in UI, "never clears")
 # Number("   ") is 0: a whitespace-only field used to set the budget to zero.
 check("a whitespace-only retry field is refused", "raw.trim()" in UI, 'raw === "" is back')
+
+print("=== every palette row says what it does ===")
+# The command box paints one row per entry with a description column. A row with
+# no description is a dead-looking control: the operator cannot tell Enter from
+# a rough spec, so the table has to be complete before it can be searched.
+commands = UI.split("const COMMANDS = {", 1)[1].split("\n};", 1)[0]
+rows = re.findall(r'^\s{2}"?([a-z][a-z ]*)"?:\s*\{\s*desc:\s*"([^"]*)"', commands, re.M)
+check("the command table was found", len(rows) >= 15, str(len(rows)))
+blank = [name for name, desc in rows if not desc.strip()]
+check("no command row paints a blank description", not blank, ", ".join(blank))
+check("a fallback exists for a missing summary", "NO_SUMMARY" in UI, "no fallback in paletteEntries")
+
+import modules as catalogue  # noqa: E402
+
+summaries = [(m["key"], str(m.get("summary") or "").strip()) for m in catalogue.public()]
+check("every module has a summary", all(text for _key, text in summaries),
+      ", ".join(key for key, text in summaries if not text))
 
 print()
 print(f"failures: {fails}")

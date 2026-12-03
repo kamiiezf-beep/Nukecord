@@ -4,6 +4,54 @@ Everything that shipped, newest first. Versions are the GitHub release tags.
 
 ---
 
+## 2.3.69 - 2026-12-02
+
+### Fixed
+
+- **A damaged `supervisor.json` could take the whole panel down.** `_load()`
+  type-checked the top-level scalars and trusted the containers. `spec`,
+  `history`, `last_cycle`, `live_cycle` and `egress` survived whatever was inside
+  them, and every reader did `int(...)`/`float(...)` on that raw value:
+  - `{"spec": {"channels": "lots"}}` → `ValueError` inside `progress()`.
+  - `{"spec": {"messages": [1]}}` or a dict `bot_count` → `TypeError`.
+  - `{"spec": {"retries": 1e400}}` → `int(inf)` is `OverflowError`; so was an
+    `inf` ping count in `live_cycle`, and `clamp_retries()` only caught two of
+    the three number errors.
+  - `{"next_at": 1e400}`, a NaN `backoff_s`, a NaN `armed_at`, a NaN retry
+    budget — all passed the top-level check, then serialised as
+    `Infinity`/`NaN`. That is not JSON, so the browser's `res.json()` rejected
+    the **entire** `/api/state` payload: one bad float blanked every meter.
+  - A `history` row that was not an object broke `_eta()`; a string
+    `spec.interval` broke `note_exit()` — the one moment the supervisor most
+    needs to keep its head.
+
+  The file is repaired on load now: `_spec_shape()`, `_rows()`, `_mapping()`
+  and `_cycle_shape()` coerce the containers, and every reader goes through
+  `_count()` / `_seconds()` — finite or the documented default, never an
+  exception, never `Infinity` in the payload.
+- **A BOM on `supervisor.json` silently disarmed the loop.** Notepad's "UTF-8"
+  writes one, the plain `utf-8` read raised, and `_load()` returned the blank
+  state: counters, cycle target and spec all zero, as if the run had never been
+  armed. Read as `utf-8-sig`, like `runs.json` already was.
+- **A palette row could paint a blank description.** The command box takes its
+  descriptions from `COMMANDS` and from each module's `summary`; a stale payload
+  with no summary rendered an empty column, which reads as a dead control.
+  `paletteEntries()` now falls back to a fixed line, and the suite asserts every
+  catalogue entry carries a summary.
+
+### Suite
+
+`selftest_supervisor.py` gains 18 checks: fifteen damaged state files (each one
+run through `snapshot`, `decide`, `remaining`, `progress` and `note_exit`, with
+the payload parsed strictly so `Infinity` fails), a BOM'd file, and
+`clamp_retries` refusing infinity while honouring a numeric string.
+`selftest_panel.py` gains 4: the command table parses, no row is blank, the
+fallback exists, every module has a summary.
+
+15/15 suites green on Python 3.12 and 3.14.
+
+---
+
 ## 2.3.68 - 2026-12-02
 
 ### Fixed

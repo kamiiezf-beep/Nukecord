@@ -24,6 +24,7 @@ driven offline in a test with a fake clock.
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
@@ -70,12 +71,114 @@ RETRY_MAX = 200
 
 
 def clamp_retries(value, default: int = DEFAULT_RETRIES) -> int:
-    """Retries are counted in attempts and never negative."""
+    """Retries are counted in attempts and never negative.
+
+    `1e400` is legal JSON and arrives as `inf`, where `int()` raises
+    OverflowError rather than ValueError — one more shape of "not a number" that
+    a two-name guard does not catch.
+    """
     try:
-        number = int(value)
+        number = float(value)
     except (TypeError, ValueError):
         return default
-    return max(0, min(RETRY_MAX, number))
+    if not math.isfinite(number):
+        return default
+    return max(0, min(RETRY_MAX, int(number)))
+
+
+# Anything a stored number can be. `int("lots")` is ValueError, `int([1])` is
+# TypeError, `int(inf)` is OverflowError; the readers below must not care which.
+BAD_NUMBER = (TypeError, ValueError, OverflowError)
+
+
+def _count(value, default: int = 0) -> int:
+    """A stored count, whatever the file says it is.
+
+    supervisor.json is written by this process, but it is still a file on disk:
+    a hand edit, a save interrupted by a power cut, or a restored backup can put
+    a string, a list or `inf` in a numeric field. Every reader took it raw, and
+    one bad value turned every /api/state poll into a 500 for as long as the file
+    stayed — a panel that cannot be opened, never mind repaired from the UI.
+    """
+    try:
+        number = float(value)
+    except BAD_NUMBER:
+        return default
+    if not math.isfinite(number):
+        return default
+    return int(number)
+
+
+def _seconds(value, default: float = 0.0) -> float:
+    """The same rule for the float fields: finite, or the default.
+
+    A non-finite value is worse than a wrong one here. `json.dumps` writes
+    `Infinity`/`NaN`, which is not JSON, so the browser's `res.json()` rejects
+    the whole payload — one bad float blanks the entire panel rather than one
+    meter.
+    """
+    try:
+        number = float(value)
+    except BAD_NUMBER:
+        return default
+    return number if math.isfinite(number) else default
+
+
+def _rows(value) -> list[dict]:
+    """A list of history rows, with the numbers in them made numbers.
+
+    The panel formats these with `toLocaleString`, and a non-finite value is
+    written as `Infinity` — which is not JSON, so the browser rejects the whole
+    state payload over one bad row.
+    """
+    if not isinstance(value, list):
+        return []
+    rows: list[dict] = []
+    for row in value:
+        if not isinstance(row, dict):
+            continue
+        shaped = dict(row)
+        for key in ("n", "pings", "wall"):
+            if key in shaped:
+                shaped[key] = _count(shaped[key])
+        if "at" in shaped:
+            shaped["at"] = _seconds(shaped["at"])
+        rows.append(shaped)
+    return rows[-MAX_HISTORY:]
+
+
+def _mapping(value) -> dict:
+    """A dict field, or an empty one. `last_cycle` is read with `.get`."""
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _cycle_shape(value) -> dict:
+    """One cycle strip — the last one or the live one — safe to serialise."""
+    row = _mapping(value)
+    for key in ("n", "pings", "wall"):
+        if key in row:
+            row[key] = _count(row[key])
+    if "at" in row:
+        row["at"] = _seconds(row["at"])
+    return row
+
+
+def _spec_shape(value) -> dict:
+    """The spec the readers assume: numbers that are numbers, lists that are lists.
+
+    `spec` is the one field `_load`'s type check cannot police, because a dict of
+    the right type can still hold a string where `progress()` does arithmetic.
+    """
+    spec = _mapping(value)
+    for key in ("bot_count", "channels", "messages", "cycles", "retries"):
+        if key in spec:
+            spec[key] = _count(spec[key], 0)
+    if "interval" in spec:
+        spec["interval"] = _seconds(spec["interval"], 0.0)
+    for key in ("bots", "egress"):
+        if key in spec:
+            spec[key] = [str(item) for item in spec[key]] if isinstance(spec[key], list) else []
+    return spec
 
 
 def _now() -> float:
@@ -121,7 +224,10 @@ class Supervisor:
     def _load(self) -> dict:
         state = self._blank()
         try:
-            stored = json.loads(self.path.read_text(encoding="utf-8"))
+            # utf-8-sig: Notepad's default "UTF-8" writes a BOM, and a plain
+            # utf-8 read of that raises, which blanked the whole loop — counters,
+            # target, spec — as if the file had never existed.
+            stored = json.loads(self.path.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
             return state
         if isinstance(stored, dict):
@@ -134,8 +240,28 @@ class Supervisor:
                 # a crashed run read as clean after a shell restart.
                 if default is None or isinstance(value, type(default)):
                     state[key] = value
-        # A restart of the shell must not resurrect a stale backoff window.
-        state["next_at"] = float(state.get("next_at") or 0.0)
+        # Top-level scalars are type-checked above; the containers are not, and
+        # they are exactly where the readers do arithmetic. Shape them once,
+        # here, so a damaged file is repaired on load instead of failing inside
+        # a poll handler.
+        state["spec"] = _spec_shape(state.get("spec"))
+        state["history"] = _rows(state.get("history"))
+        for key in ("last_cycle", "live_cycle", "ceiling"):
+            state[key] = _mapping(state.get(key))
+        egress = _mapping(state.get("egress"))
+        pool = egress.get("pool")
+        egress["pool"] = [str(item) for item in pool if str(item).strip()] if isinstance(pool, list) else []
+        egress["index"] = _count(egress.get("index"))
+        egress["rotations"] = _count(egress.get("rotations"))
+        state["egress"] = egress
+        # A restart of the shell must not resurrect a stale backoff window, and a
+        # non-finite one would be written out as `Infinity` — not JSON, and the
+        # browser rejects the whole payload over it.
+        state["next_at"] = _seconds(state.get("next_at"), 0.0)
+        state["backoff_s"] = _seconds(state.get("backoff_s"), 0.0)
+        state["armed_at"] = _seconds(state.get("armed_at"), 0.0)
+        if state.get("last_exit") is not None:
+            state["last_exit"] = _count(state["last_exit"], 0)
         return state
 
     def save(self) -> None:
@@ -308,13 +434,13 @@ class Supervisor:
 
     def _note_ceiling(self, have: int, want: int) -> None:
         seen = self.state.get("ceiling") or {}
-        count = int(seen.get("seen") or 0) + 1 if int(seen.get("value") or -1) == have else 1
+        count = _count(seen.get("seen")) + 1 if _count(seen.get("value"), -1) == have else 1
         self.state["ceiling"] = {"value": have, "seen": count, "want": want}
         if count < 2 or have <= 0:
             self.save()
             return
         spec = dict(self.state.get("spec") or {})
-        if int(spec.get("channels") or 0) <= have:
+        if _count(spec.get("channels")) <= have:
             self.save()
             return
         spec["channels"] = have
@@ -332,24 +458,24 @@ class Supervisor:
 
     def _record_cycle(self, index: int, ok: bool, rest: str) -> None:
         live = self.state.get("live_cycle") or {}
-        pings = int(live.get("pings") or self.state.get("pings_cycle") or 0)
-        self.state["cycles_done"] = int(self.state.get("cycles_done") or 0) + 1
+        pings = _count(live.get("pings")) or _count(self.state.get("pings_cycle"))
+        self.state["cycles_done"] = _count(self.state.get("cycles_done")) + 1
         if ok:
-            self.state["cycles_ok"] = int(self.state.get("cycles_ok") or 0) + 1
+            self.state["cycles_ok"] = _count(self.state.get("cycles_ok")) + 1
             self.state["fails"] = 0
         else:
-            self.state["fails"] = int(self.state.get("fails") or 0) + 1
-        self.state["pings_total"] = int(self.state.get("pings_total") or 0) + pings
+            self.state["fails"] = _count(self.state.get("fails")) + 1
+        self.state["pings_total"] = _count(self.state.get("pings_total")) + pings
         self.state["last_cycle"] = {
             "n": index,
             "ok": ok,
             "pings": pings,
-            "wall": int(live.get("wall") or 0),
+            "wall": _count(live.get("wall")),
             "mode": live.get("mode") or "",
             "at": _now(),
             "detail": rest[:160],
         }
-        history = self.state.get("history") or []
+        history = _rows(self.state.get("history"))
         history.append({"n": index, "ok": ok, "pings": pings, "at": _now()})
         self.state["history"] = history[-MAX_HISTORY:]
         self.state["live_cycle"] = {}
@@ -358,8 +484,8 @@ class Supervisor:
 
     def note_pings(self, total: int) -> None:
         """The live in-cycle ping count, straight off the metrics parser."""
-        self.state["pings_cycle"] = max(0, int(total))
-        self.state["run_pings"] = max(int(self.state.get("run_pings") or 0), int(total))
+        self.state["pings_cycle"] = max(0, _count(total))
+        self.state["run_pings"] = max(_count(self.state.get("run_pings")), _count(total))
 
     def note_spawn(self, remaining: int) -> None:
         self.state["run_pings"] = 0
@@ -376,11 +502,13 @@ class Supervisor:
         # Windows reports a killed process as unsigned 4294967295. Stored raw it
         # reads as a nonsense exit code in the panel, so normalise to the signed
         # value the process actually died with.
-        code = int(code)
+        code = _count(code)
         if code > 2 ** 31 - 1:
             code -= 2 ** 32
         self.state["last_exit"] = int(code)
-        interval = float((self.state.get("spec") or {}).get("interval") or 120)
+        # A hand-edited spec can put a string here, and this line runs on every
+        # exit — the one moment the supervisor most needs to keep its head.
+        interval = _seconds((self.state.get("spec") or {}).get("interval"), 0.0) or 120.0
         now = _now()
 
         if stopped:
@@ -420,9 +548,9 @@ class Supervisor:
             self.emit(f"[SUP] clean exit — next cycle in {interval:.0f}s", "good")
             return
 
-        attempts = int(self.state.get("attempts") or 0) + 1
+        attempts = _count(self.state.get("attempts")) + 1
         self.state["attempts"] = attempts
-        self.state["crashes"] = int(self.state.get("crashes") or 0) + 1
+        self.state["crashes"] = _count(self.state.get("crashes")) + 1
         budget = self.retries()
 
         if attempts > budget:
@@ -473,48 +601,48 @@ class Supervisor:
             return "idle"
         if running:
             return "running"
-        if int(self.state.get("fails") or 0) >= MAX_FAILS:
+        if _count(self.state.get("fails")) >= MAX_FAILS:
             self.disarm(f"{MAX_FAILS} unverified cycles in a row")
             return "done"
-        target = int(self.state.get("cycles_target") or 0)
-        if target and int(self.state.get("cycles_ok") or 0) >= target:
+        target = _count(self.state.get("cycles_target"))
+        if target and _count(self.state.get("cycles_ok")) >= target:
             self.disarm("target reached")
             return "done"
-        if now < float(self.state.get("next_at") or 0):
+        if now < _seconds(self.state.get("next_at")):
             return "waiting"
         return "spawn"
 
     def remaining(self) -> int:
-        target = int(self.state.get("cycles_target") or 0)
+        target = _count(self.state.get("cycles_target"))
         if not target:
             return 0
-        return max(0, target - int(self.state.get("cycles_ok") or 0))
+        return max(0, target - _count(self.state.get("cycles_ok")))
 
     # ----------------------------------------------------------------- progress
     def progress(self, live: dict | None = None) -> dict:
         live = live or {}
         spec = self.state.get("spec") or {}
-        target = int(self.state.get("cycles_target") or 0)
-        done = int(self.state.get("cycles_ok") or 0)
-        fails = int(self.state.get("fails") or 0)
-        bots = max(1, int(spec.get("bot_count") or len(spec.get("bots") or []) or 1))
-        channels = max(1, int(spec.get("channels") or 1))
-        messages = max(1, int(spec.get("messages") or 1))
+        target = _count(self.state.get("cycles_target"))
+        done = _count(self.state.get("cycles_ok"))
+        fails = _count(self.state.get("fails"))
+        bots = max(1, _count(spec.get("bot_count")) or len(spec.get("bots") or []) or 1)
+        channels = max(1, _count(spec.get("channels")) or 1)
+        messages = max(1, _count(spec.get("messages")) or 1)
         per_cycle = bots * channels * messages
 
         live_cycle = self.state.get("live_cycle") or {}
-        if live_cycle.get("pings"):
+        if _count(live_cycle.get("pings")):
             # The fleet summary already landed: this is a measured number, not
             # an estimate, so use it even though the cycle is not finished.
-            in_cycle = min(per_cycle, int(live_cycle["pings"]))
+            in_cycle = min(per_cycle, _count(live_cycle.get("pings")))
             # 0.9 ceiling: the fleet phase is not the cycle. Verification and a
             # possible heal still have to land before this counts as done.
             fraction = min(0.9, in_cycle / per_cycle) if per_cycle else 0.0
         elif live.get("running") and live.get("started"):
             # No numbers yet. Estimate against the last cycle's wall clock and
             # cap below 1 so the bar never claims a cycle that has not verified.
-            wall = int((self.state.get("last_cycle") or {}).get("wall") or 0) or 90
-            elapsed = max(0.0, _now() - float(live["started"]))
+            wall = _count((self.state.get("last_cycle") or {}).get("wall")) or 90
+            elapsed = max(0.0, _now() - _seconds(live["started"]))
             fraction = min(0.9, elapsed / wall) * 0.85
             in_cycle = int(fraction * per_cycle)
         else:
@@ -527,21 +655,21 @@ class Supervisor:
             counter = f"{done}/{target} cycles"
         else:
             pct = max(0.0, min(100.0, fraction * 100.0))
-            counter = f"cycle {int(self.state.get('cycles_done') or 0) + 1}"
+            counter = f"cycle {_count(self.state.get('cycles_done')) + 1}"
 
         last = self.state.get("last_cycle") or {}
-        pieces = [counter, f"{pct:.0f}%", f"{int(self.state.get('pings_total') or 0):,} pings"]
+        pieces = [counter, f"{pct:.0f}%", f"{_count(self.state.get('pings_total')):,} pings"]
         if fails:
             pieces.append(f"{fails} retry" if fails == 1 else f"{fails} retries")
         elif live_cycle.get("mode"):
-            pieces.append(live_cycle["mode"])
+            pieces.append(str(live_cycle["mode"]))
         elif last:
-            pieces.append(f"last {int(last.get('pings') or 0):,}")
+            pieces.append(f"last {_count(last.get('pings')):,}")
         line = " · ".join(pieces)
 
         return {
             "done": done,
-            "attempts": int(self.state.get("cycles_done") or 0),
+            "attempts": _count(self.state.get("cycles_done")),
             "fails": fails,
             "target": target,
             "pct": round(pct, 1),
@@ -549,29 +677,28 @@ class Supervisor:
             "line": line,
             "per_cycle": per_cycle,
             "in_cycle": in_cycle,
-            "pings_total": int(self.state.get("pings_total") or 0),
+            "pings_total": _count(self.state.get("pings_total")),
             "next_move": self.next_move(live),
         }
 
     # ---------------------------------------------------------------- next move
     def next_move(self, live: dict | None = None) -> str:
         live = live or {}
-        spec = self.state.get("spec") or {}
         enabled = bool(self.state.get("enabled"))
         now = _now()
 
         if not enabled:
-            target = int(self.state.get("cycles_target") or 0)
+            target = _count(self.state.get("cycles_target"))
             error = self.state.get("last_error") or ""
             if "retries spent" in error or "retry spent" in error:
                 budget = self.retries()
                 return (f"{budget} retr{'y' if budget == 1 else 'ies'} spent"
                         " — fix the crash, then re-arm")
-            if target and int(self.state.get("cycles_ok") or 0) >= target:
+            if target and _count(self.state.get("cycles_ok")) >= target:
                 return "target reached — raise the cycle target to keep going"
-            if int(self.state.get("fails") or 0) >= MAX_FAILS:
+            if _count(self.state.get("fails")) >= MAX_FAILS:
                 return "stopped on repeated failures — read the first NOT OK line, then re-arm"
-            if int(self.state.get("cycles_done") or 0) and not live.get("running"):
+            if _count(self.state.get("cycles_done")) and not live.get("running"):
                 return "arm the supervisor to keep cycling while you're away"
             return "pick a server, then arm the supervisor"
 
@@ -582,34 +709,34 @@ class Supervisor:
             return "nothing to do — a cycle is in flight"
 
         if self.state.get("last_exit") not in (None, 0):
-            wait = max(0.0, float(self.state.get("next_at") or 0) - now)
+            wait = max(0.0, _seconds(self.state.get("next_at")) - now)
             if wait > 0:
-                attempt = int(self.state.get("attempts") or 0)
+                attempt = _count(self.state.get("attempts"))
                 return (f"waiting {wait:.0f}s, retry {attempt}/{self.retries()}"
                         f" — {self.state.get('last_error')}")
-            if int(self.state.get("attempts") or 0) >= len(BACKOFF) - 1:
+            if _count(self.state.get("attempts")) >= len(BACKOFF) - 1:
                 return "repeated crashes — read the first traceback in the log"
 
-        wait = max(0.0, float(self.state.get("next_at") or 0) - now)
+        wait = max(0.0, _seconds(self.state.get("next_at")) - now)
         if wait > 0:
             return f"next cycle in {wait:.0f}s — leave it running"
 
-        if not spec.get("bots"):
+        if not (self.state.get("spec") or {}).get("bots"):
             return "no bots selected — pick at least one on Deploy"
         return "spawning the next cycle"
 
     def _eta(self, live: dict) -> int:
-        started = float(live.get("started") or 0)
-        pings = int(live.get("pings") or 0)
+        started = _seconds(live.get("started"))
+        pings = _count(live.get("pings"))
         if not started or pings <= 0:
             return 0
         last = self.state.get("last_cycle") or {}
-        history = self.state.get("history") or []
-        if not any(item.get("pings") for item in history):
+        history = _rows(self.state.get("history"))
+        if not any(_count(item.get("pings")) for item in history):
             return 0
         elapsed = max(1.0, _now() - started)
         rate = pings / elapsed
-        remaining = max(0, int(last.get("pings") or 0) - pings)
+        remaining = max(0, _count(last.get("pings")) - pings)
         return int(remaining / rate) if rate > 0 and remaining else 0
 
     # ---------------------------------------------------------------- snapshot
@@ -617,29 +744,31 @@ class Supervisor:
         live = live or {}
         spec = self.state.get("spec") or {}
         now = _now()
+        egress = self.state.get("egress") or {}
+        next_at = _seconds(self.state.get("next_at"))
         return {
             "enabled": bool(self.state.get("enabled")),
             "spec": spec,
-            "cycles_done": int(self.state.get("cycles_done") or 0),
-            "cycles_ok": int(self.state.get("cycles_ok") or 0),
-            "fails": int(self.state.get("fails") or 0),
-            "cycles_target": int(self.state.get("cycles_target") or 0),
+            "cycles_done": _count(self.state.get("cycles_done")),
+            "cycles_ok": _count(self.state.get("cycles_ok")),
+            "fails": _count(self.state.get("fails")),
+            "cycles_target": _count(self.state.get("cycles_target")),
             "remaining": self.remaining(),
-            "attempts": int(self.state.get("attempts") or 0),
-            "crashes": int(self.state.get("crashes") or 0),
+            "attempts": _count(self.state.get("attempts")),
+            "crashes": _count(self.state.get("crashes")),
             "retries": self.retries(),
-            "backoff_s": float(self.state.get("backoff_s") or 0),
-            "retry_in": max(0.0, float(self.state.get("next_at") or 0) - now),
+            "backoff_s": _seconds(self.state.get("backoff_s")),
+            "retry_in": max(0.0, next_at - now),
             "last_exit": self.state.get("last_exit"),
             "last_error": self.state.get("last_error") or "",
-            "last_cycle": self.state.get("last_cycle") or {},
-            "live_cycle": self.state.get("live_cycle") or {},
-            "history": self.state.get("history") or [],
+            "last_cycle": _cycle_shape(self.state.get("last_cycle")),
+            "live_cycle": _cycle_shape(self.state.get("live_cycle")),
+            "history": _rows(self.state.get("history")),
             "egress": {
                 "route": self.route() or "direct",
-                "pool": len((self.state.get("egress") or {}).get("pool") or []),
-                "rotations": int((self.state.get("egress") or {}).get("rotations") or 0),
+                "pool": len((egress.get("pool") if isinstance(egress, dict) else None) or []),
+                "rotations": _count(egress.get("rotations") if isinstance(egress, dict) else 0),
             },
-            "armed_at": float(self.state.get("armed_at") or 0),
+            "armed_at": _seconds(self.state.get("armed_at")),
             "progress": self.progress(live),
         }

@@ -1966,10 +1966,14 @@ const MODULE_ALIASES = {
   omega: ["pipeline", "full", "everything"],
 };
 
+// A module whose card has no summary would paint an empty palette row. The
+// catalogue always carries one, and this keeps a stale payload from going blank.
+const NO_SUMMARY = "Run this module with the current spec.";
+
 function paletteEntries() {
   const out = [];
   for (const [name, cmd] of Object.entries(COMMANDS)) {
-    out.push({ name, alias: "", desc: cmd.desc, kind: "command", go: cmd.go });
+    out.push({ name, alias: "", desc: cmd.desc || NO_SUMMARY, kind: "command", go: cmd.go });
   }
   for (const mod of S.modules) {
     const name = mod.name.toLowerCase();
@@ -1979,7 +1983,7 @@ function paletteEntries() {
     out.push({
       name,
       alias: [mod.key.replace(/_/g, " "), ...(MODULE_ALIASES[mod.key] || [])].join(" "),
-      desc: mod.summary,
+      desc: mod.summary || NO_SUMMARY,
       kind: "module",
       go: () => { show("modules"); runModule(mod.key); },
     });
